@@ -1,0 +1,1710 @@
+/* EDEN // HYDRA v6.3.0 — Shared Voxel Core (AI Portals · Three.js r170 ESM · WebGL2)
+   Pure MIT/Apache-2.0 clean-room implementation.
+   Rust->WASM voxel-core.wasm loader + Blob Web Worker Pool + Pure-JS Fallbacks +
+   14 Materials + MagicaVoxel .VOX Codec + Binary .GLB Exporter + IndexedDB RLE Saves +
+   32-Step Undo/Redo + PBR/AO/Clipping/Fog/Hydra ShaderMaterial + Procedural Audio */
+
+import * as THREE from "three";
+
+export const VOXEL_MATS = [
+  { id: 0, key: "air", name: "Air", hex: "#000000", rgb: [0, 0, 0], rough: 1, metal: 0, emit: 0, trans: true, solid: false },
+  { id: 1, key: "stone", name: "Basalt Stone", hex: "#64748b", rgb: [0.39, 0.45, 0.55], rough: 0.88, metal: 0.05, emit: 0, trans: false, solid: true },
+  { id: 2, key: "soil", name: "Eden Soil", hex: "#3c8c5c", rgb: [0.24, 0.55, 0.36], rough: 0.92, metal: 0.0, emit: 0, trans: false, solid: true },
+  { id: 3, key: "sand", name: "Falling Sand", hex: "#e5c17b", rgb: [0.90, 0.76, 0.48], rough: 0.85, metal: 0.02, emit: 0, trans: false, solid: true },
+  { id: 4, key: "water", name: "Liquid Water", hex: "#22b8cf", rgb: [0.13, 0.72, 0.84], rough: 0.12, metal: 0.05, emit: 0.08, trans: true, solid: false },
+  { id: 5, key: "lava", name: "Molten Lava", hex: "#ff5511", rgb: [1.0, 0.33, 0.06], rough: 0.35, metal: 0.0, emit: 1.65, trans: false, solid: true },
+  { id: 6, key: "fire", name: "Fire / Ember", hex: "#ffaa22", rgb: [1.0, 0.67, 0.14], rough: 0.4, metal: 0.0, emit: 1.9, trans: true, solid: false },
+  { id: 7, key: "smoke", name: "Steam / Smoke", hex: "#b8c7d4", rgb: [0.72, 0.78, 0.83], rough: 1.0, metal: 0.0, emit: 0.05, trans: true, solid: false },
+  { id: 8, key: "obsidian", name: "Obsidian Glass", hex: "#281b38", rgb: [0.16, 0.11, 0.23], rough: 0.22, metal: 0.38, emit: 0.06, trans: false, solid: true },
+  { id: 9, key: "biolum", name: "Biolum Crystal", hex: "#24f2da", rgb: [0.14, 0.95, 0.85], rough: 0.18, metal: 0.1, emit: 1.45, trans: false, solid: true },
+  { id: 10, key: "glass", name: "Prism Glass", hex: "#9cecff", rgb: [0.62, 0.93, 1.0], rough: 0.06, metal: 0.12, emit: 0.18, trans: true, solid: true },
+  { id: 11, key: "wood", name: "Ancient Wood", hex: "#8b5a34", rgb: [0.55, 0.35, 0.20], rough: 0.84, metal: 0.0, emit: 0, trans: false, solid: true },
+  { id: 12, key: "metal", name: "Exo Titanium", hex: "#94a9be", rgb: [0.58, 0.66, 0.75], rough: 0.24, metal: 0.88, emit: 0.04, trans: false, solid: true },
+  { id: 13, key: "hydra", name: "Hydra Shader", hex: "#d946ef", rgb: [0.85, 0.27, 0.94], rough: 0.18, metal: 0.3, emit: 1.25, trans: false, solid: true },
+  { id: 14, key: "plasma", name: "Plasma Charge", hex: "#39ff14", rgb: [0.22, 1.0, 0.08], rough: 0.15, metal: 0.2, emit: 1.85, trans: false, solid: true },
+];
+
+export const VOXEL_MODES = [
+  { id: "crater", label: "Carve / Crater", short: "CRATER", code: "CRAT", colorHex: "#ff6b35", brightHex: "#ffd166" },
+  { id: "build", label: "Build / Sculpt", short: "SCULPT", code: "BLD", colorHex: "#24f2da", brightHex: "#a7fff4" },
+  { id: "sand", label: "Sand & Fluids", short: "FLUID", code: "SAND", colorHex: "#f59e0b", brightHex: "#fde68a" },
+  { id: "ca", label: "3D-CA & Markov", short: "3D-CA", code: "CA3D", colorHex: "#c084fc", brightHex: "#f0abfc" },
+  { id: "shatter", label: "Shatter Voxelizer", short: "SHATR", code: "SHAT", colorHex: "#f43f5e", brightHex: "#fda4af" },
+  { id: "stamp", label: ".VOX Blueprint", short: "STAMP", code: "VOX", colorHex: "#38bdf8", brightHex: "#bae6fd" },
+];
+
+export const VOXEL_BRUSHES = ["sphere", "cube", "cylinder", "smooth"];
+
+export const VOXEL_STAMPS = [
+  { id: "citadel", name: "Obsidian Citadel" },
+  { id: "monolith", name: "Hydra Monolith" },
+  { id: "bridge", name: "Prism Arch Bridge" },
+  { id: "crystal-arch", name: "Crystal Archway" },
+  { id: "turret", name: "Plasma Spire" },
+  { id: "sanctuary", name: "Biolum Sanctuary" },
+  { id: "floating-island", name: "Sky Terrarium" },
+  { id: "portal-shrine", name: "Portal Shrine" },
+];
+
+export function getVoxelMat(idOrKey) {
+  if (typeof idOrKey === "number") return VOXEL_MATS[idOrKey] || VOXEL_MATS[1];
+  const q = String(idOrKey || "stone").trim().toLowerCase();
+  return VOXEL_MATS.find((m) => m.key === q || m.name.toLowerCase().includes(q)) || VOXEL_MATS[1];
+}
+
+// ---------- 8 Built-In High-Detail Architectural .VOX Stamps ----------
+export function buildBuiltinVoxelStamp(id) {
+  const mk = (sx, sy, sz, fillFn) => {
+    const data = new Uint8Array(sx * sy * sz);
+    const set = (x, y, z, m) => {
+      if (x >= 0 && y >= 0 && z >= 0 && x < sx && y < sy && z < sz) data[(y * sz + z) * sx + x] = m;
+    };
+    fillFn(set, sx, sy, sz);
+    return { id, sx, sy, sz, data };
+  };
+  switch (id) {
+    case "monolith":
+      return mk(7, 15, 7, (set) => {
+        for (let y = 0; y < 15; y++)
+          for (let z = 1; z < 6; z++)
+            for (let x = 1; x < 6; x++) {
+              const edge = x === 1 || x === 5 || z === 1 || z === 5;
+              if (y === 0) set(x, y, z, 1);
+              else if (y === 14 && x === 3 && z === 3) set(x, y, z, 9);
+              else if (edge && y % 4 === 0) set(x, y, z, 9);
+              else if (x >= 2 && x <= 4 && z >= 2 && z <= 4 && y < 14) set(x, y, z, y % 3 === 0 ? 13 : 8);
+            }
+      });
+    case "bridge":
+      return mk(15, 6, 7, (set) => {
+        for (let x = 0; x < 15; x++) {
+          const arch = Math.round(Math.sin((x / 14) * Math.PI) * 3);
+          for (let z = 1; z < 6; z++) {
+            set(x, arch, z, 12);
+            if (z === 1 || z === 5) set(x, arch + 1, z, x % 3 === 0 ? 9 : 10);
+          }
+          if (x === 0 || x === 14) {
+            for (let y = 0; y <= arch + 2; y++) {
+              set(x, y, 1, 8);
+              set(x, y, 5, 8);
+            }
+          }
+        }
+      });
+    case "crystal-arch":
+      return mk(13, 12, 5, (set) => {
+        for (let a = 0; a <= 24; a++) {
+          const ang = (a / 24) * Math.PI;
+          const x = Math.round(6 + Math.cos(ang) * 5);
+          const y = Math.round(Math.sin(ang) * 9);
+          for (let dz = 1; dz <= 3; dz++) {
+            set(x, y, dz, a % 4 === 0 ? 9 : 8);
+            set(x, y + 1, dz, dz === 2 ? 10 : 1);
+          }
+        }
+      });
+    case "turret":
+      return mk(9, 11, 9, (set) => {
+        for (let y = 0; y < 8; y++)
+          for (let z = 2; z <= 6; z++)
+            for (let x = 2; x <= 6; x++)
+              if (Math.abs(x - 4) + Math.abs(z - 4) <= (y < 2 ? 3 : 2)) set(x, y, z, y === 7 ? 12 : 1);
+        for (let y = 8; y < 11; y++) {
+          set(4, y, 4, y === 10 ? 14 : 9);
+          set(3, 8, 4, 12);
+          set(5, 8, 4, 12);
+          set(4, 8, 3, 12);
+          set(4, 8, 5, 12);
+        }
+      });
+    case "sanctuary":
+      return mk(13, 10, 13, (set) => {
+        for (let z = 0; z < 13; z++)
+          for (let x = 0; x < 13; x++) {
+            const d = Math.hypot(x - 6, z - 6);
+            if (d <= 6) set(x, 0, z, d > 4.8 ? 8 : 1);
+            if (d <= 2.2) set(x, 1, z, 4);
+          }
+        for (const [px, pz] of [[2, 2], [10, 2], [2, 10], [10, 10], [6, 1], [6, 11], [1, 6], [11, 6]]) {
+          for (let y = 1; y < 8; y++) set(px, y, pz, y === 7 ? 9 : 8);
+        }
+        for (let y = 1; y < 6; y++) set(6, y, 6, y === 5 ? 13 : 9);
+      });
+    case "floating-island":
+      return mk(13, 9, 13, (set) => {
+        for (let y = 0; y < 9; y++)
+          for (let z = 0; z < 13; z++)
+            for (let x = 0; x < 13; x++) {
+              const r = y < 5 ? (y + 1) * 1.15 : 5.8 - (y - 5) * 0.4;
+              const d = Math.hypot(x - 6, z - 6);
+              if (d <= r && y <= 5) set(x, y, z, y === 5 ? 2 : y === 0 ? 9 : 1);
+            }
+        for (let y = 6; y < 9; y++) set(6, y, 6, 11);
+        for (let z = 4; z <= 8; z++)
+          for (let x = 4; x <= 8; x++)
+            if (Math.hypot(x - 6, z - 6) <= 2.2) set(x, 8, z, 2);
+      });
+    case "portal-shrine":
+      return mk(11, 11, 5, (set) => {
+        for (let x = 0; x < 11; x++) for (let z = 0; z < 5; z++) set(x, 0, z, 8);
+        for (let y = 1; y < 10; y++) {
+          set(1, y, 2, 8);
+          set(2, y, 2, y % 2 === 0 ? 9 : 12);
+          set(8, y, 2, y % 2 === 0 ? 9 : 12);
+          set(9, y, 2, 8);
+        }
+        for (let x = 1; x <= 9; x++) {
+          set(x, 9, 2, 8);
+          set(x, 10, 2, x === 5 ? 14 : 9);
+        }
+        for (let y = 2; y < 9; y++) for (let x = 3; x <= 7; x++) set(x, y, 2, 13);
+      });
+    case "citadel":
+    default:
+      return mk(13, 14, 13, (set) => {
+        for (let z = 1; z < 12; z++)
+          for (let x = 1; x < 12; x++) set(x, 0, z, 8);
+        for (let y = 1; y < 10; y++)
+          for (let z = 2; z <= 10; z++)
+            for (let x = 2; x <= 10; x++) {
+              const wall = x === 2 || x === 10 || z === 2 || z === 10;
+              const door = z === 2 && x >= 5 && x <= 7 && y <= 4;
+              if (wall && !door) {
+                const win = y >= 4 && y <= 6 && (x === 6 || z === 6);
+                set(x, y, z, win ? 10 : y % 4 === 0 ? 12 : 1);
+              }
+            }
+        for (const [tx, tz] of [[2, 2], [10, 2], [2, 10], [10, 10]]) {
+          for (let y = 10; y < 14; y++) set(tx, y, tz, y === 13 ? 9 : 8);
+        }
+        for (let y = 1; y < 12; y++) set(6, y, 6, y === 11 ? 14 : y % 3 === 0 ? 13 : 9);
+      });
+  }
+}
+
+// ---------- MagicaVoxel .VOX Reader & Writer (MIT Clean-Room RIFF VOX v150) ----------
+export const VoxCodec = {
+  _nearestMat(r, g, b, isEmit = false, isGlass = false) {
+    if (isGlass) return 10;
+    if (isEmit) {
+      if (g > r * 1.4 && g > b * 1.3) return 14;
+      if (r > b * 1.4 && r > g * 1.2) return 5;
+      if (r > 0.65 && b > 0.65 && g < 0.5) return 13;
+      return 9;
+    }
+    let bestId = 1;
+    let bestDist = 1e9;
+    for (let i = 1; i < VOXEL_MATS.length; i++) {
+      const m = VOXEL_MATS[i];
+      if (m.id === 6 || m.id === 7) continue;
+      const dr = m.rgb[0] - r;
+      const dg = m.rgb[1] - g;
+      const db = m.rgb[2] - b;
+      const d = dr * dr + dg * dg + db * db;
+      if (d < bestDist) {
+        bestDist = d;
+        bestId = m.id;
+      }
+    }
+    return bestId;
+  },
+
+  parse(arrayBuffer, name = "custom.vox") {
+    const dv = new DataView(arrayBuffer);
+    if (dv.byteLength < 20) throw new Error("Invalid .vox file (too short)");
+    const str4 = (o) =>
+      String.fromCharCode(dv.getUint8(o), dv.getUint8(o + 1), dv.getUint8(o + 2), dv.getUint8(o + 3));
+    if (str4(0) !== "VOX ") throw new Error("Invalid .vox magic header");
+    let sx = 16;
+    let sy = 16;
+    let sz = 16;
+    const rawVoxels = [];
+    const palette = new Array(256).fill(null);
+    const matFlags = new Uint8Array(256);
+
+    let off = 8;
+    const walk = (endOff) => {
+      while (off + 12 <= endOff) {
+        const id = str4(off);
+        const contentSize = dv.getInt32(off + 4, true);
+        const childSize = dv.getInt32(off + 8, true);
+        if (contentSize < 0 || childSize < 0) {
+          throw new RangeError("Invalid .vox chunk size (negative)");
+        }
+        const cStart = off + 12;
+        const cEnd = cStart + contentSize;
+        if (cEnd > dv.byteLength || cEnd > endOff) {
+          throw new RangeError("Invalid .vox chunk exceeds buffer bounds");
+        }
+        if (id === "SIZE" && contentSize >= 12) {
+          sx = Math.max(1, Math.min(64, dv.getInt32(cStart, true)));
+          sz = Math.max(1, Math.min(64, dv.getInt32(cStart + 4, true)));
+          sy = Math.max(1, Math.min(64, dv.getInt32(cStart + 8, true)));
+        } else if (id === "XYZI" && contentSize >= 4) {
+          const n = dv.getInt32(cStart, true);
+          if (n < 0 || cStart + 4 + n * 4 > cEnd) {
+            throw new RangeError("Invalid .vox XYZI count exceeds chunk size");
+          }
+          for (let i = 0; i < n; i++) {
+            const p = cStart + 4 + i * 4;
+            const vx = dv.getUint8(p);
+            const vz = dv.getUint8(p + 1);
+            const vy = dv.getUint8(p + 2);
+            const ci = dv.getUint8(p + 3);
+            rawVoxels.push([vx, vy, vz, ci]);
+          }
+        } else if (id === "RGBA" && contentSize >= 1024) {
+          for (let i = 0; i < 255; i++) {
+            const p = cStart + i * 4;
+            palette[i + 1] = [
+              dv.getUint8(p) / 255,
+              dv.getUint8(p + 1) / 255,
+              dv.getUint8(p + 2) / 255,
+            ];
+          }
+        } else if (id === "MATL" && contentSize >= 8) {
+          const mi = dv.getInt32(cStart, true);
+          if (mi >= 1 && mi < 256) {
+            let txt = "";
+            for (let p = cStart + 4; p < Math.min(cEnd, cStart + 256); p++) {
+              const ch = dv.getUint8(p);
+              txt += ch >= 32 && ch < 127 ? String.fromCharCode(ch) : " ";
+            }
+            if (txt.includes("_emit")) matFlags[mi] |= 1;
+            if (txt.includes("_glass")) matFlags[mi] |= 2;
+          }
+        }
+        off = cEnd;
+        if (childSize > 0) walk(Math.min(endOff, off + childSize));
+      }
+    };
+    walk(dv.byteLength);
+
+    const data = new Uint8Array(sx * sy * sz);
+    for (const [vx, vy, vz, ci] of rawVoxels) {
+      if (vx >= sx || vy >= sy || vz >= sz || ci === 0) continue;
+      let matId = ci <= 14 && !palette[ci] ? ci : 1;
+      const col = palette[ci];
+      if (col) {
+        matId = this._nearestMat(col[0], col[1], col[2], (matFlags[ci] & 1) !== 0, (matFlags[ci] & 2) !== 0);
+      }
+      data[(vy * sz + vz) * sx + vx] = matId;
+    }
+    return { id: `custom:${name}`, name, sx, sy, sz, data, voxelCount: rawVoxels.length };
+  },
+
+  encode(data, sx, sy, sz) {
+    const voxels = [];
+    for (let y = 0; y < sy; y++) {
+      for (let z = 0; z < sz; z++) {
+        for (let x = 0; x < sx; x++) {
+          const m = data[(y * sz + z) * sx + x];
+          if (m > 0 && x < 256 && y < 256 && z < 256) {
+            voxels.push([x, z, y, Math.min(255, m)]);
+          }
+        }
+      }
+    }
+    const sizeChunkLen = 12 + 12;
+    const xyziContentLen = 4 + voxels.length * 4;
+    const xyziChunkLen = 12 + xyziContentLen;
+    const rgbaChunkLen = 12 + 1024;
+    const childrenLen = sizeChunkLen + xyziChunkLen + rgbaChunkLen;
+    const totalLen = 8 + 12 + childrenLen;
+
+    const buf = new ArrayBuffer(totalLen);
+    const dv = new DataView(buf);
+    const u8 = new Uint8Array(buf);
+    const put4 = (o, s) => {
+      for (let i = 0; i < 4; i++) u8[o + i] = s.charCodeAt(i);
+    };
+    put4(0, "VOX ");
+    dv.setInt32(4, 150, true);
+    put4(8, "MAIN");
+    dv.setInt32(12, 0, true);
+    dv.setInt32(16, childrenLen, true);
+
+    let o = 20;
+    put4(o, "SIZE");
+    dv.setInt32(o + 4, 12, true);
+    dv.setInt32(o + 8, 0, true);
+    dv.setInt32(o + 12, sx, true);
+    dv.setInt32(o + 16, sz, true);
+    dv.setInt32(o + 20, sy, true);
+    o += sizeChunkLen;
+
+    put4(o, "XYZI");
+    dv.setInt32(o + 4, xyziContentLen, true);
+    dv.setInt32(o + 8, 0, true);
+    dv.setInt32(o + 12, voxels.length, true);
+    let vp = o + 16;
+    for (let i = 0; i < voxels.length; i++) {
+      u8[vp++] = voxels[i][0];
+      u8[vp++] = voxels[i][1];
+      u8[vp++] = voxels[i][2];
+      u8[vp++] = voxels[i][3];
+    }
+    o += xyziChunkLen;
+
+    put4(o, "RGBA");
+    dv.setInt32(o + 4, 1024, true);
+    dv.setInt32(o + 8, 0, true);
+    let rp = o + 12;
+    for (let i = 1; i <= 255; i++) {
+      const m = VOXEL_MATS[i] || VOXEL_MATS[1];
+      u8[rp++] = Math.round(m.rgb[0] * 255);
+      u8[rp++] = Math.round(m.rgb[1] * 255);
+      u8[rp++] = Math.round(m.rgb[2] * 255);
+      u8[rp++] = 255;
+    }
+    u8[rp++] = 0;
+    u8[rp++] = 0;
+    u8[rp++] = 0;
+    u8[rp++] = 255;
+    return u8;
+  },
+};
+
+// ---------- Binary glTF 2.0 (.GLB) Voxel Mesh Exporter (MIT Clean-Room) ----------
+export const GlbVoxelExporter = {
+  exportGeometryArrays(posArr, normArr, colArr, idxArr) {
+    const vCount = Math.floor(posArr.length / 3);
+    const iCount = idxArr.length;
+    if (vCount === 0 || iCount === 0) return null;
+
+    let minX = 1e9;
+    let minY = 1e9;
+    let minZ = 1e9;
+    let maxX = -1e9;
+    let maxY = -1e9;
+    let maxZ = -1e9;
+    for (let i = 0; i < posArr.length; i += 3) {
+      const x = posArr[i];
+      const y = posArr[i + 1];
+      const z = posArr[i + 2];
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+      if (z < minZ) minZ = z;
+      if (z > maxZ) maxZ = z;
+    }
+
+    const posBytes = new Uint8Array(posArr.buffer, posArr.byteOffset, posArr.byteLength);
+    const normBytes = new Uint8Array(normArr.buffer, normArr.byteOffset, normArr.byteLength);
+    const colBytes = new Uint8Array(colArr.buffer, colArr.byteOffset, colArr.byteLength);
+    const idxBytes = new Uint8Array(idxArr.buffer, idxArr.byteOffset, idxArr.byteLength);
+
+    const align4 = (n) => (n + 3) & ~3;
+    const oPos = 0;
+    const oNorm = align4(oPos + posBytes.byteLength);
+    const oCol = align4(oNorm + normBytes.byteLength);
+    const oIdx = align4(oCol + colBytes.byteLength);
+    const binLen = align4(oIdx + idxBytes.byteLength);
+
+    const gltf = {
+      asset: { version: "2.0", generator: "EDEN // HYDRA v6.3.0 Voxel Exporter" },
+      scene: 0,
+      scenes: [{ nodes: [0] }],
+      nodes: [{ mesh: 0, name: "EdenVoxelCreation" }],
+      materials: [{
+        name: "EdenVoxelPBR",
+        pbrMetallicRoughness: { baseColorFactor: [1, 1, 1, 1], metallicFactor: 0.15, roughnessFactor: 0.65 },
+      }],
+      meshes: [{
+        name: "VoxelMesh",
+        primitives: [{
+          attributes: { POSITION: 0, NORMAL: 1, COLOR_0: 2 },
+          indices: 3,
+          material: 0,
+        }],
+      }],
+      buffers: [{ byteLength: binLen }],
+      bufferViews: [
+        { buffer: 0, byteOffset: oPos, byteLength: posBytes.byteLength, target: 34962 },
+        { buffer: 0, byteOffset: oNorm, byteLength: normBytes.byteLength, target: 34962 },
+        { buffer: 0, byteOffset: oCol, byteLength: colBytes.byteLength, target: 34962 },
+        { buffer: 0, byteOffset: oIdx, byteLength: idxBytes.byteLength, target: 34963 },
+      ],
+      accessors: [
+        { bufferView: 0, componentType: 5126, count: vCount, type: "VEC3", min: [minX, minY, minZ], max: [maxX, maxY, maxZ] },
+        { bufferView: 1, componentType: 5126, count: vCount, type: "VEC3" },
+        { bufferView: 2, componentType: 5126, count: vCount, type: "VEC3" },
+        { bufferView: 3, componentType: 5125, count: iCount, type: "SCALAR" },
+      ],
+    };
+
+    const enc = new TextEncoder();
+    const jsonRaw = enc.encode(JSON.stringify(gltf));
+    const jsonPadLen = align4(jsonRaw.byteLength);
+    const totalLen = 12 + 8 + jsonPadLen + 8 + binLen;
+    const out = new Uint8Array(totalLen);
+    const dv = new DataView(out.buffer);
+
+    dv.setUint32(0, 0x46546C67, true);
+    dv.setUint32(4, 2, true);
+    dv.setUint32(8, totalLen, true);
+
+    dv.setUint32(12, jsonPadLen, true);
+    dv.setUint32(16, 0x4E4F534A, true);
+    out.set(jsonRaw, 20);
+    for (let i = jsonRaw.byteLength; i < jsonPadLen; i++) out[20 + i] = 0x20;
+
+    const binHdr = 20 + jsonPadLen;
+    dv.setUint32(binHdr, binLen, true);
+    dv.setUint32(binHdr + 4, 0x004E4942, true);
+    const binStart = binHdr + 8;
+    out.set(posBytes, binStart + oPos);
+    out.set(normBytes, binStart + oNorm);
+    out.set(colBytes, binStart + oCol);
+    out.set(idxBytes, binStart + oIdx);
+    return out;
+  },
+};
+
+// ---------- IndexedDB RLE Save/Load Manager + 32-Step Undo/Redo ----------
+export class VoxelStorageManager {
+  constructor() {
+    this.dbName = "eden_voxel_saves_v1";
+    this.storeName = "slots";
+    this._dbPromise = null;
+    this.undoStack = [];
+    this.redoStack = [];
+    this.maxUndo = 32;
+  }
+
+  _openDb() {
+    if (this._dbPromise) return this._dbPromise;
+    this._dbPromise = new Promise((resolve) => {
+      if (typeof indexedDB === "undefined") {
+        resolve(null);
+        return;
+      }
+      try {
+        const req = indexedDB.open(this.dbName, 1);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains(this.storeName)) {
+            db.createObjectStore(this.storeName, { keyPath: "slot" });
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => resolve(null);
+      } catch {
+        resolve(null);
+      }
+    });
+    return this._dbPromise;
+  }
+
+  pushUndo(snapshot) {
+    if (!snapshot) return;
+    this.undoStack.push(snapshot);
+    if (this.undoStack.length > this.maxUndo) this.undoStack.shift();
+    this.redoStack.length = 0;
+  }
+
+  popUndo(currentSnapshot) {
+    if (this.undoStack.length === 0) return null;
+    if (currentSnapshot) {
+      this.redoStack.push(currentSnapshot);
+      if (this.redoStack.length > this.maxUndo) this.redoStack.shift();
+    }
+    return this.undoStack.pop();
+  }
+
+  popRedo(currentSnapshot) {
+    if (this.redoStack.length === 0) return null;
+    if (currentSnapshot) {
+      this.undoStack.push(currentSnapshot);
+      if (this.undoStack.length > this.maxUndo) this.undoStack.shift();
+    }
+    return this.redoStack.pop();
+  }
+
+  clearHistory() {
+    this.undoStack.length = 0;
+    this.redoStack.length = 0;
+  }
+
+  async saveSlot(slotIdx, payload) {
+    const key = `slot_${Math.max(1, Math.min(6, Number(slotIdx) || 1))}`;
+    const record = { slot: key, savedAt: Date.now(), ...payload };
+    const db = await this._openDb();
+    if (!db) {
+      try {
+        localStorage.setItem(`eden_vox_${key}`, JSON.stringify(record));
+        return true;
+      } catch {
+        return false;
+      }
+    }
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(this.storeName, "readwrite");
+        tx.objectStore(this.storeName).put(record);
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = () => resolve(false);
+      } catch {
+        resolve(false);
+      }
+    });
+  }
+
+  async loadSlot(slotIdx) {
+    const key = `slot_${Math.max(1, Math.min(6, Number(slotIdx) || 1))}`;
+    const db = await this._openDb();
+    if (!db) {
+      try {
+        const raw = localStorage.getItem(`eden_vox_${key}`);
+        return raw ? JSON.parse(raw) : null;
+      } catch {
+        return null;
+      }
+    }
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(this.storeName, "readonly");
+        const req = tx.objectStore(this.storeName).get(key);
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => resolve(null);
+      } catch {
+        resolve(null);
+      }
+    });
+  }
+
+  async listSlots() {
+    const db = await this._openDb();
+    if (!db) return [];
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(this.storeName, "readonly");
+        const req = tx.objectStore(this.storeName).getAll();
+        req.onsuccess = () =>
+          resolve(
+            (req.result || []).map((r) => ({
+              slot: r.slot,
+              savedAt: r.savedAt,
+              voxelCount: r.voxelCount || 0,
+              craterCount: r.craterCount || 0,
+              label: r.label || r.slot,
+            })),
+          );
+        req.onerror = () => resolve([]);
+      } catch {
+        resolve([]);
+      }
+    });
+  }
+}
+
+// ---------- Pure-JS Fallbacks (Guaranteed Zero-Throw Across All Targets) ----------
+function xorshift32(s) {
+  let x = (s | 0) === 0 ? 0x9e3779b9 : s >>> 0;
+  x ^= (x << 13) >>> 0;
+  x ^= x >>> 17;
+  x ^= (x << 5) >>> 0;
+  return x >>> 0;
+}
+
+function isSolidCollision(m) {
+  return m !== 0 && m !== 4 && m !== 6 && m !== 7;
+}
+
+function isAoOccluder(m) {
+  return m !== 0 && m !== 4 && m !== 6 && m !== 7 && m !== 10;
+}
+
+function calcAoVal(s1, s2, c) {
+  const lvl = s1 && s2 ? 0 : 3 - (s1 ? 1 : 0) - (s2 ? 1 : 0) - (c ? 1 : 0);
+  return lvl === 0 ? 0.36 : lvl === 1 ? 0.58 : lvl === 2 ? 0.8 : 1.0;
+}
+
+export function stepCaSandJsFallback(grid, sx, sy, sz, tick = 1, caMode = 0, audioEnergy = 0) {
+  const total = sx * sy * sz;
+  if (!grid || total <= 0) return { changed: 0, reactions: 0 };
+  const moved = new Uint8Array(total);
+  const idxOf = (x, y, z) => (y * sz + z) * sx + x;
+  let rng = xorshift32((Math.imul(tick >>> 0, 0x9e3779b9) ^ 0xa5a51337) >>> 0);
+  let changed = 0;
+  let reactions = 0;
+  const dirs4 = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+  const nbr6 = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+
+  const detonate = (cx, cy, cz) => {
+    const r = 4;
+    const r2 = r * r;
+    reactions++;
+    for (let dy = -r; dy <= r; dy++) {
+      const ny = cy + dy;
+      if (ny < 0 || ny >= sy) continue;
+      for (let dz = -r; dz <= r; dz++) {
+        const nz = cz + dz;
+        if (nz < 0 || nz >= sz) continue;
+        for (let dx = -r; dx <= r; dx++) {
+          const nx = cx + dx;
+          if (nx < 0 || nx >= sx) continue;
+          const d2 = dx * dx + dy * dy + dz * dz;
+          if (d2 <= r2) {
+            const ii = idxOf(nx, ny, nz);
+            if (grid[ii] !== 0) {
+              grid[ii] = d2 >= r2 - 2 ? 6 : 0;
+              moved[ii] = 1;
+              changed++;
+            }
+          }
+        }
+      }
+    }
+  };
+
+  for (let y = 0; y < sy; y++) {
+    const revZ = ((tick + y) & 1) !== 0;
+    for (let zi = 0; zi < sz; zi++) {
+      const z = revZ ? sz - 1 - zi : zi;
+      const revX = ((tick + z) & 1) !== 0;
+      for (let xi = 0; xi < sx; xi++) {
+        const x = revX ? sx - 1 - xi : xi;
+        const idx = idxOf(x, y, z);
+        if (moved[idx]) continue;
+        const m = grid[idx];
+        if (m === 0) continue;
+
+        if (m === 3) {
+          if (y > 0) {
+            const below = idxOf(x, y - 1, z);
+            const bm = grid[below];
+            if (bm === 0 || bm === 4 || bm === 7) {
+              grid[below] = 3;
+              grid[idx] = bm === 4 ? 4 : 0;
+              moved[below] = 1;
+              changed++;
+              continue;
+            }
+            rng = xorshift32(rng);
+            const start = rng & 3;
+            for (let k = 0; k < 4; k++) {
+              const [dx, dz] = dirs4[(start + k) & 3];
+              const nx = x + dx;
+              const nz = z + dz;
+              if (nx >= 0 && nx < sx && nz >= 0 && nz < sz) {
+                const di = idxOf(nx, y - 1, nz);
+                if (grid[di] === 0 || grid[di] === 4) {
+                  const sw = grid[di];
+                  grid[di] = 3;
+                  grid[idx] = sw === 4 ? 4 : 0;
+                  moved[di] = 1;
+                  changed++;
+                  break;
+                }
+              }
+            }
+          }
+        } else if (m === 4) {
+          let reacted = false;
+          for (const [dx, dy, dz] of nbr6) {
+            const nx = x + dx;
+            const ny = y + dy;
+            const nz = z + dz;
+            if (nx >= 0 && nx < sx && ny >= 0 && ny < sy && nz >= 0 && nz < sz) {
+              const ni = idxOf(nx, ny, nz);
+              if (grid[ni] === 5) {
+                grid[ni] = 8;
+                grid[idx] = 7;
+                moved[ni] = 1;
+                moved[idx] = 1;
+                changed += 2;
+                reactions++;
+                reacted = true;
+                break;
+              } else if (grid[ni] === 6) {
+                grid[ni] = 7;
+                moved[ni] = 1;
+                changed++;
+              }
+            }
+          }
+          if (reacted) continue;
+          if (y > 0) {
+            const below = idxOf(x, y - 1, z);
+            if (grid[below] === 0 || grid[below] === 7) {
+              grid[below] = 4;
+              grid[idx] = 0;
+              moved[below] = 1;
+              changed++;
+              continue;
+            }
+          }
+          rng = xorshift32(rng);
+          const start = rng & 3;
+          let flowed = false;
+          if (y > 0) {
+            for (let k = 0; k < 4; k++) {
+              const [dx, dz] = dirs4[(start + k) & 3];
+              const nx = x + dx;
+              const nz = z + dz;
+              if (nx >= 0 && nx < sx && nz >= 0 && nz < sz) {
+                const di = idxOf(nx, y - 1, nz);
+                if (grid[di] === 0) {
+                  grid[di] = 4;
+                  grid[idx] = 0;
+                  moved[di] = 1;
+                  changed++;
+                  flowed = true;
+                  break;
+                }
+              }
+            }
+          }
+          if (!flowed) {
+            for (let k = 0; k < 4; k++) {
+              const [dx, dz] = dirs4[(start + k) & 3];
+              const nx = x + dx;
+              const nz = z + dz;
+              if (nx >= 0 && nx < sx && nz >= 0 && nz < sz) {
+                const si = idxOf(nx, y, nz);
+                if (grid[si] === 0) {
+                  grid[si] = 4;
+                  grid[idx] = 0;
+                  moved[si] = 1;
+                  changed++;
+                  break;
+                }
+              }
+            }
+          }
+        } else if (m === 5) {
+          let solidified = false;
+          for (const [dx, dy, dz] of nbr6) {
+            const nx = x + dx;
+            const ny = y + dy;
+            const nz = z + dz;
+            if (nx >= 0 && nx < sx && ny >= 0 && ny < sy && nz >= 0 && nz < sz) {
+              const ni = idxOf(nx, ny, nz);
+              const nm = grid[ni];
+              if (nm === 4) {
+                grid[idx] = 8;
+                grid[ni] = 7;
+                moved[idx] = 1;
+                moved[ni] = 1;
+                changed += 2;
+                reactions++;
+                solidified = true;
+                break;
+              } else if (nm === 11) {
+                rng = xorshift32(rng);
+                if ((rng & 7) === 0) {
+                  grid[ni] = 6;
+                  moved[ni] = 1;
+                  changed++;
+                  reactions++;
+                }
+              } else if (nm === 14) {
+                detonate(nx, ny, nz);
+              }
+            }
+          }
+          if (solidified) continue;
+          if ((tick & 1) === 0) {
+            if (y > 0) {
+              const below = idxOf(x, y - 1, z);
+              if (grid[below] === 0 || grid[below] === 7) {
+                grid[below] = 5;
+                grid[idx] = 0;
+                moved[below] = 1;
+                changed++;
+                continue;
+              }
+            }
+            rng = xorshift32(rng);
+            const [dx, dz] = dirs4[rng & 3];
+            const nx = x + dx;
+            const nz = z + dz;
+            if (nx >= 0 && nx < sx && nz >= 0 && nz < sz) {
+              const si = idxOf(nx, y, nz);
+              if (grid[si] === 0) {
+                grid[si] = 5;
+                grid[idx] = 0;
+                moved[si] = 1;
+                changed++;
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  for (let y = sy - 1; y >= 0; y--) {
+    for (let z = 0; z < sz; z++) {
+      for (let x = 0; x < sx; x++) {
+        const idx = idxOf(x, y, z);
+        if (moved[idx]) continue;
+        const m = grid[idx];
+        if (m === 6) {
+          rng = xorshift32(rng);
+          for (const [dx, dy, dz] of nbr6) {
+            const nx = x + dx;
+            const ny = y + dy;
+            const nz = z + dz;
+            if (nx >= 0 && nx < sx && ny >= 0 && ny < sy && nz >= 0 && nz < sz) {
+              const ni = idxOf(nx, ny, nz);
+              if (grid[ni] === 11 && (rng & 3) === 0) {
+                grid[ni] = 6;
+                moved[ni] = 1;
+                changed++;
+              } else if (grid[ni] === 14) {
+                detonate(nx, ny, nz);
+              }
+            }
+          }
+          if ((rng & 7) === 0) {
+            grid[idx] = 7;
+            moved[idx] = 1;
+            changed++;
+          } else if (y + 1 < sy) {
+            const above = idxOf(x, y + 1, z);
+            if (grid[above] === 0) {
+              grid[above] = 6;
+              grid[idx] = 0;
+              moved[above] = 1;
+              changed++;
+            }
+          }
+        } else if (m === 7) {
+          rng = xorshift32(rng);
+          if ((rng & 15) === 0 || y + 1 >= sy) {
+            grid[idx] = 0;
+            changed++;
+          } else {
+            const dx = Math.max(-1, Math.min(1, ((rng >> 4) & 3) - 1));
+            const dz = Math.max(-1, Math.min(1, ((rng >> 6) & 3) - 1));
+            const nx = Math.max(0, Math.min(sx - 1, x + dx));
+            const nz = Math.max(0, Math.min(sz - 1, z + dz));
+            const above = idxOf(nx, y + 1, nz);
+            if (grid[above] === 0) {
+              grid[above] = 7;
+              grid[idx] = 0;
+              moved[above] = 1;
+              changed++;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  if (caMode > 0) {
+    const thresh = audioEnergy > 0.35 ? 2 : 3;
+    const snap = grid.slice(0, total);
+    for (let y = 1; y < sy - 1; y++) {
+      for (let z = 1; z < sz - 1; z++) {
+        for (let x = 1; x < sx - 1; x++) {
+          const idx = idxOf(x, y, z);
+          const cur = snap[idx];
+          let bio = 0;
+          let hyd = 0;
+          for (const [dx, dy, dz] of nbr6) {
+            const nm = snap[idxOf(x + dx, y + dy, z + dz)];
+            if (nm === 9) bio++;
+            else if (nm === 13) hyd++;
+          }
+          if (cur === 0 && bio >= thresh && bio <= 4) {
+            rng = xorshift32(rng);
+            if ((rng & 3) === 0) {
+              grid[idx] = caMode === 2 ? 13 : 9;
+              changed++;
+            }
+          } else if (cur === 9 && (bio >= 5 || hyd >= 2)) {
+            grid[idx] = 13;
+            changed++;
+          } else if (cur === 13 && bio === 0 && hyd >= 5) {
+            grid[idx] = 8;
+            changed++;
+          } else if (cur === 8 && hyd >= 3 && audioEnergy > 0.4) {
+            grid[idx] = 9;
+            changed++;
+          }
+        }
+      }
+    }
+  }
+
+  return { changed, reactions };
+}
+
+export function markovGenerateJsFallback(sx, sy, sz, seed = 1337, style = 0, steps = 320) {
+  const out = new Uint8Array(sx * sy * sz);
+  const idxOf = (x, y, z) => (y * sz + z) * sx + x;
+  let rng = xorshift32((seed ^ 0x51f01234) >>> 0);
+  let placed = 0;
+  const cx = sx >> 1;
+  const cz = sz >> 1;
+
+  if (style === 0) {
+    for (let z = 2; z < sz - 2; z++) {
+      for (let x = 2; x < sx - 2; x++) {
+        out[idxOf(x, 0, z)] = 8;
+        out[idxOf(x, 1, z)] = (x + z) & 1 ? 8 : 1;
+        placed += 2;
+      }
+    }
+    const maxH = Math.max(6, sy - 4);
+    for (let z = 4; z < sz - 4; z += 6) {
+      for (let x = 4; x < sx - 4; x += 6) {
+        const isEdge = x <= 6 || x + 6 >= sx || z <= 6 || z + 6 >= sz;
+        if (!isEdge && (x + z) % 12 !== 0) continue;
+        for (let y = 2; y < maxH; y++) {
+          out[idxOf(x, y, z)] = y % 5 === 0 ? 9 : 8;
+          placed++;
+        }
+      }
+    }
+    const archY = Math.max(2, maxH - 2);
+    for (let z = 4; z < sz - 4; z++) {
+      for (let x = 4; x < sx - 4; x++) {
+        const dx = Math.abs(x - cx);
+        const dz = Math.abs(z - cz);
+        if (dx === 0 || dz === 0 || x % 6 === 4 || z % 6 === 4) {
+          const rise = Math.min(3, Math.min(dx, dz) >> 1);
+          const y = Math.min(sy - 1, archY + rise);
+          out[idxOf(x, y, z)] = 1;
+          placed++;
+        } else if (dx + dz <= 5 && archY > 4) {
+          out[idxOf(x, archY, z)] = 10;
+          placed++;
+        }
+      }
+    }
+    for (let y = 2; y < Math.min(sy, (maxH >> 1) + 3); y++) {
+      out[idxOf(cx, y, cz)] = y & 1 ? 13 : 9;
+      placed++;
+    }
+  } else if (style === 1) {
+    const waterY = Math.max(3, sy >> 2);
+    for (let z = 1; z < sz - 1; z++) {
+      for (let x = 1; x < sx - 1; x++) {
+        const fx = (x / sx) * Math.PI * 2;
+        const fz = (z / sz) * Math.PI * 2;
+        const dx = (x - cx) / (sx * 0.46);
+        const dz = (z - cz) / (sz * 0.46);
+        const edge = 1 - (dx * dx + dz * dz);
+        if (edge <= 0) continue;
+        const wave = Math.sin(fx * 1.7 + seed * 0.13) * 0.5 + Math.cos(fz * 2.1 - seed * 0.07) * 0.5;
+        const h = Math.max(1, Math.min(sy - 3, Math.floor(edge * sy * 0.42 + wave * 3.2 + 2)));
+        for (let y = 0; y < h; y++) {
+          const mat = y + 1 === h ? (h <= waterY + 1 ? 3 : h > (sy * 2) / 5 ? 1 : 2) : 1;
+          out[idxOf(x, y, z)] = mat;
+          placed++;
+        }
+        for (let y = h; y <= waterY; y++) {
+          out[idxOf(x, y, z)] = 4;
+          placed++;
+        }
+      }
+    }
+  } else {
+    const walkers = [];
+    const count = Math.max(40, Math.min(1200, steps | 0));
+    for (let w = 0; w < 8; w++) {
+      rng = xorshift32(rng);
+      walkers.push([
+        Math.max(2, rng % Math.max(3, sx - 4)),
+        1,
+        Math.max(2, (rng >>> 8) % Math.max(3, sz - 4)),
+      ]);
+    }
+    for (let s = 0; s < count; s++) {
+      for (let w = 0; w < 8; w++) {
+        let [wx, wy, wz] = walkers[w];
+        const mat = style === 2 ? [10, 12, 14, 9][w & 3] : w & 1 ? 13 : 9;
+        const ii = idxOf(wx, wy, wz);
+        if (out[ii] === 0) {
+          out[ii] = mat;
+          placed++;
+        }
+        rng = xorshift32(rng);
+        const dir = rng % 7;
+        if (dir === 0 && wx + 2 < sx) wx++;
+        else if (dir === 1 && wx > 1) wx--;
+        else if (dir === 2 && wz + 2 < sz) wz++;
+        else if (dir === 3 && wz > 1) wz--;
+        else if ((dir === 4 || dir === 5) && wy + 2 < sy) wy++;
+        else if (wy > 1) wy--;
+        walkers[w] = [wx, wy, wz];
+      }
+    }
+  }
+  return { data: out, placed };
+}
+
+export function aabbSweepJsFallback(grid, sx, sy, sz, vs, ox, oy, oz, px, py, pz, hx, hy, hz, dx, dy, dz) {
+  const inv = 1 / vs;
+  const collides = (cx, cy, cz) => {
+    const minX = Math.floor((cx - hx - ox) * inv);
+    const maxX = Math.floor((cx + hx - ox) * inv);
+    const minY = Math.floor((cy - hy - oy) * inv);
+    const maxY = Math.floor((cy + hy - oy) * inv);
+    const minZ = Math.floor((cz - hz - oz) * inv);
+    const maxZ = Math.floor((cz + hz - oz) * inv);
+    if (maxX < 0 || maxY < 0 || maxZ < 0 || minX >= sx || minY >= sy || minZ >= sz) return 0;
+    const x0 = Math.max(0, minX);
+    const x1 = Math.min(sx - 1, maxX);
+    const y0 = Math.max(0, minY);
+    const y1 = Math.min(sy - 1, maxY);
+    const z0 = Math.max(0, minZ);
+    const z1 = Math.min(sz - 1, maxZ);
+    for (let y = y0; y <= y1; y++) {
+      for (let z = z0; z <= z1; z++) {
+        for (let x = x0; x <= x1; x++) {
+          const m = grid[(y * sz + z) * sx + x];
+          if (isSolidCollision(m)) return m;
+        }
+      }
+    }
+    return 0;
+  };
+
+  let x = px;
+  let y = py;
+  let z = pz;
+  let hitX = 0;
+  let hitY = 0;
+  let hitZ = 0;
+  let grounded = false;
+  let hitMat = 0;
+
+  if (dx !== 0) {
+    const nx = x + dx;
+    const cm = collides(nx, y, z);
+    if (cm === 0) x = nx;
+    else if (collides(nx, y + vs * 1.05, z) === 0) {
+      x = nx;
+      y += vs * 1.05;
+    } else {
+      hitX = dx > 0 ? 1 : -1;
+      hitMat = cm;
+    }
+  }
+  if (dz !== 0) {
+    const nz = z + dz;
+    const cm = collides(x, y, nz);
+    if (cm === 0) z = nz;
+    else if (collides(x, y + vs * 1.05, nz) === 0) {
+      z = nz;
+      y += vs * 1.05;
+    } else {
+      hitZ = dz > 0 ? 1 : -1;
+      hitMat = cm;
+    }
+  }
+  if (dy !== 0) {
+    const ny = y + dy;
+    const cm = collides(x, ny, z);
+    if (cm === 0) y = ny;
+    else {
+      hitY = dy > 0 ? 1 : -1;
+      if (dy < 0) grounded = true;
+      hitMat = cm;
+    }
+  }
+  return { hit: hitMat !== 0, x, y, z, hitX, hitY, hitZ, grounded, hitMat };
+}
+
+function decodeBase64ToBytes(b64) {
+  if (typeof b64 !== "string" || b64.length < 32) return null;
+  try {
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return bytes;
+  } catch {
+    return null;
+  }
+}
+
+// ---------- Rust->WASM Kernel Wrapper + Inline Blob Web Worker Pool ----------
+export class VoxelWasmKernel {
+  constructor() {
+    this.ready = false;
+    this.wasm = null;
+    this.wasmBytes = null;
+    this._loadPromise = null;
+    this._worker = null;
+    this._workerReqId = 1;
+    this._workerPending = new Map();
+    this.backend = "js-fallback";
+  }
+
+  async ensureReady(wasmUrl = "./wasm/voxel-core.wasm") {
+    if (this.wasm) return true;
+    if (this._loadPromise) return this._loadPromise;
+    this._loadPromise = (async () => {
+      try {
+        let bytes = null;
+
+        // 1. Direct global embedded base64
+        if (typeof globalThis.__EDEN_VOXEL_WASM_B64__ === "string" && globalThis.__EDEN_VOXEL_WASM_B64__.length > 32) {
+          bytes = decodeBase64ToBytes(globalThis.__EDEN_VOXEL_WASM_B64__);
+        }
+
+        // 2. Parent window embedded base64 (for standalone srcdoc offline bundle)
+        if (!bytes && typeof window !== "undefined") {
+          try {
+            const pB64 = window.parent && window.parent !== window ? window.parent.__EDEN_VOXEL_WASM_B64__ : null;
+            if (typeof pB64 === "string" && pB64.length > 32) {
+              bytes = decodeBase64ToBytes(pB64);
+            }
+          } catch {}
+        }
+
+        // 3 & 4. Fetch candidates: ./wasm/voxel-core.wasm, import.meta.url relative, ../wasm/voxel-core.wasm
+        if (!bytes && typeof fetch === "function") {
+          const urls = [];
+          if (wasmUrl) urls.push(wasmUrl);
+          if (wasmUrl !== "./wasm/voxel-core.wasm") urls.push("./wasm/voxel-core.wasm");
+          try {
+            if (typeof import.meta?.url === "string" && /^https?:/.test(import.meta.url)) {
+              const relUrl = new URL("../../wasm/voxel-core.wasm", import.meta.url).href;
+              if (!urls.includes(relUrl)) urls.push(relUrl);
+            }
+          } catch {}
+          if (!urls.includes("../wasm/voxel-core.wasm")) urls.push("../wasm/voxel-core.wasm");
+
+          for (const url of urls) {
+            try {
+              const res = await fetch(url, { cache: "force-cache" });
+              if (res && res.ok) {
+                const ab = await res.arrayBuffer();
+                if (ab && ab.byteLength > 64) {
+                  const arr = new Uint8Array(ab);
+                  // Validate WebAssembly magic "\0asm" so an HTML 404 fallback page never fails instantiate noisily
+                  if (arr[0] === 0x00 && arr[1] === 0x61 && arr[2] === 0x73 && arr[3] === 0x6d) {
+                    bytes = arr;
+                    break;
+                  }
+                }
+              }
+            } catch {}
+          }
+        }
+
+        if (bytes && bytes.byteLength > 64) {
+          this.wasmBytes = bytes;
+          const { instance } = await WebAssembly.instantiate(bytes);
+          this.wasm = instance.exports;
+          this.ready = true;
+          this.backend = "rust-wasm";
+          this._spawnWorker(bytes);
+          return true;
+        }
+      } catch (err) {
+        console.warn("[Portals VoxelWasmKernel] Fallback to JS:", err?.message || err);
+      }
+      this.ready = true;
+      this.backend = "js-fallback";
+      return false;
+    })();
+    return this._loadPromise;
+  }
+
+  _spawnWorker(bytes) {
+    if (typeof Worker === "undefined" || typeof Blob === "undefined") return;
+    try {
+      const src = `
+        let w = null;
+        self.onmessage = async (ev) => {
+          const m = ev.data;
+          if (m.type === "init") {
+            const { instance } = await WebAssembly.instantiate(m.bytes);
+            w = instance.exports;
+            self.postMessage({ type: "ready" });
+            return;
+          }
+          if (!w) { self.postMessage({ id: m.id, err: "not-ready" }); return; }
+          if (m.type === "mesh") {
+            const mem = w.memory.buffer;
+            new Uint8Array(mem, w.get_chunk_in_ptr(), 5832).set(m.padded);
+            const idxCnt = w.greedy_mesh_chunk(m.vs, m.ox, m.oy, m.oz, m.trans ? 1 : 0);
+            const vCnt = w.get_last_vert_count();
+            const pos = new Float32Array(mem, w.get_mesh_pos_ptr(), vCnt * 3).slice();
+            const norm = new Float32Array(mem, w.get_mesh_norm_ptr(), vCnt * 3).slice();
+            const uv = new Float32Array(mem, w.get_mesh_uv_ptr(), vCnt * 2).slice();
+            const attr = new Float32Array(mem, w.get_mesh_attr_ptr(), vCnt * 2).slice();
+            const idx = new Uint32Array(mem, w.get_mesh_idx_ptr(), idxCnt).slice();
+            self.postMessage(
+              { id: m.id, vCnt, idxCnt, pos, norm, uv, attr, idx },
+              [pos.buffer, norm.buffer, uv.buffer, attr.buffer, idx.buffer],
+            );
+          } else if (m.type === "sim") {
+            const mem = w.memory.buffer;
+            const len = m.sx * m.sy * m.sz;
+            const simView = new Uint8Array(mem, w.get_sim_a_ptr(), len);
+            simView.set(m.grid);
+            const changed = w.step_ca_sand(m.sx, m.sy, m.sz, m.tick, m.caMode, m.audioEnergy);
+            const reactions = w.get_last_reaction_count();
+            const out = simView.slice();
+            self.postMessage({ id: m.id, changed, reactions, grid: out }, [out.buffer]);
+          }
+        };
+      `;
+      const blob = new Blob([src], { type: "application/javascript" });
+      const url = URL.createObjectURL(blob);
+      const worker = new Worker(url);
+      URL.revokeObjectURL(url);
+      worker.onmessage = (ev) => {
+        const d = ev.data;
+        if (d.type === "ready") {
+          this.backend = "rust-wasm-worker";
+          return;
+        }
+        const cb = this._workerPending.get(d.id);
+        if (cb) {
+          this._workerPending.delete(d.id);
+          cb(d);
+        }
+      };
+      worker.postMessage({ type: "init", bytes: bytes.slice() });
+      this._worker = worker;
+    } catch {}
+  }
+
+  greedyMeshSync(padded18, voxelSize = 0.25, ox = 0, oy = 0, oz = 0, translucent = false) {
+    if (this.wasm) {
+      const mem = this.wasm.memory.buffer;
+      new Uint8Array(mem, this.wasm.get_chunk_in_ptr(), 5832).set(padded18);
+      const idxCnt = this.wasm.greedy_mesh_chunk(voxelSize, ox, oy, oz, translucent ? 1 : 0);
+      const vCnt = this.wasm.get_last_vert_count();
+      if (vCnt === 0 || idxCnt === 0) return null;
+      return {
+        vCnt,
+        idxCnt,
+        pos: new Float32Array(mem, this.wasm.get_mesh_pos_ptr(), vCnt * 3).slice(),
+        norm: new Float32Array(mem, this.wasm.get_mesh_norm_ptr(), vCnt * 3).slice(),
+        uv: new Float32Array(mem, this.wasm.get_mesh_uv_ptr(), vCnt * 2).slice(),
+        attr: new Float32Array(mem, this.wasm.get_mesh_attr_ptr(), vCnt * 2).slice(),
+        idx: new Uint32Array(mem, this.wasm.get_mesh_idx_ptr(), idxCnt).slice(),
+      };
+    }
+    return this._greedyMeshJsFallback(padded18, voxelSize, ox, oy, oz, translucent);
+  }
+
+  greedyMeshAsync(padded18, voxelSize = 0.25, ox = 0, oy = 0, oz = 0, translucent = false) {
+    if (this._worker && this.backend === "rust-wasm-worker") {
+      return new Promise((resolve) => {
+        const id = this._workerReqId++;
+        this._workerPending.set(id, (d) => resolve(d.vCnt > 0 ? d : null));
+        const copy = padded18.slice();
+        this._worker.postMessage(
+          { type: "mesh", id, padded: copy, vs: voxelSize, ox, oy, oz, trans: !!translucent },
+          [copy.buffer],
+        );
+      });
+    }
+    return Promise.resolve(this.greedyMeshSync(padded18, voxelSize, ox, oy, oz, translucent));
+  }
+
+  stepCaSandSync(grid, sx, sy, sz, tick = 1, caMode = 0, audioEnergy = 0) {
+    const len = sx * sy * sz;
+    if (this.wasm && len <= 64 * 64 * 64) {
+      const mem = this.wasm.memory.buffer;
+      const view = new Uint8Array(mem, this.wasm.get_sim_a_ptr(), len);
+      view.set(grid.subarray(0, len));
+      const changed = this.wasm.step_ca_sand(sx, sy, sz, tick >>> 0, caMode >>> 0, Number(audioEnergy) || 0);
+      const reactions = this.wasm.get_last_reaction_count();
+      grid.set(view);
+      return { changed, reactions };
+    }
+    return stepCaSandJsFallback(grid, sx, sy, sz, tick, caMode, audioEnergy);
+  }
+
+  markovGenerateSync(sx, sy, sz, seed = 1337, style = 0, steps = 320) {
+    const len = sx * sy * sz;
+    if (this.wasm && len <= 64 * 64 * 64) {
+      const out = new Uint8Array(len);
+      const placed = this.wasm.markov_generate(sx, sy, sz, seed >>> 0, style >>> 0, steps >>> 0);
+      const view = new Uint8Array(this.wasm.memory.buffer, this.wasm.get_sim_a_ptr(), len);
+      out.set(view);
+      return { data: out, placed };
+    }
+    return markovGenerateJsFallback(sx, sy, sz, seed, style, steps);
+  }
+
+  aabbSweepSync(grid, sx, sy, sz, vs, ox, oy, oz, px, py, pz, hx, hy, hz, dx, dy, dz) {
+    const len = sx * sy * sz;
+    if (this.wasm && len <= 64 * 64 * 64) {
+      const mem = this.wasm.memory.buffer;
+      new Uint8Array(mem, this.wasm.get_sim_a_ptr(), len).set(grid.subarray(0, len));
+      const hit = this.wasm.aabb_sweep(sx, sy, sz, vs, ox, oy, oz, px, py, pz, hx, hy, hz, dx, dy, dz);
+      const o = new Float32Array(mem, this.wasm.get_aabb_out_ptr(), 8);
+      return { hit: !!hit, x: o[0], y: o[1], z: o[2], hitX: o[3], hitY: o[4], hitZ: o[5], grounded: o[6] > 0.5, hitMat: o[7] | 0 };
+    }
+    return aabbSweepJsFallback(grid, sx, sy, sz, vs, ox, oy, oz, px, py, pz, hx, hy, hz, dx, dy, dz);
+  }
+
+  rleEncode(u8) {
+    if (this.wasm && u8.length <= 64 * 64 * 64) {
+      const mem = this.wasm.memory.buffer;
+      new Uint8Array(mem, this.wasm.get_sim_a_ptr(), u8.length).set(u8);
+      const outLen = this.wasm.rle_encode(u8.length);
+      return new Uint8Array(mem, this.wasm.get_rle_buf_ptr(), outLen).slice();
+    }
+    const out = [];
+    for (let i = 0; i < u8.length; ) {
+      const v = u8[i];
+      let run = 1;
+      while (i + run < u8.length && run < 255 && u8[i + run] === v) run++;
+      out.push(run, v);
+      i += run;
+    }
+    return new Uint8Array(out);
+  }
+
+  rleDecode(rle, maxOut) {
+    if (this.wasm && rle.length <= 524288 && maxOut <= 64 * 64 * 64) {
+      const mem = this.wasm.memory.buffer;
+      new Uint8Array(mem, this.wasm.get_rle_buf_ptr(), rle.length).set(rle);
+      const outLen = this.wasm.rle_decode(rle.length, maxOut);
+      return new Uint8Array(mem, this.wasm.get_sim_a_ptr(), outLen).slice();
+    }
+    const out = new Uint8Array(maxOut);
+    let p = 0;
+    for (let i = 0; i + 1 < rle.length && p < maxOut; i += 2) {
+      const run = rle[i];
+      const v = rle[i + 1];
+      for (let k = 0; k < run && p < maxOut; k++) out[p++] = v;
+    }
+    return out;
+  }
+
+  // Pure-JS culled mesher with 4-level AO and verified outward CCW winding
+  _greedyMeshJsFallback(p18, vs, ox, oy, oz, wantTrans) {
+    const pos = [];
+    const norm = [];
+    const uv = [];
+    const attr = [];
+    const idx = [];
+    const at = (x, y, z) =>
+      x >= 0 && y >= 0 && z >= 0 && x < 18 && y < 18 && z < 18 ? p18[(y * 18 + z) * 18 + x] : 0;
+    const isTr = (m) => m === 4 || m === 6 || m === 7 || m === 10;
+    // Each face: [nx, ny, nz, uAxis, vAxis, 4 corners in outward CCW order]
+    const dirs = [
+      [1, 0, 0, [0, 0, -1], [0, 1, 0], [[1, 0, 1], [1, 0, 0], [1, 1, 0], [1, 1, 1]]],
+      [-1, 0, 0, [0, 0, 1], [0, 1, 0], [[0, 0, 0], [0, 0, 1], [0, 1, 1], [0, 1, 0]]],
+      [0, 1, 0, [1, 0, 0], [0, 0, -1], [[0, 1, 1], [1, 1, 1], [1, 1, 0], [0, 1, 0]]],
+      [0, -1, 0, [1, 0, 0], [0, 0, 1], [[0, 0, 0], [1, 0, 0], [1, 0, 1], [0, 0, 1]]],
+      [0, 0, 1, [1, 0, 0], [0, 1, 0], [[0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]]],
+      [0, 0, -1, [-1, 0, 0], [0, 1, 0], [[1, 0, 0], [0, 0, 0], [0, 1, 0], [1, 1, 0]]],
+    ];
+    let vc = 0;
+    for (let y = 1; y <= 16; y++) {
+      for (let z = 1; z <= 16; z++) {
+        for (let x = 1; x <= 16; x++) {
+          const m = at(x, y, z);
+          if (!m) continue;
+          if (wantTrans ? !isTr(m) : isTr(m)) continue;
+          for (const [nx, ny, nz, uVec, vVec, q] of dirs) {
+            const bx = x + nx;
+            const by = y + ny;
+            const bz = z + nz;
+            const nm = at(bx, by, bz);
+            if (wantTrans ? nm && (nm === m || !isTr(nm)) : nm && !isTr(nm)) continue;
+
+            const occ = (du, dv) =>
+              isAoOccluder(at(bx + uVec[0] * du + vVec[0] * dv, by + uVec[1] * du + vVec[1] * dv, bz + uVec[2] * du + vVec[2] * dv));
+            const aos = wantTrans
+              ? [1, 1, 1, 1]
+              : [
+                  calcAoVal(occ(-1, 0), occ(0, -1), occ(-1, -1)),
+                  calcAoVal(occ(1, 0), occ(0, -1), occ(1, -1)),
+                  calcAoVal(occ(1, 0), occ(0, 1), occ(1, 1)),
+                  calcAoVal(occ(-1, 0), occ(0, 1), occ(-1, 1)),
+                ];
+
+            for (let k = 0; k < 4; k++) {
+              pos.push(ox + (x - 1 + q[k][0]) * vs, oy + (y - 1 + q[k][1]) * vs, oz + (z - 1 + q[k][2]) * vs);
+              norm.push(nx, ny, nz);
+              uv.push(k === 1 || k === 2 ? 1 : 0, k >= 2 ? 1 : 0);
+              attr.push(m, aos[k]);
+            }
+            if (aos[0] + aos[2] < aos[1] + aos[3]) {
+              idx.push(vc + 1, vc + 2, vc + 3, vc + 1, vc + 3, vc);
+            } else {
+              idx.push(vc, vc + 1, vc + 2, vc, vc + 2, vc + 3);
+            }
+            vc += 4;
+          }
+        }
+      }
+    }
+    if (!vc) return null;
+    return {
+      vCnt: vc,
+      idxCnt: idx.length,
+      pos: new Float32Array(pos),
+      norm: new Float32Array(norm),
+      uv: new Float32Array(uv),
+      attr: new Float32Array(attr),
+      idx: new Uint32Array(idx),
+    };
+  }
+}
+
+// ---------- Shared 1x1 Black Dummy Texture (Prevents Unbound sampler2D Warnings) ----------
+let _sharedDummyBlackTex = null;
+export function getDummyBlackTexture() {
+  if (!_sharedDummyBlackTex) {
+    _sharedDummyBlackTex = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1, THREE.RGBAFormat);
+    _sharedDummyBlackTex.minFilter = THREE.NearestFilter;
+    _sharedDummyBlackTex.magFilter = THREE.NearestFilter;
+    _sharedDummyBlackTex.wrapS = THREE.ClampToEdgeWrapping;
+    _sharedDummyBlackTex.wrapT = THREE.ClampToEdgeWrapping;
+    _sharedDummyBlackTex.userData = { sharedVoxelTex: true };
+    _sharedDummyBlackTex.needsUpdate = true;
+  }
+  return _sharedDummyBlackTex;
+}
+
+// ---------- High-Fidelity WebGL2 PBR + AO + Emissive + Hydra + Clipping + Fog Voxel Materials ----------
+export function buildVoxelChunkGeometry(meshData, biomeSoilRgb = null) {
+  if (!meshData || !meshData.vCnt) return null;
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.BufferAttribute(meshData.pos, 3));
+  geo.setAttribute("normal", new THREE.BufferAttribute(meshData.norm, 3));
+  geo.setAttribute("uv", new THREE.BufferAttribute(meshData.uv, 2));
+  const vCnt = meshData.vCnt;
+  const col = new Float32Array(vCnt * 3);
+  const emit = new Float32Array(vCnt);
+  const hydraMask = new Float32Array(vCnt);
+  for (let i = 0; i < vCnt; i++) {
+    const matId = Math.round(meshData.attr[i * 2]);
+    const ao = meshData.attr[i * 2 + 1];
+    const def = VOXEL_MATS[matId] || VOXEL_MATS[1];
+    const rgb = matId === 2 && biomeSoilRgb ? biomeSoilRgb : def.rgb;
+    const shade = def.emit > 0.5 ? 0.55 + 0.45 * ao : ao;
+    col[i * 3] = rgb[0] * shade;
+    col[i * 3 + 1] = rgb[1] * shade;
+    col[i * 3 + 2] = rgb[2] * shade;
+    emit[i] = def.emit || 0;
+    hydraMask[i] = matId === 13 ? 1.0 : 0.0;
+  }
+  geo.setAttribute("color", new THREE.BufferAttribute(col, 3));
+  geo.setAttribute("aEmit", new THREE.BufferAttribute(emit, 1));
+  geo.setAttribute("aHydra", new THREE.BufferAttribute(hydraMask, 1));
+  geo.setIndex(new THREE.BufferAttribute(meshData.idx, 1));
+  geo.computeBoundingSphere();
+  geo.computeBoundingBox();
+  return geo;
+}
+
+export function createVoxelSurfaceMaterial(translucent = false, hydraTex = null, opts = {}) {
+  const dummyTex = getDummyBlackTexture();
+  const sunDir = opts.sunDir instanceof THREE.Vector3
+    ? opts.sunDir.clone().normalize()
+    : new THREE.Vector3(0.58, 0.78, 0.34).normalize();
+  const ambBottom = opts.ambientBottom instanceof THREE.Color
+    ? opts.ambientBottom.clone()
+    : new THREE.Color(0.14, 0.19, 0.28);
+  const ambTop = opts.ambientTop instanceof THREE.Color
+    ? opts.ambientTop.clone()
+    : new THREE.Color(0.88, 0.94, 1.0);
+
+  const uniforms = THREE.UniformsUtils.merge([
+    THREE.UniformsUtils.clone(THREE.UniformsLib.fog),
+    {
+      uTime: { value: 0 },
+      uAudio: { value: 0 },
+      uSunDir: { value: sunDir },
+      uAmbBottom: { value: ambBottom },
+      uAmbTop: { value: ambTop },
+      uEmissiveScale: { value: Number.isFinite(opts.emissiveScale) ? opts.emissiveScale : 0.78 },
+      uHydraTex: { value: hydraTex || dummyTex },
+      uHasHydra: { value: hydraTex ? 1.0 : 0.0 },
+      uTrans: { value: translucent ? 1.0 : 0.0 },
+    },
+  ]);
+
+  // Note: DO NOT set vertexColors: true when declaring attribute vec3 color manually in r170!
+  const mat = new THREE.ShaderMaterial({
+    uniforms,
+    clipping: true,
+    fog: true,
+    transparent: !!translucent,
+    depthWrite: !translucent,
+    side: translucent ? THREE.DoubleSide : THREE.FrontSide,
+    vertexShader: `
+      attribute vec3 color;
+      attribute float aEmit;
+      attribute float aHydra;
+      varying vec3 vColor;
+      varying vec3 vNormal;
+      varying vec3 vWorldPos;
+      varying vec2 vUv;
+      varying float vEmit;
+      varying float vHydra;
+      #include <clipping_planes_pars_vertex>
+      #include <fog_pars_vertex>
+      void main() {
+        vColor = color;
+        vUv = uv;
+        vEmit = aEmit;
+        vHydra = aHydra;
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        vNormal = normalize(mat3(modelMatrix) * normal);
+        vec4 mvPosition = viewMatrix * wp;
+        gl_Position = projectionMatrix * mvPosition;
+        #include <clipping_planes_vertex>
+        #include <fog_vertex>
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform float uAudio;
+      uniform vec3 uSunDir;
+      uniform vec3 uAmbBottom;
+      uniform vec3 uAmbTop;
+      uniform float uEmissiveScale;
+      uniform sampler2D uHydraTex;
+      uniform float uHasHydra;
+      uniform float uTrans;
+      varying vec3 vColor;
+      varying vec3 vNormal;
+      varying vec3 vWorldPos;
+      varying vec2 vUv;
+      varying float vEmit;
+      varying float vHydra;
+      #include <clipping_planes_pars_fragment>
+      #include <fog_pars_fragment>
+      void main() {
+        #include <clipping_planes_fragment>
+        vec3 N = normalize(vNormal);
+        if (!gl_FrontFacing) N = -N;
+        vec3 V = normalize(cameraPosition - vWorldPos);
+        vec3 L = normalize(uSunDir);
+        float ndl = max(0.0, dot(N, L));
+        float wrap = max(0.0, dot(N, L) * 0.55 + 0.45);
+        vec3 H = normalize(L + V);
+        float spec = pow(max(0.0, dot(N, H)), 28.0);
+        float fres = pow(1.0 - max(0.0, dot(N, V)), 3.2);
+
+        // Micro-voxel bevel edge crispness along greedy tiled UV
+        vec2 f = fract(vUv);
+        float edge = smoothstep(0.0, 0.08, min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y)));
+        vec3 base = vColor * (0.86 + 0.14 * edge);
+
+        // Live Hydra o0 texture projection on Hydra Shader Blocks (ID 13)
+        if (vHydra > 0.5 && uHasHydra > 0.5) {
+          vec2 huv = fract(vUv * 0.25 + vec2(uTime * 0.04, 0.0));
+          vec3 hcol = texture2D(uHydraTex, huv).rgb;
+          base = mix(base, hcol * 1.25, 0.84);
+        }
+
+        vec3 hemi = mix(uAmbBottom, uAmbTop, N.y * 0.5 + 0.5);
+        vec3 lit = base * (hemi * 0.50 + vec3(1.05, 0.99, 0.90) * (ndl * 0.72 + wrap * 0.24));
+        lit += vec3(0.32, 0.42, 0.52) * spec * (uTrans > 0.5 ? 0.95 : 0.26);
+        lit += vec3(0.20, 0.75, 0.95) * fres * (uTrans > 0.5 ? 0.65 : 0.12);
+
+        // Audio-reactive emissive glow (Lava, Fire, Biolum, Hydra, Plasma)
+        if (vEmit > 0.05) {
+          float pulse = 1.0 + uAudio * 0.55 + 0.12 * sin(uTime * 4.2 + vWorldPos.x * 2.0 + vWorldPos.z * 2.0);
+          lit += base * vEmit * uEmissiveScale * pulse;
+        }
+
+        lit = clamp(lit, vec3(0.0), vec3(24.0));
+        float alpha = uTrans > 0.5 ? clamp(0.56 + fres * 0.34, 0.38, 0.92) : 1.0;
+        gl_FragColor = vec4(lit, alpha);
+        #include <fog_fragment>
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }
+    `,
+  });
+  return { mat, uniforms };
+}
+
+// ---------- Procedural Voxel Audio Synthesizer ----------
+export class VoxelAudioSynth {
+  constructor() {
+    this.enabled = true;
+    this.ctx = null;
+  }
+  _ctx() {
+    if (!this.enabled || typeof window === "undefined") return null;
+    try {
+      if (!this.ctx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return null;
+        this.ctx = new AC();
+      }
+      if (this.ctx.state === "suspended") void this.ctx.resume();
+      return this.ctx;
+    } catch {
+      return null;
+    }
+  }
+  play(kind = "build") {
+    const c = this._ctx();
+    if (!c) return;
+    const now = c.currentTime;
+    try {
+      const osc = c.createOscillator();
+      const g = c.createGain();
+      if (kind === "crater" || kind === "plasma") {
+        osc.type = "sawtooth";
+        osc.frequency.setValueAtTime(kind === "plasma" ? 190 : 125, now);
+        osc.frequency.exponentialRampToValueAtTime(28, now + 0.32);
+        g.gain.setValueAtTime(0.18, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
+      } else if (kind === "shatter") {
+        osc.type = "triangle";
+        osc.frequency.setValueAtTime(980, now);
+        osc.frequency.exponentialRampToValueAtTime(160, now + 0.18);
+        g.gain.setValueAtTime(0.14, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+      } else if (kind === "hiss") {
+        osc.type = "square";
+        osc.frequency.setValueAtTime(1400, now);
+        osc.frequency.exponentialRampToValueAtTime(420, now + 0.12);
+        g.gain.setValueAtTime(0.06, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+      } else if (kind === "stamp") {
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(220, now);
+        osc.frequency.exponentialRampToValueAtTime(440, now + 0.14);
+        g.gain.setValueAtTime(0.14, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+      } else {
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(520, now);
+        osc.frequency.exponentialRampToValueAtTime(680, now + 0.06);
+        g.gain.setValueAtTime(0.08, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+      }
+      osc.connect(g);
+      g.connect(c.destination);
+      osc.start(now);
+      osc.stop(now + 0.36);
+    } catch {}
+  }
+}
+
+let _sharedKernel = null;
+let _sharedStorage = null;
+let _sharedAudio = null;
+
+export function getSharedVoxelKernel() {
+  if (!_sharedKernel) _sharedKernel = new VoxelWasmKernel();
+  return _sharedKernel;
+}
+
+export function getSharedVoxelStorage() {
+  if (!_sharedStorage) _sharedStorage = new VoxelStorageManager();
+  return _sharedStorage;
+}
+
+export function getSharedVoxelAudio() {
+  if (!_sharedAudio) _sharedAudio = new VoxelAudioSynth();
+  return _sharedAudio;
+}

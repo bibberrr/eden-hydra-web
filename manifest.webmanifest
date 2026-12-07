@@ -1,0 +1,14 @@
+{
+  "name": "EDEN // HYDRA — AI Portals × PlanetSynth XR",
+  "short_name": "EDEN HYDRA",
+  "description": "Audio-reactive PlanetSynth + Breakcore + Hydra + 471 AI Portals for Desktop & Meta Quest 3 WebXR / Mixed Reality.",
+  "start_url": "./index.html",
+  "display": "fullscreen",
+  "background_color": "#05070b",
+  "theme_color": "#05070b",
+  "categories": [
+    "music",
+    "entertainment",
+    "vr"
+  ]
+}
