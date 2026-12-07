@@ -28576,6 +28576,11 @@ class E5 {
         "webglcontextrestored",
         this.handleHydraRestoredBound,
       ));
+    try {
+      const qs = new URLSearchParams(location.search);
+      const syncUrl = qs.get("sync");
+      if (syncUrl) this.connectCloudSync(syncUrl, qs.get("room") || "eden-main");
+    } catch {}
   }
   computeEffectiveDpr() {
     const e = window.innerWidth >= 1600 ? 1 : 1.25,
@@ -31267,6 +31272,51 @@ class E5 {
     } catch {
       return null;
     }
+  }
+  connectCloudSync(syncUrl, roomId = "eden-main") {
+    const raw = String(syncUrl || "").trim();
+    if (!raw || typeof WebSocket > "u") return null;
+    try {
+      this._cloudSyncWs?.close();
+    } catch {}
+    const u = new URL(raw, location.href);
+    u.searchParams.set("room", roomId || "eden-main");
+    u.searchParams.set("client", "web-studio");
+    const ws = new WebSocket(u.toString());
+    this._cloudSyncWs = ws;
+    const send = (obj) => {
+      try {
+        if (ws.readyState === 1) ws.send(JSON.stringify(obj));
+      } catch {}
+    };
+    ws.addEventListener("open", () => {
+      this.callbacks.onStatusMessage?.(`☁ Cloud VR Sync connected (${roomId})`, "ok");
+    });
+    ws.addEventListener("message", (ev) => {
+      try {
+        const msg = JSON.parse(String(ev.data || "{}"));
+        if (msg.type === "world_hop" && msg.worldId) {
+          if (msg.worldId === "planet-eden") {
+            this.setViewMode("planet");
+          } else {
+            void this.handlePortalGunHop({ targetId: msg.worldId });
+          }
+        }
+      } catch {}
+    });
+    const api = {
+      ws,
+      sendWorldHop: (worldId) => send({ type: "world_hop", worldId }),
+      sendHydra: (code) => send({ type: "hydra_sync", code }),
+      sendVoxelEdits: (cells) => send({ type: "voxel_edit", cells }),
+      close: () => {
+        try {
+          ws.close();
+        } catch {}
+      },
+    };
+    window.__edenCloudSync = api;
+    return api;
   }
   dispose() {
     if (this._blurBound) {
