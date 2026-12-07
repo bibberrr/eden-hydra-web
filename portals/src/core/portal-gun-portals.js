@@ -304,6 +304,8 @@ export class PortalsPortalGun {
       title,
       openAnim: 0,
       prevZ: null,
+      consumed: false,
+      consumeAnim: 0,
     };
   }
 
@@ -423,6 +425,15 @@ export class PortalsPortalGun {
     boltGrp.position.copy(origin);
     this.root.add(boltGrp);
 
+    let boltMaxDist = opts.maxDist || (isVr ? 5.8 : 8.5);
+    const bvh = this.engine.fpsRig?.getBvh?.();
+    if (bvh && bvh.triCount > 0) {
+      const bHit = bvh.raycast(origin.x, origin.y, origin.z, dir.x, dir.y, dir.z, boltMaxDist);
+      if (bHit && Number.isFinite(bHit.dist) && bHit.dist > 1.35) {
+        boltMaxDist = Math.max(1.35, bHit.dist - 0.55);
+      }
+    }
+
     this.bolts.push({
       mesh: boltGrp,
       coreMat,
@@ -431,8 +442,8 @@ export class PortalsPortalGun {
       dir,
       refEyeY: camWorldPos.y,
       traveled: 0,
-      maxDist: opts.maxDist || (isVr ? 6.2 : 10.5),
-      speed: 48,
+      maxDist: boltMaxDist,
+      speed: 52,
       onImpact: executeImpact,
     });
     return { fired: true, instant: false };
@@ -677,20 +688,29 @@ export class PortalsPortalGun {
 
     const tickP = (p) => {
       if (!p) return false;
-      p.openAnim = Math.min(1, p.openAnim + d * 3.2);
+      if (p.consumed) {
+        p.consumeAnim = Math.min(1, p.consumeAnim + d * 4.8);
+        p.group.scale.setScalar(1 + p.consumeAnim * 0.55);
+        p.uniforms.uTime.value = this.time;
+        p.uniforms.uOpen.value = Math.max(0.01, 1 - p.consumeAnim);
+        p.haloMat.opacity = Math.max(0, (1 - p.consumeAnim) * 0.65);
+        return false;
+      }
+      p.openAnim = Math.min(1, p.openAnim + d * 3.8);
       const ease = 1 - Math.pow(1 - p.openAnim, 3);
       p.group.scale.setScalar(Math.max(0.01, ease));
       p.uniforms.uTime.value = this.time;
       p.uniforms.uOpen.value = ease;
       p.halo.rotation.z = this.time * (p.pairSlot === "B" ? -1.4 : 1.4);
 
-      if (playerPos && this._tpCooldown <= 0 && p.openAnim > 0.35) {
+      if (playerPos && this._tpCooldown <= 0 && p.openAnim > 0.3) {
         const rel = this._v1.copy(playerPos).sub(p.pos);
         const lz = rel.dot(p.facingDir);
         const right = this._v2.set(-p.facingDir.z, 0, p.facingDir.x);
+        if (right.lengthSq() > 1e-6) right.normalize();
         const lx = rel.dot(right);
         const ly = rel.y;
-        const inside = (lx * lx) / (2.15 * 2.15) + (ly * ly) / (2.85 * 2.85) < 1.0;
+        const inside = (lx * lx) / (2.25 * 2.25) + (ly * ly) / (2.95 * 2.95) < 1.0;
         const dist3d = rel.length();
         if (isVr && inside && lz > 0.2 && lz < 3.6) {
           const nowMs = performance.now();
@@ -700,18 +720,28 @@ export class PortalsPortalGun {
             this.engine._xrHook?.pulseHaptic?.("both", prox, 22);
           }
         }
+        const sweptSignFlip = p.prevZ !== null && p.prevZ * lz <= 0 && Math.abs(lz) < 2.4;
         const crossed =
-          (inside && Math.abs(lz) < 1.45 && (p.prevZ === null || p.prevZ * lz <= 0 || Math.abs(lz) < 0.95)) ||
-          dist3d < 1.35;
+          (inside && (sweptSignFlip || (Math.abs(lz) < 1.45 && (p.prevZ === null || Math.abs(lz) < 1.0)))) ||
+          dist3d < 1.42;
         p.prevZ = lz;
         return crossed;
       }
       return false;
     };
 
-    for (const p of this.hopPortals) {
+    for (let hi = this.hopPortals.length - 1; hi >= 0; hi--) {
+      const p = this.hopPortals[hi];
+      if (p.consumed && p.consumeAnim >= 1) {
+        this._disposePortal(p);
+        this.hopPortals.splice(hi, 1);
+        continue;
+      }
       if (tickP(p)) {
+        p.consumed = true;
+        p.consumeAnim = 0.01;
         this._tpCooldown = 1.6;
+        this._spawnSplat(p.pos, "#ccff88");
         this.engine._xrHook?.pulseHaptic?.("both", 0.95, 130);
         opts.onHopCrossed?.(p);
         break;

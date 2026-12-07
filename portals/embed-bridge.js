@@ -1057,6 +1057,9 @@ const l = {
   async jumpToWorld(e, r) {
     return t ? t.jumpToWorld(e, r) : !1;
   },
+  preloadWorld(e) {
+    return t?.preloadWorld ? t.preloadWorld(e) : !1;
+  },
   next() {
     t?.nextWorld();
   },

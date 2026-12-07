@@ -544,9 +544,11 @@ class ve {
       e =
         s && s.def.antechamber
           ? this._anteMs()
-          : isFpsOrVr
-            ? Math.min(2.2, Math.max(0.8, rawBudget * 0.45))
-            : Math.min(6, rawBudget);
+          : this._urgentLoad
+            ? Math.min(18, rawBudget)
+            : isFpsOrVr
+              ? Math.min(2.2, Math.max(0.8, rawBudget * 0.45))
+              : Math.min(6, rawBudget);
     if (performance.now() - this._slice < e) return Promise.resolve();
     const i = this._sleeping
       ? new Promise((r) => setTimeout(r, 0))
@@ -1222,24 +1224,46 @@ class ve {
     ((t = t || Rt(this) || St(this) || this._pick()), this._complete(t));
     const s = (this.visits[t.id] = (this.visits[t.id] || 0) + 1),
       e = this.opts.fixedSeed ?? ct(this.session + ":" + t.id + ":" + s),
-      i = (this.next = { ready: !1, def: t });
-    this._load(t, e)
+      i = (this.next = { ready: !1, def: t, _promise: null });
+    const p = this._load(t, e)
       .then((r) => {
-        !this._disposed && this.next === i ? (this.next = r) : this._dispose(r);
+        if (!this._disposed && this.next === i) {
+          this.next = r;
+          return r;
+        }
+        this._dispose(r);
+        return null;
       })
       .catch((r) => {
-        this._disposed ||
-          (console.error("world failed", t.id, r),
-          this.events.status({ error: t.id + ": " + r.message }),
-          this.tourDef === t && (this.tourDef = null),
-          this.seriesFailed.add(t.id),
+        if (!this._disposed) {
+          console.error("world failed", t.id, r);
+          this.events.status({ error: t.id + ": " + r.message });
+          this.tourDef === t && (this.tourDef = null);
+          this.seriesFailed.add(t.id);
           this.next === i &&
             ((this.next = null),
             this.opts.freeze ||
               setTimeout(() => {
                 this._disposed || this._queueNext();
-              }, 200)));
+              }, 200));
+        }
+        return null;
       });
+    i._promise = p;
+    return p;
+  }
+  preloadWorld(t) {
+    if (this._disposed || !t) return !1;
+    const e = this.findWorldDef(t);
+    if (!e) return !1;
+    if (this.cur?.def?.id === e.id) return !0;
+    if (this.next?.def?.id === e.id) return !0;
+    this._queueTimer &&
+      (clearTimeout(this._queueTimer), (this._queueTimer = 0));
+    if (this.next && this.next.ready) this._dispose(this.next);
+    this.next = null;
+    this._queueNext(e);
+    return !0;
   }
   async start(t, s) {
     const e = t || this._pick(),
@@ -1342,7 +1366,17 @@ class ve {
     let r = null;
     if (this.next && this.next.ready && this.next.def?.id === e.id)
       ((r = this.next), (this.next = null));
-    else {
+    else if (this.next && !this.next.ready && this.next.def?.id === e.id && this.next._promise) {
+      this._urgentLoad = !0;
+      try {
+        r = await this.next._promise;
+      } finally {
+        this._urgentLoad = !1;
+      }
+      if (this.next === r) this.next = null;
+      if (this._disposed || i !== this._jumpSeq) return (r && this._dispose(r), !1);
+    }
+    if (!r) {
       (this.next && this.next.ready && this._dispose(this.next),
         (this.next = null));
       const n = (this.visits[e.id] = (this.visits[e.id] || 0) + 1),
@@ -1378,7 +1412,7 @@ class ve {
       (this._wantBoost = !1),
       (this.arrived = 1 / 0),
       (this.camInit = !1),
-      (this.fade = 0),
+      (this.fade = s.portalHop ? 0.88 : 0),
       (this.lastId = e.id),
       this.recent.push(e.id),
       this.recent.length > 24 && this.recent.shift(),

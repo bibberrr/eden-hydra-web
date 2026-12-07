@@ -11836,12 +11836,15 @@ class PlanetPortalGunManager {
       label: lbl,
       preview,
       worldSpec,
+      targetId: worldSpec?.id || null,
       localPos: localPos.clone(),
       localNormal: localNormal.clone().normalize(),
       facingLocal: facingLocal.clone().normalize(),
       centerY,
       openAnim: 0,
       prevLocalZ: null,
+      consumed: !1,
+      consumeAnim: 0,
       code,
       title,
     };
@@ -12215,14 +12218,23 @@ class PlanetPortalGunManager {
 
     const tickPortal = (p) => {
       if (!p) return !1;
-      p.openAnim = Math.min(1, p.openAnim + d * 3.2);
+      if (p.consumed) {
+        p.consumeAnim = Math.min(1, p.consumeAnim + d * 4.8);
+        const s = 1 + p.consumeAnim * 0.55;
+        p.group.scale.setScalar(s);
+        p.uniforms.uTime.value = this.time;
+        p.uniforms.uOpen.value = Math.max(0.01, 1 - p.consumeAnim);
+        p.haloMat.opacity = Math.max(0, (1 - p.consumeAnim) * 0.7);
+        return !1;
+      }
+      p.openAnim = Math.min(1, p.openAnim + d * 3.8);
       const ease = 1 - Math.pow(1 - p.openAnim, 3);
       p.group.scale.setScalar(Math.max(0.01, ease));
       p.uniforms.uTime.value = this.time;
       p.uniforms.uOpen.value = ease;
       p.halo.rotation.z = this.time * (p.pairSlot === "B" ? -1.4 : 1.4);
 
-      if (testPositions.length > 0 && this._teleportCooldown <= 0 && p.openAnim > 0.45) {
+      if (testPositions.length > 0 && this._teleportCooldown <= 0 && p.openAnim > 0.35) {
         const up = p.localNormal;
         const fwd = this._v1.copy(p.facingLocal).addScaledVector(up, -p.facingLocal.dot(up));
         if (fwd.lengthSq() < 1e-4) fwd.set(0, 0, 1);
@@ -12242,13 +12254,13 @@ class PlanetPortalGunManager {
           }
           if (bestLz === null || Math.abs(lz) < Math.abs(bestLz)) bestLz = lz;
 
-          // Generous oval aperture + direct core entry so walking through in VR or 2D NEVER misses!
-          const insideOval = (lx * lx) / (0.88 * 0.88) + (ly * ly) / (1.28 * 1.28) < 1.0;
+          // Generous oval aperture + swept plane crossing + direct core entry so walking/sprinting in VR or 2D NEVER misses!
+          const insideOval = (lx * lx) / (0.95 * 0.95) + (ly * ly) / (1.35 * 1.35) < 1.0;
+          const sweptSignFlip = p.prevLocalZ !== null && p.prevLocalZ * lz <= 0 && Math.abs(lz) < 1.65;
           const planeCrossed =
             insideOval &&
-            Math.abs(lz) < 0.78 &&
-            (p.prevLocalZ === null || p.prevLocalZ * lz <= 0 || Math.abs(lz) < 0.48);
-          const directCoreStep = dist3d < 0.78 && Math.abs(lz) < 0.65;
+            (sweptSignFlip || (Math.abs(lz) < 0.82 && (p.prevLocalZ === null || Math.abs(lz) < 0.52)));
+          const directCoreStep = dist3d < 0.85 && Math.abs(lz) < 0.72;
           if (planeCrossed || directCoreStep) {
             p.prevLocalZ = lz;
             return !0;
@@ -12259,9 +12271,18 @@ class PlanetPortalGunManager {
       return !1;
     };
 
-    for (const p of this.clusterPortals) {
+    for (let ci = this.clusterPortals.length - 1; ci >= 0; ci--) {
+      const p = this.clusterPortals[ci];
+      if (p.consumed && p.consumeAnim >= 1) {
+        this._disposePortal(p);
+        this.clusterPortals.splice(ci, 1);
+        continue;
+      }
       if (tickPortal(p)) {
+        p.consumed = !0;
+        p.consumeAnim = 0.01;
         this._teleportCooldown = 1.6;
+        this._spawnSplatBurst(p.localPos, p.localNormal, "#ccff88");
         window.__edenPortalGunAudio?.playTeleport?.();
         opts.onHopPortalCrossed?.(p);
         break;
@@ -27268,6 +27289,31 @@ window.__portalsBridgeReady = new Promise(function(resolve){ window.__resolvePor
     } catch {}
     return (this.emitStateChange(), s);
   }
+  preloadWorld(e) {
+    if (this.disposed) return !1;
+    const i = typeof e == "string" ? e.trim() : "";
+    if (!i || !this.booted || !this.bridge?.preloadWorld) return !1;
+    const n = this.resolveWorldId(i);
+    try {
+      return !!this.bridge.preloadWorld(n);
+    } catch {
+      return !1;
+    }
+  }
+  prebootWorld(e) {
+    if (this.disposed) return Promise.resolve(!1);
+    const i = typeof e == "string" ? e.trim() : "";
+    if (!i) return Promise.resolve(!1);
+    if (this.booted && this.bridge) return Promise.resolve(this.preloadWorld(i));
+    if (this.bootPromise) {
+      this.pendingWorldId = i;
+      this.pendingWorldSmooth = !1;
+      this.pendingWorldSeq++;
+      return this.bootPromise;
+    }
+    this.desiredActive = !1;
+    return this.ensureBooted(i);
+  }
   next() {
     this.booted && this.bridge ? this.bridge.next() : (this.pendingNext = !0);
   }
@@ -30215,83 +30261,132 @@ class E5 {
     );
     return this._pgAnomaly;
   }
+  _showPortalWarpOverlay(title, accentHex = "#39ff14") {
+    if (typeof document > "u") return;
+    const el = document.getElementById("portal-warp-overlay");
+    if (!el) return;
+    if (this._portalWarpHideTimer) {
+      window.clearTimeout(this._portalWarpHideTimer);
+      this._portalWarpHideTimer = null;
+    }
+    const lbl = document.getElementById("portal-warp-label");
+    if (lbl) lbl.textContent = title ? `WARPING → ${String(title).toUpperCase()}` : "WARPING DIMENSION...";
+    el.style.setProperty("--warp-accent", accentHex || "#39ff14");
+    el.classList.remove("hidden", "is-leaving");
+    el.classList.add("is-active");
+  }
+  _hidePortalWarpOverlay() {
+    if (typeof document > "u") return;
+    const el = document.getElementById("portal-warp-overlay");
+    if (!el) return;
+    el.classList.remove("is-active");
+    el.classList.add("is-leaving");
+    if (this._portalWarpHideTimer) window.clearTimeout(this._portalWarpHideTimer);
+    this._portalWarpHideTimer = window.setTimeout(() => {
+      el.classList.remove("is-leaving");
+      el.classList.add("hidden");
+      this._portalWarpHideTimer = null;
+    }, 260);
+  }
   async handlePortalGunHop(ev) {
-    if (!ev) return !1;
-    const rawId = String(ev.targetId || ev.worldId || "random");
-    const wasInPlanetVr = !!(this.hasPlanet && this.planet.getXrState?.()?.presenting);
-    const wasInPortalsVr = !!this.portals?.state?.vr?.presenting;
-    window.__edenPortalGunAudio?.playTeleport?.();
-    this.planetSynth.triggerPortalCrossingAudio(rawId.startsWith("eden:"));
+    if (!ev || this._pgHopInFlight) return !1;
+    this._pgHopInFlight = !0;
+    try {
+      const rawId = String(ev.targetId || ev.worldId || ev.worldSpec?.id || "random");
+      const rawName = ev.title || ev.worldSpec?.name || "";
+      const wasInPlanetVr = !!(this.hasPlanet && this.planet.getXrState?.()?.presenting);
+      const wasInPortalsVr = !!this.portals?.state?.vr?.presenting;
+      window.__edenPortalGunAudio?.playTeleport?.();
+      this.planetSynth.triggerPortalCrossingAudio(rawId.startsWith("eden:"));
 
-    if (rawId.startsWith("eden:")) {
-      const biome = rawId.slice(5) || "rainforest";
-      if (!this.hasPlanet) return !1;
-      // Cross-engine AI Portals VR → Planet Eden: release Portals XR session & show 1-tap VR arrival handoff!
-      if (wasInPortalsVr) {
+      if (rawId.startsWith("eden:")) {
+        const biome = rawId.slice(5) || "rainforest";
+        if (!this.hasPlanet) return !1;
+        const biomeName = `${biome[0].toUpperCase()}${biome.slice(1)}`;
+        this._showPortalWarpOverlay(`Planet Eden · ${biomeName}`, "#38f2e0");
+        // Cross-engine AI Portals VR → Planet Eden: release Portals XR session & show 1-tap VR arrival handoff!
+        if (wasInPortalsVr) {
+          try {
+            await this.portals.exitVR?.();
+          } catch {}
+        }
+        this.portals?.clearFlyKeys?.();
+        this.setViewMode("planet");
+        this.planet.diveToSurface(biome, !0, !0);
+        this.setActiveSlot(6);
+        this._hidePortalWarpOverlay();
+        if (wasInPortalsVr) {
+          this._lastVrPortalHandoff = { target: "planet", biome, title: `Planet Eden · ${biomeName}`, ts: Date.now() };
+          window.__edenShowQuestVrHandoff?.({
+            target: "planet",
+            title: `Planet Eden · ${biomeName}`,
+            subtitle: "Arrived on Planet Eden through your portal · Pull trigger to enter 1.15× HDR 90Hz VR!",
+          });
+        }
+        this.callbacks.onStatusMessage?.(
+          `🌀 Portal Hopped → Planet Eden (${biomeName})`,
+          "ok",
+        );
+        return !0;
+      }
+
+      if (!this.portals) return !1;
+      const spec =
+        ev.worldSpec?.id && ev.worldSpec.id === rawId
+          ? ev.worldSpec
+          : await this.resolvePortalSpec(rawId);
+      const prevFlash = !!this.getFlashlight();
+      const prevBody = this.getBodyVisible();
+      const wasInPortals = this.viewMode === "portals" && this.portals.isBooted();
+      const alreadyBooted = this.portals.isBooted();
+
+      // Immediate frame-0 portal warp feedback so walking through feels instant & seamless!
+      this._showPortalWarpOverlay(spec.name || rawName || spec.id, "#39ff14");
+      if (wasInPortals) {
+        this.portals.triggerWarp?.(1.0);
+      }
+
+      // Cross-engine Planet Eden VR → AI Portals: cleanly exit Planet XR session so Quest 3 doesn't stay trapped on Planet canvas!
+      if (wasInPlanetVr && !wasInPortals) {
         try {
-          await this.portals.exitVR?.();
+          await this.planet.exitVR?.();
         } catch {}
       }
-      this.portals?.clearFlyKeys?.();
-      this.setViewMode("planet");
-      this.planet.diveToSurface(biome, !0, !0);
+
+      this.hasPlanet && this.planet.clearFlyKeys?.();
+      this._enteredPortalsFromPlanetGate = !0;
+
+      // Load destination BEFORE switching viewMode (if not already booted or targeting a different world)
+      // and NEVER invoke jumpToWorld twice!
+      if (!alreadyBooted) {
+        await this.ensurePortalsBooted(spec.id);
+      } else {
+        await this.portals.jumpToWorld(spec.id, { smooth: !1, portalHop: !0 });
+      }
+      this.setViewMode("portals");
+      this.portals.setLocomotionMode?.("walk");
       this.setActiveSlot(6);
-      const biomeName = `${biome[0].toUpperCase()}${biome.slice(1)}`;
-      if (wasInPortalsVr) {
-        this._lastVrPortalHandoff = { target: "planet", biome, title: `Planet Eden · ${biomeName}`, ts: Date.now() };
+      this.portals.setFlashlight?.(prevFlash);
+      this.portals.setBodyVisible?.(prevBody);
+      this.portals.triggerWarp?.(0.95);
+      this._hidePortalWarpOverlay();
+      if (wasInPlanetVr && !wasInPortals) {
+        this._lastVrPortalHandoff = { target: "portals", worldId: spec.id, title: spec.name || spec.id, ts: Date.now() };
         window.__edenShowQuestVrHandoff?.({
-          target: "planet",
-          title: `Planet Eden · ${biomeName}`,
-          subtitle: "Arrived on Planet Eden through your portal · Pull trigger to enter 1.15× HDR 90Hz VR!",
+          target: "portals",
+          worldId: spec.id,
+          title: spec.name || spec.id,
+          subtitle: "Arrived in AI Portals through your green portal · Pull trigger to resume 90Hz VR (all 477 future portals hop nonstop inside VR!)",
         });
       }
       this.callbacks.onStatusMessage?.(
-        `🌀 Portal Hopped → Planet Eden (${biomeName})`,
+        `🌀 Portal Hopped → ${spec.name || spec.id} (Slot 7 Portal Gun ready!)`,
         "ok",
       );
       return !0;
+    } finally {
+      this._pgHopInFlight = !1;
     }
-
-    if (!this.portals) return !1;
-    const spec = await this.resolvePortalSpec(rawId);
-    const prevFlash = !!this.getFlashlight();
-    const prevBody = this.getBodyVisible();
-    const wasInPortals = this.viewMode === "portals" && this.portals.isBooted();
-
-    // Cross-engine Planet Eden VR → AI Portals: cleanly exit Planet XR session so Quest 3 doesn't stay trapped on Planet canvas!
-    if (wasInPlanetVr && !wasInPortals) {
-      try {
-        await this.planet.exitVR?.();
-      } catch {}
-    }
-
-    this.hasPlanet && this.planet.clearFlyKeys?.();
-    this._enteredPortalsFromPlanetGate = !0;
-    this.setViewMode("portals");
-    await this.ensurePortalsBooted(spec.id);
-    if (wasInPortals) {
-      // Seamless in-VR 477-world hop: stays inside the SAME 90Hz WebXR session via xr.onSwap!
-      await this.portals.jumpToWorld(spec.id, { smooth: !1 });
-    }
-    this.portals.setLocomotionMode?.("walk");
-    this.setActiveSlot(6);
-    this.portals.setFlashlight?.(prevFlash);
-    this.portals.setBodyVisible?.(prevBody);
-    this.portals.triggerWarp?.(0.95);
-    if (wasInPlanetVr && !wasInPortals) {
-      this._lastVrPortalHandoff = { target: "portals", worldId: spec.id, title: spec.name || spec.id, ts: Date.now() };
-      window.__edenShowQuestVrHandoff?.({
-        target: "portals",
-        worldId: spec.id,
-        title: spec.name || spec.id,
-        subtitle: "Arrived in AI Portals through your green portal · Pull trigger to resume 90Hz VR (all 477 future portals hop nonstop inside VR!)",
-      });
-    }
-    this.callbacks.onStatusMessage?.(
-      `🌀 Portal Hopped → ${spec.name || spec.id} (Slot 7 Portal Gun ready!)`,
-      "ok",
-    );
-    return !0;
   }
   async firePortalGun(secondary = !1, opts = {}) {
     const mode = opts.mode || this._pgMode || "hop";
@@ -30319,6 +30414,10 @@ class E5 {
           spec = { id: `eden:${b}`, name: `Planet Eden · ${b[0].toUpperCase()}${b.slice(1)}` };
         } else {
           spec = await this.resolvePortalSpec(tgt);
+          // Silently preload destination world while player walks into the green portal!
+          if (!opts.keepCluster && spec?.id) {
+            this.portals.preloadWorld?.(spec.id);
+          }
         }
         const code = spec.id.startsWith("eden:")
           ? `E-${spec.id.slice(5, 8).toUpperCase()}`
@@ -30393,6 +30492,14 @@ class E5 {
         spec = { id: `eden:${b}`, name: `Planet Eden · ${b[0].toUpperCase()}${b.slice(1)}`, biome: b };
       } else {
         spec = await this.resolvePortalSpec(tgt);
+        // Silently pre-warm/preload destination world in background while player walks toward the green portal!
+        if (!opts.keepCluster && spec?.id && this.portals) {
+          if (this.portals.isBooted()) {
+            this.portals.preloadWorld?.(spec.id);
+          } else if (!opts.instant && this.running) {
+            void this.portals.prebootWorld?.(spec.id);
+          }
+        }
       }
       const code = spec.id.startsWith("eden:")
         ? `E-${spec.id.slice(5, 8).toUpperCase()}`
@@ -32050,6 +32157,7 @@ class L5 {
   setOpen(e) {
     this.open = !!e;
     this.drawerEl.classList.toggle("drawer-closed", !this.open);
+    typeof document < "u" && document.body?.classList?.toggle("ref-drawer-open", this.open);
     if (this.open && this.activeTab === "state" && !this.searchQuery) {
       this.updateLiveValues();
     }

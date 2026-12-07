@@ -436,3 +436,22 @@ body.crosshair-style-off #fps-crosshair .fps-reticle{opacity:0!important}
   .set-body{grid-template-columns:1fr;grid-template-rows:auto 1fr}
   .set-nav{flex-direction:row;flex-wrap:wrap;border-right:none;border-bottom:1px solid var(--border-subtle)}
 }
+
+/* Studio Mode: dock FPS loadout hotbar vertically on the RIGHT edge & keep Portal Compass top-right so Studio HUD tabs are 100% unobstructed */
+body:not(.fps-explorer-mode) #portal-compass-hud{top:calc(var(--top-bar-h) + 10px);right:14px;left:auto;transform:none}
+body:not(.fps-explorer-mode) #fps-hotbar{top:calc(var(--top-bar-h) + 52px);bottom:auto;left:auto;right:12px;transform-origin:top right;transform:scale(var(--hud-scale,1));flex-direction:column;gap:4px;padding:5px;transition:right .18s ease}
+body:not(.fps-explorer-mode).ref-drawer-open #fps-hotbar{right:398px}
+body:not(.fps-explorer-mode) #fps-hotbar .fps-slot-btn{width:64px;height:44px;padding:3px 4px;gap:1px}
+body:not(.fps-explorer-mode) #fps-hotbar .fps-slot-icon{font-size:13px;line-height:1}
+body:not(.fps-explorer-mode) #fps-hotbar .fps-slot-name{font-size:8.5px}
+body:not(.fps-explorer-mode) #fps-hotbar .fps-slot-btn:hover,
+body:not(.fps-explorer-mode) #fps-hotbar .fps-slot-btn.active{transform:translateX(-2px)}
+
+/* Instant Zero-Blur Portal Warp Transition Overlay */
+.portal-warp-overlay{position:fixed;inset:0;z-index:880;pointer-events:none;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:radial-gradient(circle at center,rgba(57,255,20,.14) 0%,rgba(6,24,18,.78) 46%,rgba(3,7,14,.94) 100%);opacity:0;transition:opacity .12s ease-out}
+.portal-warp-overlay.is-active{opacity:1}
+.portal-warp-overlay.is-leaving{opacity:0;transition:opacity .25s ease-in}
+.portal-warp-ring{width:140px;height:140px;border-radius:50%;border:3px solid var(--warp-accent,#39ff14);box-shadow:0 0 38px var(--warp-accent,#39ff14),inset 0 0 28px var(--warp-accent,#39ff14);animation:edenWarpSpin .55s linear infinite}
+.portal-warp-label{padding:6px 16px;border-radius:999px;background:rgba(4,12,18,.92);border:1px solid var(--warp-accent,#39ff14);color:#eaffea;font-size:12px;font-weight:700;letter-spacing:.12em;box-shadow:0 8px 26px rgba(0,0,0,.6)}
+@keyframes edenWarpSpin{0%{transform:scale(.82) rotate(0deg);opacity:.78}50%{transform:scale(1.16) rotate(180deg);opacity:1}100%{transform:scale(.82) rotate(360deg);opacity:.78}}
+
