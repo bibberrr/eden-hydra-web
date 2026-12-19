@@ -9,8 +9,10 @@ import { createGpuContext, type GpuContext } from './core/gpu';
 import { OrbitalScene } from './core/OrbitalScene';
 import { PlanetScene, type CinemaShot, type ExplorerInput } from './core/PlanetScene';
 import { VisualLab, VISUAL_PRESETS } from './core/VisualLab';
+import { NativeVJ, VJ_PRESETS, VJ_FX } from './core/NativeVJ';
 import { SynthEngine, SYNTH_MODES, SYNTH_PATCHES, type SynthModeId } from './audio/SynthEngine';
 import { EDEN_WORLD, makeTheme, type WorldTheme } from './core/themes';
+import { NativeVoxelSystem } from './core/NativeVoxel';
 import {
   CATEGORY_LABELS,
   CATEGORY_ORDER,
@@ -64,6 +66,34 @@ const SCREEN_IDS: Record<Mode, string> = {
 
 const CARDINALS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
 
+const NATIVE_TOOLS: Array<{ name: string; hint: string }> = [
+  { name: 'Hands', hint: 'Open hands — observe Planet Eden. Walk, jump and use the gate.' },
+  { name: 'Energy Orb', hint: 'Left-click to throw a glowing physics orb.' },
+  { name: 'Wrist Grapple', hint: 'Left-click a surface to pull yourself to the anchor.' },
+  { name: 'Holo-Scanner', hint: 'Left-click to ping the biome, world seed and surface distance.' },
+  { name: 'Crystal Builder', hint: 'Left-click the ground to grow a native TSL crystal cluster.' },
+  { name: 'Visor', hint: 'Left-click to toggle the native spectral visor overlay.' },
+  { name: 'Portal Gun', hint: 'Q cycles six modes · left-click fires · right-click clears twin portals.' },
+  { name: 'Voxel Multi-Tool', hint: 'Left-click builds · right-click removes · Ctrl+Z undo · [ / ] changes material.' },
+];
+
+const PORTAL_GUN_MODES = ['DIMENSION HOP', 'PLANET CLASH', 'PORTAL × PORTAL', 'TWIN A↔B', 'REALITY ANOMALY', 'CITADEL CLUSTER'];
+
+interface NativeToolOrb {
+  mesh: THREE.Mesh;
+  velocity: THREE.Vector3;
+  life: number;
+  radius: number;
+}
+
+interface NativePortalRing {
+  mesh: THREE.Mesh;
+  x: number;
+  z: number;
+  pair: 0 | 1 | 2;
+  life: number;
+}
+
 function byId<T extends HTMLElement = HTMLElement>(id: string): T {
   const el = document.getElementById(id);
   if (!el) throw new Error(`Missing element #${id}`);
@@ -91,11 +121,13 @@ class EdenApp {
   private orbital!: OrbitalScene;
   private planet!: PlanetScene;
   private visual!: VisualLab;
+  private vj!: NativeVJ;
   private synth!: SynthEngine;
 
   private orbitalPipeline!: { pipeline: THREE.RenderPipeline; bloomPass: any };
   private planetPipeline!: { pipeline: THREE.RenderPipeline; bloomPass: any };
   private visualPipeline!: { pipeline: THREE.RenderPipeline; bloomPass: any };
+  private vjPipeline!: { pipeline: THREE.RenderPipeline; bloomPass: any };
 
   private manifest: PortalManifest | null = null;
   private worldById = new Map<string, AtlasWorld>();
@@ -132,7 +164,22 @@ class EdenApp {
   private cinemaShot: CinemaShot = 'orbit';
   private cinemaPaused = false;
   private visualPresetIndex = 0;
+  private vjActive = false;
   private synthPatchIndex = 0;
+
+  // v8 native exosuit tools — rebuilt on the shared WebGPU stage.
+  private readonly toolGroup = new THREE.Group();
+  private nativeTool = 0;
+  private portalGunMode = 0;
+  private visorOn = false;
+  private nativeOrbs: NativeToolOrb[] = [];
+  private nativeCrystals: THREE.Mesh[] = [];
+  private nativePortalRings: NativePortalRing[] = [];
+  private grappleTether: THREE.Mesh | null = null;
+  private grappleAnchor = new THREE.Vector3();
+  private grappleTimer = 0;
+  private portalCooldown = 0;
+  private voxelSystem: NativeVoxelSystem | null = null;
 
   private readonly onKeyDown = (e: KeyboardEvent) => this.handleKeyDown(e);
   private readonly onKeyUp = (e: KeyboardEvent) => this.keys.delete(e.code);
@@ -176,12 +223,16 @@ class EdenApp {
     this.setBoot(48, 'TERRAFORMING PLANET EDEN…');
     await nextFrame();
     this.planet = new PlanetScene();
+    this.planet.scene.add(this.toolGroup);
+    this.voxelSystem = new NativeVoxelSystem({ voxelSize: 0.55, maxVoxels: 4096, color: 8, brush: 1 });
+    this.toolGroup.add(this.voxelSystem.group);
     this.currentWorld = EDEN_WORLD;
     this.currentTheme = this.planet.getTheme();
 
     this.setBoot(62, 'FORGING THE VISUAL INSTRUMENT…');
     await nextFrame();
     this.visual = new VisualLab();
+    this.vj = new NativeVJ();
     this.synth = new SynthEngine();
     this.synth.onPlayingChange = (playing) => this.handleSynthPlayingChange(playing);
     this.synth.setBpm(72);
@@ -202,6 +253,7 @@ class EdenApp {
     this.orbitalPipeline = this.makePipeline(this.orbital.scene, this.orbital.camera, 0.42, 0.55, 0.68);
     this.planetPipeline = this.makePipeline(this.planet.scene, this.planet.camera, 0.55, 0.62, 0.55);
     this.visualPipeline = this.makePipeline(this.visual.scene, this.visual.camera, 0.32, 0.5, 0.8);
+    this.vjPipeline = this.makePipeline(this.vj.scene, this.vj.camera, 0.32, 0.5, 0.8);
 
     this.buildUi();
     this.bindEvents();
@@ -209,6 +261,9 @@ class EdenApp {
     this.resize();
     this.applyBackendUi();
     this.qualityLabelUpdate();
+    this.app.dataset.visor = 'off';
+    this.app.dataset.visualMode = 'lab';
+    this.refreshNativeToolUi();
     this.refreshAtlasStatic();
 
     this.setBoot(98, 'SYNCING LIGHTING AND SHADERS…');
@@ -542,6 +597,10 @@ class EdenApp {
 
     byId('exp-enter-btn').addEventListener('click', () => this.requestExplorerLock());
     byId('exp-atlas-btn').addEventListener('click', () => this.openAtlas());
+    byId('tool-slots').addEventListener('click', (e) => {
+      const slot = (e.target as HTMLElement).closest<HTMLElement>('[data-tool]');
+      if (slot?.dataset.tool) this.selectNativeTool(Number(slot.dataset.tool));
+    });
     byId('atlas-back').addEventListener('click', () => this.goHome());
     byId('atlas-random').addEventListener('click', () => {
       if (!this.manifest) return;
@@ -599,6 +658,42 @@ class EdenApp {
     }
     byId('vis-reactive').addEventListener('click', () => void this.toggleReactive());
     byId('vis-capture').addEventListener('click', () => this.captureVisualFrame());
+    byId('vj-toggle').addEventListener('click', () => this.setVjActive(!this.vjActive));
+    for (const [id, deck, dir] of [
+      ['vj-a-prev', 'A', -1],
+      ['vj-a-next', 'A', 1],
+      ['vj-b-prev', 'B', -1],
+      ['vj-b-next', 'B', 1],
+    ] as const) {
+      byId(id).addEventListener('click', () => {
+        this.vj.cycleDeckPreset(deck, dir);
+        this.refreshVjUi();
+      });
+    }
+    const vjCrossfade = byId<HTMLInputElement>('vj-crossfade');
+    vjCrossfade.addEventListener('input', () => {
+      this.updateRangeFill(vjCrossfade);
+      const v = Number(vjCrossfade.value) / 100;
+      this.vj.setCrossfade(v);
+      byId('vj-crossfade-out').textContent = `${Math.round(v * 100)}%`;
+    });
+    const vjSpeed = byId<HTMLInputElement>('vj-speed');
+    vjSpeed.addEventListener('input', () => {
+      this.updateRangeFill(vjSpeed);
+      this.vj.setSpeed(0.15 + (Number(vjSpeed.value) / 100) * 3.85);
+      byId('vj-speed-out').textContent = vjSpeed.value;
+    });
+    const vjHue = byId<HTMLInputElement>('vj-hue');
+    vjHue.addEventListener('input', () => {
+      this.updateRangeFill(vjHue);
+      this.vj.setHue(Number(vjHue.value));
+      byId('vj-hue-out').textContent = `${vjHue.value}°`;
+    });
+    byId('vj-fx').addEventListener('click', (e) => {
+      const pad = (e.target as HTMLElement).closest<HTMLButtonElement>('.vj-fx');
+      if (pad?.dataset.fx === undefined) return;
+      this.pulseVjFx(Number(pad.dataset.fx), pad);
+    });
 
     byId('synth-patches').addEventListener('click', (e) => {
       const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('.patch-btn');
@@ -665,6 +760,13 @@ class EdenApp {
       this.lastPointerY = e.clientY;
       e.preventDefault();
     });
+    this.canvas.addEventListener('mousedown', (e) => {
+      if (this.mode !== 'explorer' || document.pointerLockElement !== this.canvas) return;
+      if (byId('exp-start').classList.contains('hidden') && (e.button === 0 || e.button === 2)) {
+        this.fireNativeTool(e.button === 2);
+      }
+    });
+    this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     window.addEventListener('mouseup', () => {
       this.draggingLook = false;
     });
@@ -692,8 +794,14 @@ class EdenApp {
         this.lastPointerY = e.clientY;
         this.planet.onPointerLook(dx, dy);
       }
+      if (this.voxelSystem && this.nativeTool === 7 && (document.pointerLockElement === this.canvas || this.draggingLook)) {
+        const hit = this.rayToGround(60);
+        if (hit) this.voxelSystem.updateHover(this.planet.camera.position.clone(), this.cameraForward(), hit.y);
+        else this.voxelSystem.clearHover();
+      }
     } else if (this.mode === 'visuals') {
-      this.visual.setPointer(nx, ny);
+      if (this.vjActive) this.vj.setPointer(nx, ny);
+      else this.visual.setPointer(nx, ny);
     } else if (this.mode === 'home' || this.mode === 'atlas' || this.mode === 'synth') {
       this.orbital.setPointer(nx, ny);
     }
@@ -719,6 +827,20 @@ class EdenApp {
       return;
     }
 
+    if (this.mode === 'explorer' && ctrl) {
+      const voxel = this.voxelSystem as any;
+      if (e.code === 'KeyZ') {
+        e.preventDefault();
+        const ok = e.shiftKey ? voxel?.redo?.() : voxel?.undo?.();
+        this.refreshVoxelReadout();
+        this.showToast(ok ? 'Voxel history replayed.' : 'No voxel history to replay.');
+      } else if (e.code === 'KeyY') {
+        const ok = voxel?.redo?.();
+        this.refreshVoxelReadout();
+        this.showToast(ok ? 'Voxel redo.' : 'No voxel redo available.');
+      }
+      return;
+    }
     if (ctrl) return;
 
     if (this.mode === 'explorer') {
@@ -736,10 +858,36 @@ class EdenApp {
       if (!e.repeat && e.code === 'KeyR') {
         void this.travelToWorld(EDEN_WORLD, { inPlace: true, fromKey: true });
       }
+      if (!e.repeat && e.code.startsWith('Digit')) {
+        const n = Number(e.code.slice(5));
+        if (n >= 1 && n <= NATIVE_TOOLS.length) {
+          this.selectNativeTool(n - 1);
+          return;
+        }
+      }
+      if (!e.repeat && e.code === 'KeyQ') {
+        this.cyclePortalGunMode();
+        return;
+      }
+      if (!e.repeat && e.code === 'KeyL') {
+        this.toggleNativeVisor();
+        return;
+      }
+      if (!e.repeat && (e.code === 'BracketLeft' || e.code === 'BracketRight')) {
+        if (this.voxelSystem) {
+          this.voxelSystem.setColor(this.voxelSystem.color + (e.code === 'BracketRight' ? 1 : -1));
+        }
+        this.refreshVoxelReadout();
+        this.showToast('Voxel material cycled.');
+      }
     } else if (this.mode === 'visuals') {
       if (e.code.startsWith('Digit')) {
         const n = Number(e.code.slice(5));
-        if (n >= 1 && n <= VISUAL_PRESETS.length) this.selectVisualPreset(n - 1);
+        if (this.vjActive) {
+          if (n >= 1 && n <= VJ_FX.length) this.pulseVjFx(n - 1);
+        } else if (n >= 1 && n <= VISUAL_PRESETS.length) {
+          this.selectVisualPreset(n - 1);
+        }
       }
     } else if (this.mode === 'cinema') {
       if (e.code === 'Space') {
@@ -771,6 +919,7 @@ class EdenApp {
     this.hideScreens();
     byId(SCREEN_IDS[mode]).classList.remove('hidden');
     byId('top-context').textContent = MODE_LABELS[mode] ?? '';
+    if (mode === 'explorer') this.refreshNativeToolUi();
       document.title =
         mode === 'home' ? 'EDEN // HYDRA — WebGPU Living-World Engine' : `${MODE_LABELS[mode]} — EDEN // HYDRA`;
       if (mode !== 'explorer') {
@@ -858,6 +1007,7 @@ class EdenApp {
   private goHome(): void {
     this.closeAtlasDetail(false);
     this.stopSynthIfPlaying();
+    this.clearNativeToolEffects();
     this.releasePointerLock();
     this.enterScreen('home');
     this.orbital.setAudioLevel(0);
@@ -885,9 +1035,54 @@ class EdenApp {
 
   private openVisuals(): void {
     this.enterScreen('visuals');
+    this.setVjActive(false);
     this.selectVisualPreset(this.visualPresetIndex, true);
     this.updateVisualControls();
     this.setHash('visuals');
+  }
+
+  private setVjActive(active: boolean): void {
+    this.vjActive = active;
+    this.app.dataset.visualMode = active ? 'vj' : 'lab';
+    byId('visual-panel').classList.toggle('hidden', active);
+    byId('vj-panel').classList.toggle('hidden', !active);
+    byId('vj-toggle').textContent = active ? '← Back to Visual Lab' : 'Open VJ Rig — dual native TSL decks →';
+    if (active) {
+      byId('visual-title').textContent = 'VJ Rig';
+      byId('visual-sub').textContent = 'Two native TSL decks, crossfaded in one WebGPU shader — eight performance FX pads and live synth reactivity.';
+      byId('visual-reactive-label').textContent = 'NATIVE VJ — two TSL decks · 8 FX pads';
+      this.vj.setViewport(window.innerWidth / Math.max(1, window.innerHeight));
+      this.vj.setCrossfade(Number(byId<HTMLInputElement>('vj-crossfade').value) / 100);
+      this.vj.setSpeed(0.15 + (Number(byId<HTMLInputElement>('vj-speed').value) / 100) * 3.85);
+      this.vj.setHue(Number(byId<HTMLInputElement>('vj-hue').value));
+      this.refreshVjUi();
+    } else {
+      this.refreshVisualUi();
+      byId('visual-reactive-label').textContent = this.visualReactive
+        ? 'Audio reactive — Planet Synth signal live'
+        : 'Silent mode — pointer steered';
+    }
+  }
+
+  private refreshVjUi(): void {
+    const a = this.vj.getDeckPreset('A');
+    const b = this.vj.getDeckPreset('B');
+    byId('vj-a-label').textContent = VJ_PRESETS[a]?.toUpperCase() ?? 'PLASMA';
+    byId('vj-b-label').textContent = VJ_PRESETS[b]?.toUpperCase() ?? 'TUNNEL';
+    byId('vj-status').textContent = `A ${String(a + 1).padStart(2, '0')} / B ${String(b + 1).padStart(2, '0')}`;
+    byId('vj-crossfade-out').textContent = `${byId<HTMLInputElement>('vj-crossfade').value}%`;
+    byId('vj-speed-out').textContent = byId<HTMLInputElement>('vj-speed').value;
+    byId('vj-hue-out').textContent = `${byId<HTMLInputElement>('vj-hue').value}°`;
+  }
+
+  private pulseVjFx(index: number, button?: HTMLElement | null): void {
+    this.vj.pulseFx(index, 1);
+    const pad = button ?? byId('vj-fx').querySelector<HTMLButtonElement>(`[data-fx="${index}"]`);
+    if (pad) {
+      pad.classList.add('active');
+      window.setTimeout(() => pad.classList.remove('active'), 190);
+    }
+    this.showToast(`VJ FX → ${VJ_FX[index] ?? 'pulse'}`);
   }
 
   private selectVisualPreset(index: number, forceUi = false): void {
@@ -935,6 +1130,7 @@ class EdenApp {
     this.currentWorld = world;
     this.currentTheme = this.planet.applyWorld(world);
     this.applyThemeToPipelines(this.currentTheme);
+    this.clearNativeToolEffects();
     this.refreshExplorerStatic();
     this.enterScreen('explorer');
     this.app.dataset.pointerLocked = 'false';
@@ -1063,6 +1259,353 @@ class EdenApp {
     if (!this.manifest || this.manifest.worlds.length === 0) return null;
     const pool = this.manifest.worlds.filter((w) => w.id !== excludeId);
     return pool[Math.floor(Math.random() * pool.length)] ?? this.manifest.worlds[0];
+  }
+
+  // ============================================================== native v8 exosuit tools
+
+  private selectNativeTool(index: number): void {
+    if (!Number.isFinite(index)) return;
+    this.nativeTool = ((Math.floor(index) % NATIVE_TOOLS.length) + NATIVE_TOOLS.length) % NATIVE_TOOLS.length;
+    if (this.voxelSystem && this.nativeTool !== 7) this.voxelSystem.clearHover();
+    this.refreshNativeToolUi();
+  }
+
+  private refreshNativeToolUi(): void {
+    const def = NATIVE_TOOLS[this.nativeTool];
+    if (!def) return;
+    byId('tool-name').textContent = def.name;
+    byId('tool-hint').textContent = def.hint;
+    document.querySelectorAll<HTMLElement>('.tool-slot').forEach((button) => {
+      const active = Number(button.dataset.tool) === this.nativeTool;
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-pressed', String(active));
+    });
+    let badge = 'EXOSUIT READY';
+    if (this.nativeTool === 1) badge = 'PHYSICS ORB';
+    else if (this.nativeTool === 2) badge = 'WRIST GRAPPLE';
+    else if (this.nativeTool === 3) badge = 'BIO-SONAR SCANNER';
+    else if (this.nativeTool === 4) badge = 'CRYSTAL FORGE';
+    else if (this.nativeTool === 5) badge = this.visorOn ? 'VISOR ACTIVE' : 'VISOR STANDBY';
+    else if (this.nativeTool === 6) badge = `PORTAL · ${PORTAL_GUN_MODES[this.portalGunMode]}`;
+    else if (this.nativeTool === 7) badge = 'VOXEL MULTI-TOOL';
+    byId('tool-mode').textContent = badge;
+    this.app.dataset.visor = this.visorOn ? 'on' : 'off';
+  }
+
+  private cameraForward(): THREE.Vector3 {
+    const dir = new THREE.Vector3();
+    this.planet.camera.getWorldDirection(dir);
+    return dir;
+  }
+
+  /** March the camera ray against the same heightfield that drives explorer collision. */
+  private rayToGround(maxDistance = 70): THREE.Vector3 | null {
+    const origin = this.planet.camera.position;
+    const dir = this.cameraForward();
+    const p = new THREE.Vector3();
+    for (let t = 1; t <= maxDistance; t += 0.5) {
+      p.copy(origin).addScaledVector(dir, t);
+      if (p.y <= this.planet.heightAt(p.x, p.z) + 0.18) {
+        p.y = this.planet.heightAt(p.x, p.z) + 0.06;
+        return p;
+      }
+    }
+    return null;
+  }
+
+  private disposeToolMesh(mesh: THREE.Mesh): void {
+    mesh.parent?.remove(mesh);
+    mesh.geometry?.dispose();
+    const material = mesh.material;
+    if (Array.isArray(material)) material.forEach((item) => item.dispose());
+    else material?.dispose?.();
+  }
+
+  private refreshVoxelReadout(): void {
+    if (!this.voxelSystem) return;
+    try {
+      const color = this.voxelSystem.color;
+      const brush = this.voxelSystem.brush;
+      byId('tool-hint').textContent = `Material ${String(color + 1).padStart(2, '0')} · brush ${brush} · ${this.voxelSystem.count} native voxels · Ctrl+Z undo · [ ] material.`;
+    } catch {
+      /* optional readout */
+    }
+  }
+
+  private fireNativeTool(secondary = false): void {
+    if (this.mode !== 'explorer') return;
+    switch (this.nativeTool) {
+      case 0:
+        this.showToast('Hands ready — the living world is the instrument.');
+        break;
+      case 1:
+        if (!secondary) this.throwNativeOrb();
+        break;
+      case 2:
+        if (!secondary) this.fireNativeGrapple();
+        break;
+      case 3:
+        if (!secondary) this.pingNativeScanner();
+        break;
+      case 4:
+        if (!secondary) this.spawnNativeCrystal();
+        break;
+      case 5:
+        if (!secondary) this.toggleNativeVisor();
+        break;
+      case 6:
+        this.fireNativePortalGun(secondary);
+        break;
+      case 7:
+        this.useNativeVoxel(secondary);
+        break;
+      default:
+        break;
+    }
+  }
+
+  private throwNativeOrb(): void {
+    while (this.nativeOrbs.length >= 10) {
+      const old = this.nativeOrbs.shift();
+      if (old) this.disposeToolMesh(old.mesh);
+    }
+    const dir = this.cameraForward();
+    const mesh = new THREE.Mesh(
+      new THREE.SphereGeometry(0.43, 20, 14),
+      new THREE.MeshStandardNodeMaterial({ color: 0x7bffe6, emissive: 0x28e2c0, emissiveIntensity: 2.4, roughness: 0.2, metalness: 0.1 }),
+    );
+    mesh.position.copy(this.planet.camera.position).addScaledVector(dir, 1.35).add(new THREE.Vector3(0, -0.25, 0));
+    this.toolGroup.add(mesh);
+    this.nativeOrbs.push({ mesh, velocity: dir.clone().multiplyScalar(25).add(new THREE.Vector3(0, 2.4, 0)), life: 12, radius: 0.43 });
+    this.showToast('Energy orb launched — native physics online.');
+  }
+
+  private fireNativeGrapple(): void {
+    const dir = this.cameraForward();
+    const anchor = this.rayToGround(65) ?? this.planet.camera.position.clone().addScaledVector(dir, 24);
+    this.grappleAnchor.copy(anchor);
+    this.grappleTimer = 0.5;
+    if (this.grappleTether) this.disposeToolMesh(this.grappleTether);
+    const tether = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 1, 6), new THREE.MeshBasicNodeMaterial({ color: 0x91ffe9 }));
+    this.grappleTether = tether;
+    this.toolGroup.add(tether);
+    this.planet.teleportTo(anchor.x - dir.x * 3.8, anchor.z - dir.z * 3.8);
+    this.showToast('Wrist grapple anchor locked — pulled to the surface.');
+  }
+
+  private pingNativeScanner(): void {
+    const telemetry = this.planet.getTelemetry();
+    const hit = this.rayToGround(55);
+    const distance = hit ? this.planet.camera.position.distanceTo(hit).toFixed(1) : 'no surface in range';
+    this.app.classList.add('scanner-pulse');
+    window.setTimeout(() => this.app.classList.remove('scanner-pulse'), 520);
+    this.showToast(`SCAN ✓ ${telemetry.biome} · ${telemetry.world} · ${distance}${hit ? ' m' : ''}`);
+  }
+
+  private spawnNativeCrystal(): void {
+    const hit = this.rayToGround(55);
+    if (!hit) {
+      this.showToast('Crystal forge: aim at the ground within 55 m.');
+      return;
+    }
+    while (this.nativeCrystals.length >= 28) {
+      const old = this.nativeCrystals.shift();
+      if (old) this.disposeToolMesh(old);
+    }
+    const palette = [0x7bffe6, 0xff8ed4, 0xffdd8a, 0x9ac5ff];
+    const color = palette[Math.floor(Math.random() * palette.length)];
+    for (let i = 0; i < 4; i++) {
+      const height = 1.2 + Math.random() * 2.1;
+      const mesh = new THREE.Mesh(
+        new THREE.ConeGeometry(0.24 + Math.random() * 0.22, height, 5),
+        new THREE.MeshStandardNodeMaterial({ color, emissive: color, emissiveIntensity: 1.5, roughness: 0.25, metalness: 0.15 }),
+      );
+      mesh.position.set(hit.x + (Math.random() - 0.5) * 1.5, hit.y + height * 0.38, hit.z + (Math.random() - 0.5) * 1.5);
+      mesh.rotation.set((Math.random() - 0.5) * 0.35, Math.random() * Math.PI * 2, (Math.random() - 0.5) * 0.35);
+      this.toolGroup.add(mesh);
+      this.nativeCrystals.push(mesh);
+    }
+    this.showToast('Crystal Builder — native TSL crystal cluster grown.');
+  }
+
+  private toggleNativeVisor(): void {
+    this.visorOn = !this.visorOn;
+    this.app.dataset.visor = this.visorOn ? 'on' : 'off';
+    this.refreshNativeToolUi();
+    this.showToast(this.visorOn ? 'Visor online — spectral field visible.' : 'Visor offline.');
+  }
+
+  private spawnNativePortalRing(x: number, z: number, color: number, pair: 0 | 1 | 2, life = 120): void {
+    const y = Math.max(this.planet.heightAt(x, z), this.currentTheme.waterLevel) + 1.45;
+    const mesh = new THREE.Mesh(new THREE.TorusGeometry(1.35, 0.095, 9, 40), new THREE.MeshBasicNodeMaterial({ color }));
+    mesh.position.set(x, y, z);
+    mesh.lookAt(this.planet.camera.position);
+    this.toolGroup.add(mesh);
+    this.nativePortalRings.push({ mesh, x, z, pair, life });
+  }
+
+  private clearNativePortalRings(): void {
+    for (const ring of this.nativePortalRings) this.disposeToolMesh(ring.mesh);
+    this.nativePortalRings.length = 0;
+  }
+
+  private placeNativeTwinPortal(color: number): void {
+    const hit = this.rayToGround(60) ?? {
+      x: this.planet.camera.position.x - Math.sin(this.planet.camera.rotation.y) * 8,
+      z: this.planet.camera.position.z - Math.cos(this.planet.camera.rotation.y) * 8,
+      y: 0,
+    };
+    const existing = this.nativePortalRings.filter((r) => r.pair !== 0);
+    if (existing.length >= 2) {
+      existing.forEach((r) => this.disposeToolMesh(r.mesh));
+      this.nativePortalRings = this.nativePortalRings.filter((r) => r.pair === 0);
+    } else if (existing.length === 0) {
+      this.spawnNativePortalRing(hit.x, hit.z, color, 1);
+      this.showToast('Twin portal A placed — fire again to set B.');
+      return;
+    }
+    this.spawnNativePortalRing(hit.x, hit.z, color === 0x7bffe6 ? 0xffa76b : color, 2);
+    this.portalCooldown = 0.8;
+    this.showToast('Twin pair linked — walk through either ring to teleport.');
+  }
+
+  private fireNativePortalGun(secondary: boolean): void {
+    if (secondary) {
+      this.clearNativePortalRings();
+      this.showToast('Portal Gun cleared.');
+      return;
+    }
+    const mode = this.portalGunMode;
+    if (mode === 0) {
+      this.openGateTravel();
+      return;
+    }
+    if (mode === 1) {
+      const world = this.pickRandomPortal(this.currentWorld.id);
+      if (world) void this.travelToWorld(world, { inPlace: true, fromKey: true });
+      this.showToast('Planet Clash — seeding a new biome into the live planet.');
+      return;
+    }
+    if (mode === 2 || mode === 3) {
+      this.placeNativeTwinPortal(mode === 2 ? 0x7bffe6 : 0xffd27a);
+      return;
+    }
+    if (mode === 4) {
+      this.app.classList.add('reality-anomaly');
+      window.setTimeout(() => this.app.classList.remove('reality-anomaly'), 2400);
+      this.showToast('Reality Anomaly — the native TSL stage is bending.');
+      return;
+    }
+    if (mode === 5) {
+      this.clearNativePortalRings();
+      const cx = this.planet.camera.position.x;
+      const cz = this.planet.camera.position.z;
+      for (let i = 0; i < 8; i++) {
+        const angle = (i / 8) * Math.PI * 2;
+        this.spawnNativePortalRing(cx + Math.cos(angle) * 10, cz + Math.sin(angle) * 10, i % 2 ? 0xffb44f : 0x72ffe6, 0, 9);
+      }
+      this.showToast('Citadel Cluster — eight native portal signatures fired.');
+    }
+  }
+
+  private cyclePortalGunMode(): void {
+    this.portalGunMode = (this.portalGunMode + 1) % PORTAL_GUN_MODES.length;
+    this.refreshNativeToolUi();
+    this.showToast(`Portal Gun → ${PORTAL_GUN_MODES[this.portalGunMode]}`);
+  }
+
+  private useNativeVoxel(secondary: boolean): void {
+    if (!this.voxelSystem) {
+      this.showToast('Voxel Multi-Tool is still compiling its WebGPU buffersâ€¦');
+      return;
+    }
+    try {
+      const origin = this.planet.camera.position.clone();
+      const dir = this.cameraForward();
+      const hit = this.rayToGround(60);
+      const groundY = hit ? hit.y : origin.y - 1.73;
+      const changed = secondary
+        ? this.voxelSystem.removeFromRay(origin, dir, 60)
+        : this.voxelSystem.placeFromRay(origin, dir, groundY);
+      this.refreshVoxelReadout();
+      if (changed) this.showToast(secondary ? 'Voxel removed.' : 'Native voxel placed.');
+    } catch (err) {
+      console.warn('[EDEN] Native voxel interaction failed', err);
+    }
+  }
+
+  private updateNativeTools(dt: number, time: number): void {
+    for (let i = this.nativeOrbs.length - 1; i >= 0; i--) {
+      const orb = this.nativeOrbs[i];
+      orb.velocity.y -= 14 * dt;
+      orb.mesh.position.addScaledVector(orb.velocity, dt);
+      const ground = this.planet.heightAt(orb.mesh.position.x, orb.mesh.position.z) + orb.radius;
+      if (orb.mesh.position.y < ground) {
+        orb.mesh.position.y = ground;
+        if (orb.velocity.y < 0) orb.velocity.y *= -0.42;
+        orb.velocity.x *= 0.78;
+        orb.velocity.z *= 0.78;
+      }
+      orb.life -= dt;
+      if (orb.life <= 0) {
+        this.disposeToolMesh(orb.mesh);
+        this.nativeOrbs.splice(i, 1);
+      }
+    }
+    if (this.grappleTether) {
+      this.grappleTimer -= dt;
+      const start = this.planet.camera.position.clone().add(new THREE.Vector3(0.45, -0.35, 0));
+      const end = this.grappleAnchor;
+      const delta = end.clone().sub(start);
+      const length = Math.max(0.01, delta.length());
+      this.grappleTether.position.copy(start).add(end).multiplyScalar(0.5);
+      this.grappleTether.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), delta.normalize());
+      this.grappleTether.scale.set(1, length, 1);
+      if (this.grappleTimer <= 0) {
+        this.disposeToolMesh(this.grappleTether);
+        this.grappleTether = null;
+      }
+    }
+    for (let i = 0; i < this.nativeCrystals.length; i++) {
+      this.nativeCrystals[i].rotation.y += dt * (0.25 + (i % 3) * 0.08);
+    }
+    this.portalCooldown = Math.max(0, this.portalCooldown - dt);
+    for (let i = this.nativePortalRings.length - 1; i >= 0; i--) {
+      const ring = this.nativePortalRings[i];
+      ring.mesh.lookAt(this.planet.camera.position);
+      ring.mesh.scale.setScalar(1 + Math.sin(time * 3.2 + i) * 0.06);
+      if (ring.pair !== 0) {
+        const cam = this.planet.camera.position;
+        if (this.portalCooldown <= 0 && Math.hypot(cam.x - ring.x, cam.z - ring.z) < 1.8) {
+          const target = this.nativePortalRings.find((item) => item.pair !== 0 && item.pair !== ring.pair);
+          if (target) {
+            this.portalCooldown = 1.3;
+            this.planet.teleportTo(target.x, target.z + 0.9);
+            this.showToast('Twin portal jump — native portal loop complete.');
+          }
+        }
+      } else {
+        ring.life -= dt;
+      }
+      if (ring.life <= 0) {
+        this.disposeToolMesh(ring.mesh);
+        this.nativePortalRings.splice(i, 1);
+      }
+    }
+  }
+
+  private clearNativeToolEffects(): void {
+    for (const orb of this.nativeOrbs) this.disposeToolMesh(orb.mesh);
+    this.nativeOrbs.length = 0;
+    for (const crystal of this.nativeCrystals) this.disposeToolMesh(crystal);
+    this.nativeCrystals.length = 0;
+    this.clearNativePortalRings();
+    if (this.grappleTether) {
+      this.disposeToolMesh(this.grappleTether);
+      this.grappleTether = null;
+    }
+    this.portalCooldown = 0;
+    this.app.classList.remove('reality-anomaly', 'scanner-pulse');
   }
 
   private openGateTravel(): void {
@@ -1274,6 +1817,7 @@ class EdenApp {
     const aspect = w / h;
     this.orbital.setViewport(aspect);
     this.visual.setViewport(aspect);
+    this.vj.setViewport(aspect);
     this.planet.camera.aspect = aspect;
     this.planet.camera.updateProjectionMatrix();
   }
@@ -1341,13 +1885,27 @@ class EdenApp {
         break;
       }
       case 'visuals': {
-        this.visual.setAudioLevel(this.synth.isPlaying ? audioLevel : 0);
-        this.visual.update(dt, time);
-        this.visualPipeline.pipeline.render();
+        if (this.vjActive) {
+          const level = this.synth.isPlaying ? audioLevel : 0;
+          this.vj.setAudio({
+            bass: Math.min(1, level * 1.3),
+            mid: level * 0.85,
+            high: level * 0.55,
+            kick: Math.pow(level, 2.2),
+            level,
+          });
+          this.vj.update(dt, time);
+          this.vjPipeline.pipeline.render();
+        } else {
+          this.visual.setAudioLevel(this.synth.isPlaying ? audioLevel : 0);
+          this.visual.update(dt, time);
+          this.visualPipeline.pipeline.render();
+        }
         break;
       }
       case 'explorer': {
         this.planet.updateExplorer(dt, time, this.getExplorerInput());
+        this.updateNativeTools(dt, time);
         this.updateExplorerHud(dt);
         this.planetPipeline.pipeline.render();
         break;

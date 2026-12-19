@@ -1,4 +1,4 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
@@ -150,6 +150,26 @@
           <div class="tele-row"><span class="tele-label">TIME</span><span id="exp-tel-time" class="tele-value">Dawn</span></div>
         </aside>
 
+        <aside class="exp-toolbelt glass-panel" aria-label="Native eight-slot exosuit loadout">
+          <div class="exp-toolbelt-head">
+            <span class="eyebrow">NATIVE EXOSUIT · 8-SLOT LOADOUT</span>
+            <span id="tool-mode" class="mono">DIMENSION HOP</span>
+          </div>
+          <div id="tool-slots" class="tool-slots" role="toolbar" aria-label="Exosuit tools">
+            <button type="button" class="tool-slot active" data-tool="0" title="Hands"><kbd>1</kbd><span>✋</span><em>Hands</em></button>
+            <button type="button" class="tool-slot" data-tool="1" title="Energy Orb"><kbd>2</kbd><span>◉</span><em>Orb</em></button>
+            <button type="button" class="tool-slot" data-tool="2" title="Grapple"><kbd>3</kbd><span>⟐</span><em>Grapple</em></button>
+            <button type="button" class="tool-slot" data-tool="3" title="Scanner"><kbd>4</kbd><span>⌖</span><em>Scanner</em></button>
+            <button type="button" class="tool-slot" data-tool="4" title="Crystal Builder"><kbd>5</kbd><span>❖</span><em>Crystal</em></button>
+            <button type="button" class="tool-slot" data-tool="5" title="Visor"><kbd>6</kbd><span>◈</span><em>Visor</em></button>
+            <button type="button" class="tool-slot" data-tool="6" title="Portal Gun"><kbd>7</kbd><span>◎</span><em>Portal</em></button>
+            <button type="button" class="tool-slot" data-tool="7" title="Voxel Multi-Tool"><kbd>8</kbd><span>▦</span><em>Voxel</em></button>
+          </div>
+          <div class="exp-tool-readout"><strong id="tool-name">Hands</strong><span id="tool-hint">Observe Planet Eden — walking, jumping and gates are live.</span></div>
+        </aside>
+
+        <div id="exp-visor-overlay" class="exp-visor-overlay" aria-hidden="true"></div>
+
         <div id="exp-world-flag" class="exp-world-flag">
           <span id="exp-flag-kicker" class="eyebrow">HOME WORLD</span>
           <strong id="exp-flag-name">Planet Eden</strong>
@@ -163,9 +183,9 @@
           <span><kbd>WASD</kbd> Move</span>
           <span><kbd>Shift</kbd> Sprint</span>
           <span><kbd>Space</kbd> Jump</span>
-          <span><kbd>E</kbd> Portal</span>
-          <span><kbd>T</kbd> Atlas</span>
-          <span><kbd>R</kbd> Return to Eden</span>
+          <span><kbd>1–8</kbd> Native tools</span>
+          <span><kbd>Click</kbd> Use tool</span>
+          <span><kbd>Q</kbd> Portal mode</span>
         </div>
 
         <div id="exp-start" class="exp-start">
@@ -250,9 +270,10 @@
           <div class="eyebrow"><span class="pulse-dot"></span> TSL VISUAL LAB // FULL-SCREEN NODE INSTRUMENT</div>
           <h1 id="visual-title">Aurora Drift</h1>
           <p id="visual-sub">A flowing curtain of ionised light, computed live in Three Shading Language.</p>
+          <button id="vj-toggle" class="btn btn-ghost vj-toggle" type="button">Open VJ Rig — dual native TSL decks →</button>
         </div>
 
-        <aside class="glass-panel visual-panel">
+        <aside id="visual-panel" class="glass-panel visual-panel">
           <div class="panel-head"><span>PRESET</span><span id="vis-index" class="mono">01 / 06</span></div>
           <div id="visual-presets" class="visual-presets"></div>
           <div class="slider-row"><label for="vis-energy">ENERGY <output id="vis-energy-out">58</output></label><input id="vis-energy" type="range" min="0" max="100" value="58" /></div>
@@ -263,6 +284,31 @@
             <button id="vis-capture" class="ghost-btn small-btn" type="button">Capture PNG</button>
           </div>
           <p class="panel-hint">Move the pointer to steer · keys <kbd>1</kbd>–<kbd>6</kbd> switch preset · audio uses the Planet Synth signal.</p>
+        </aside>
+
+        <aside id="vj-panel" class="glass-panel visual-panel vj-panel hidden" aria-label="Native VJ Rig">
+          <div class="panel-head"><span>VJ RIG // DUAL NATIVE TSL</span><span id="vj-status" class="mono">A 01 / B 02</span></div>
+          <div class="vj-decks">
+            <div class="vj-deck-card">
+              <span class="tele-label">DECK A</span>
+              <div class="vj-deck-ctrl"><button id="vj-a-prev" class="ghost-btn small-btn" type="button" aria-label="Previous deck A preset">←</button><strong id="vj-a-label">DECK 01</strong><button id="vj-a-next" class="ghost-btn small-btn" type="button" aria-label="Next deck A preset">→</button></div>
+            </div>
+            <div class="vj-deck-card">
+              <span class="tele-label">DECK B</span>
+              <div class="vj-deck-ctrl"><button id="vj-b-prev" class="ghost-btn small-btn" type="button" aria-label="Previous deck B preset">←</button><strong id="vj-b-label">DECK 02</strong><button id="vj-b-next" class="ghost-btn small-btn" type="button" aria-label="Next deck B preset">→</button></div>
+            </div>
+          </div>
+          <div class="slider-row"><label for="vj-crossfade">A/B CROSSFADE <output id="vj-crossfade-out">0%</output></label><input id="vj-crossfade" type="range" min="0" max="100" value="0" /></div>
+          <div class="slider-row"><label for="vj-speed">SPEED <output id="vj-speed-out">48</output></label><input id="vj-speed" type="range" min="0" max="100" value="48" /></div>
+          <div class="slider-row"><label for="vj-hue">HUE <output id="vj-hue-out">0°</output></label><input id="vj-hue" type="range" min="-180" max="180" value="0" /></div>
+          <div class="vj-fx-head"><span class="tele-label">MOMENTARY FX PADS</span><span class="mono">KEYS 1–8</span></div>
+          <div id="vj-fx" class="vj-fx-grid" role="group" aria-label="VJ Rig FX pads">
+            <button type="button" class="vj-fx" data-fx="0">STROBE</button><button type="button" class="vj-fx" data-fx="1">GLITCH</button>
+            <button type="button" class="vj-fx" data-fx="2">CHROMA</button><button type="button" class="vj-fx" data-fx="3">FREEZE</button>
+            <button type="button" class="vj-fx" data-fx="4">KALEIDO</button><button type="button" class="vj-fx" data-fx="5">ZOOM</button>
+            <button type="button" class="vj-fx" data-fx="6">INVERT</button><button type="button" class="vj-fx" data-fx="7">FLARE</button>
+          </div>
+          <p class="panel-hint">Native TSL decks A/B · crossfader · eight FX pads · audio-reactive through the live Planet Synth signal · move pointer to steer.</p>
         </aside>
 
         <div class="visual-status glass-pill"><span id="visual-status-dot" class="dot"></span><span id="visual-reactive-label">Silent mode — pointer steered</span></div>

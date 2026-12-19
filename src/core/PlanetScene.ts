@@ -704,6 +704,19 @@ export class PlanetScene {
     this.camera.updateProjectionMatrix();
   }
 
+  /** Teleport the explorer to ground level at an X/Z position (native tool portals). */
+  teleportTo(x: number, z: number): void {
+    const floor = Math.max(this.rawHeight(x, z), this.waterLevel - 0.28);
+    this.feetY = floor;
+    this.velocityX = 0;
+    this.velocityZ = 0;
+    this.velocityY = 0;
+    this.onGround = true;
+    this.camera.position.x = x;
+    this.camera.position.z = z;
+    this.camera.position.y = floor + EYE_HEIGHT;
+  }
+
   updateExplorer(dt: number, time: number, input: ExplorerInput): void {
     this.elapsedTime = time;
     this.uTime.value = time;
