@@ -8,11 +8,11 @@
     <title>EDEN // HYDRA — WebGPU Living-World Engine</title>
     <meta
       name="description"
-      content="EDEN // HYDRA v7 — a Three.js + WebGPU rebuild of the living-world engine. Walk procedural Planet Eden, enter 477 portal seeds, shape a realtime TSL visual instrument and compose a generative planet synth."
+      content="EDEN // HYDRA v8 — every legacy power rebuilt natively in Three.js r187 + WebGPU/TSL. Walk Planet Eden with an eight-slot exosuit, sculpt voxels, perform with dual VJ decks, compose modular synth, live-code TSL and enter 477 procedural worlds."
     />
     <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
     <link rel="manifest" href="./manifest.webmanifest" />
-    <script type="module" crossorigin src="./assets/index-D9ZV7KFW.js"></script>
+    <script type="module" crossorigin src="./assets/index-Cqfff_CL.js"></script>
     <link rel="stylesheet" crossorigin href="./assets/index-CIjNfP7_.css">
   </head>
   <body>
@@ -104,7 +104,7 @@
               <span class="pulse-dot"></span>
               <span>WEBGPU LIVING-WORLD ENGINE</span>
               <span class="eyebrow-rule"></span>
-              <span class="eyebrow-version">REBUILD 7.0</span>
+              <span class="eyebrow-version">NATIVE REBUILD 8.0</span>
             </div>
             <h1 class="hero-title"><span>EDEN</span> <span class="slash">//</span> <span>HYDRA</span></h1>
             <p class="hero-lede">
@@ -179,7 +179,7 @@
                 <span class="mode-badge">AUTO DIRECTOR</span>
                 <span class="mode-arrow" aria-hidden="true">↗</span>
               </span>
-              <span class="mode-title">Cinema Orbit</span>
+              <span class="mode-title">Cinema 3D</span>
               <span class="mode-blurb">A hands-free director's cut: four cinematic camera paths over the planet, framed in anamorphic letterbox.</span>
               <span class="mode-tags"><span>4 camera shots</span><span>Letterbox mode</span></span>
               <span class="mode-cta">Roll camera <span aria-hidden="true">→</span></span>
@@ -188,9 +188,7 @@
 
           <footer class="home-footer">
             <span class="footer-left">THREE.JS r187 · TSL · WEBGPU-FIRST · 477 PORTAL SEEDS</span>
-            <span class="footer-right">
-              <a class="legacy-link" href="./legacy/index.html">Open v6.3 WebGL legacy <span aria-hidden="true">↗</span></a>
-            </span>
+            <span class="footer-right">v8.0 · ALL LEGACY POWERS REBUILT NATIVE · NO LEGACY RUNTIME</span>
           </footer>
         </div>
       </section>
@@ -254,6 +252,8 @@
             <div class="exp-start-actions">
               <button id="exp-enter-btn" class="btn btn-primary" type="button">Click to explore</button>
               <button id="exp-atlas-btn" class="btn btn-ghost" type="button">Open Portal Atlas</button>
+              <button id="exp-vr-btn" class="btn btn-ghost" type="button">Enter VR</button>
+              <button id="exp-ar-btn" class="btn btn-ghost" type="button">Enter AR</button>
             </div>
             <p class="exp-start-hint">Esc releases the mouse · Desktop recommended · WebGPU uses your hardware GPU</p>
           </div>
@@ -426,8 +426,8 @@
         </section>
       </section>
 
-      <!-- 05 — CINEMA ORBIT -->
-      <section id="screen-cinema" class="screen screen-cinema hidden" aria-label="Cinema Orbit">
+      <!-- 05 — CINEMA 3D -->
+      <section id="screen-cinema" class="screen screen-cinema hidden" aria-label="Cinema 3D">
         <div class="cinema-bar cinema-bar-top" aria-hidden="true"></div>
         <div class="cinema-bar cinema-bar-bottom" aria-hidden="true"></div>
         <div class="cinema-title">
@@ -444,6 +444,7 @@
           </div>
           <span class="cinema-sep" aria-hidden="true"></span>
           <button id="cinema-pause" class="ghost-btn small-btn" type="button" aria-pressed="false">Pause</button>
+          <button id="cinema-ring" class="ghost-btn small-btn" type="button" aria-pressed="false" title="Native TSL ring system and eclipse pass">◎ Ring Eclipse</button>
           <button id="cinema-explore" class="ghost-btn small-btn" type="button">Take control →</button>
         </div>
         <div id="cinema-caption" class="cinema-caption mono">SHOT 01 // ORBITAL SWEEP · 35mm</div>

@@ -54,7 +54,7 @@ const MODE_LABELS: Record<string, string> = {
   atlas: 'PORTAL ATLAS',
   visuals: 'VISUAL LAB',
   synth: 'PLANET SYNTH',
-  cinema: 'CINEMA ORBIT',
+  cinema: 'CINEMA 3D',
 };
 
 const CINEMA_CAPTIONS: Record<CinemaShot, string> = {
@@ -190,6 +190,7 @@ class EdenApp {
   private visualReactive = false;
   private cinemaShot: CinemaShot = 'orbit';
   private cinemaPaused = false;
+  private cinemaRingMode = false;
   private visualPresetIndex = 0;
   private vjActive = false;
   private vjAutopilot = false;
@@ -588,13 +589,18 @@ class EdenApp {
   private refreshCinemaUi(): void {
     byId('cinema-world-name').textContent = this.currentTheme.name;
     byId('cinema-world-line').textContent = this.currentTheme.biome;
-    byId('cinema-caption').textContent = CINEMA_CAPTIONS[this.cinemaShot];
+    byId('cinema-caption').textContent = this.cinemaRingMode
+      ? 'RING CAM // TSL RING SYSTEM + ECLIPSE PASS · 35mm'
+      : CINEMA_CAPTIONS[this.cinemaShot];
     byId('cinema-shots')
       .querySelectorAll<HTMLButtonElement>('.chip')
-      .forEach((b) => b.classList.toggle('active', b.dataset.shot === this.cinemaShot));
+      .forEach((b) => b.classList.toggle('active', !this.cinemaRingMode && b.dataset.shot === this.cinemaShot));
     const pause = byId<HTMLButtonElement>('cinema-pause');
     pause.textContent = this.cinemaPaused ? 'Resume' : 'Pause';
     pause.setAttribute('aria-pressed', String(this.cinemaPaused));
+    const ring = byId<HTMLButtonElement>('cinema-ring');
+    ring.setAttribute('aria-pressed', String(this.cinemaRingMode));
+    ring.classList.toggle('active', this.cinemaRingMode);
   }
 
   private updateVisualControls(): void {
@@ -686,6 +692,8 @@ class EdenApp {
 
     byId('exp-enter-btn').addEventListener('click', () => this.requestExplorerLock());
     byId('exp-atlas-btn').addEventListener('click', () => this.openAtlas());
+    byId('exp-vr-btn').addEventListener('click', () => void this.enterNativeXR('immersive-vr'));
+    byId('exp-ar-btn').addEventListener('click', () => void this.enterNativeXR('immersive-ar'));
     byId('tool-slots').addEventListener('click', (e) => {
       const slot = (e.target as HTMLElement).closest<HTMLElement>('[data-tool]');
       if (slot?.dataset.tool) this.selectNativeTool(Number(slot.dataset.tool));
@@ -825,12 +833,19 @@ class EdenApp {
       const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('.chip');
       if (!btn || !btn.dataset.shot) return;
       this.cinemaShot = btn.dataset.shot as CinemaShot;
+      this.cinemaRingMode = false;
       this.planet.setCinemaShot(this.cinemaShot);
       this.refreshCinemaUi();
     });
     byId('cinema-pause').addEventListener('click', () => {
       this.cinemaPaused = !this.cinemaPaused;
       this.refreshCinemaUi();
+    });
+    byId('cinema-ring').addEventListener('click', () => {
+      this.cinemaRingMode = !this.cinemaRingMode;
+      this.orbital.setTheme(this.currentTheme);
+      this.refreshCinemaUi();
+      this.showToast(this.cinemaRingMode ? 'Cinema 3D → native TSL Ring Eclipse camera.' : 'Cinema 3D → surface camera shots.');
     });
     byId('cinema-explore').addEventListener('click', () => this.enterExplorerFromCinema());
 
@@ -1801,6 +1816,8 @@ class EdenApp {
     this.currentTheme = this.planet.getTheme();
     this.cinemaShot = 'orbit';
     this.cinemaPaused = false;
+    this.cinemaRingMode = false;
+    this.orbital.setTheme(this.currentTheme);
     this.planet.beginCinema();
     this.planet.setCinemaShot('orbit');
     this.enterScreen('cinema');
@@ -1870,6 +1887,45 @@ class EdenApp {
   }
 
   // ============================================================== explorer pointer lock
+
+  private async enterNativeXR(mode: 'immersive-vr' | 'immersive-ar'): Promise<void> {
+    if (this.renderer.xr.isPresenting) {
+      const session = this.renderer.xr.getSession();
+      try {
+        await session?.end();
+      } catch {
+        /* session is already ending */
+      }
+      return;
+    }
+    const xrNav = (navigator as unknown as {
+      xr?: { isSessionSupported(mode: string): Promise<boolean>; requestSession(mode: string, options?: Record<string, unknown>): Promise<any> };
+    }).xr;
+    if (!xrNav) {
+      this.showToast('WebXR is not available in this browser — use a WebXR-capable headset browser.');
+      return;
+    }
+    try {
+      if (!(await xrNav.isSessionSupported(mode))) {
+        this.showToast(mode === 'immersive-vr' ? 'No immersive VR headset is available.' : 'AR passthrough is not available on this device.');
+        return;
+      }
+      this.releasePointerLock();
+      const session = await xrNav.requestSession(mode, {
+        optionalFeatures: ['local-floor', 'bounded-floor', 'hand-tracking'],
+      });
+      this.renderer.xr.enabled = true;
+      await this.renderer.xr.setSession(session);
+      session.addEventListener('end', () => {
+        this.renderer.xr.enabled = false;
+        this.showToast('WebXR session ended — back to desktop view.');
+      });
+      this.showToast(mode === 'immersive-vr' ? 'Native WebXR VR session started — 6DoF head tracking on the WebGPU stage.' : 'Native WebXR AR session started.');
+    } catch (err) {
+      console.warn('[EDEN] WebXR session could not start', err);
+      this.showToast('WebXR could not start on this device.');
+    }
+  }
 
   private requestExplorerLock(): void {
     if (this.mode !== 'explorer') return;
@@ -2642,8 +2698,14 @@ class EdenApp {
         break;
       }
       case 'cinema': {
-        this.planet.updateCinema(dt, time, this.cinemaShot, this.cinemaPaused);
-        this.planetPipeline.pipeline.render();
+        if (this.cinemaRingMode) {
+          this.orbital.setAudioLevel(0);
+          this.orbital.update(dt, time);
+          this.orbitalPipeline.pipeline.render();
+        } else {
+          this.planet.updateCinema(dt, time, this.cinemaShot, this.cinemaPaused);
+          this.planetPipeline.pipeline.render();
+        }
         break;
       }
       default:

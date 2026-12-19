@@ -1,125 +1,104 @@
-# EDEN // HYDRA — WebGPU rebuild (v7.0)
+# EDEN // HYDRA — native WebGPU rebuild (v8)
 
-A ground-up **Three.js r187 + WebGPU** rebuild of the EDEN // HYDRA web experience. Instead of a single minified WebGL bundle, this is a small typed source project built around three ideas:
+A native rebuild of the complete EDEN // HYDRA v6.3 experience on **Three.js r187, WebGPU and TSL**. The explorer, eight-slot exosuit, voxel editor, dual-deck VJ Rig, modular Planet Synth, Cinema 3D, Live Code Lab, the 477-seed Portal Atlas and the Full Studio command deck all live in the typed `src/` application. The app does **not** embed, iframe or load the old runtime; `legacy/` remains only as the untouched comparison reference.
 
-1. **WebGPU-first rendering** with three's `WebGPURenderer`, TSL node materials and an automatic WebGL 2 fallback.
-2. **Living procedural worlds** — Planet Eden and 477 Atlas seeds, each with its own terrain, palette, sky, crystal grove and shader gate.
-3. **A clean, responsive product shell** for exploring, listening and shaping the engine.
+The design work was done with **Game Design Studio** in this DSH profile as the project **EDEN // HYDRA — v8 Native WebGPU Rebuild**. The design project explicitly requires every legacy capability to be rebuilt in the new engine, with no iframe or fallback runtime.
 
-The original v6.3.0 WebGL app — including its 477 handcrafted portal worlds, Voxel Multi-Tool, Exosuit, VR and Live Studio — is preserved untouched at [`legacy/index.html`](legacy/index.html).
+- [Game Design blueprint (exported from Game Design Studio)](docs/GDD-v8-native-webgpu.md)
+- [Native parity matrix](docs/NATIVE-PARITY.md)
 
-![EDEN // HYDRA v7 launcher](docs/screenshots/home.webp)
+![EDEN // HYDRA v8 native launcher](docs/screenshots/home.webp)
 
-## Modes
+## Native modes
 
 | Mode | What it does |
 | --- | --- |
-| **FPS Explorer** | First-person walk over a live procedural Planet Eden. Pointer-lock mouse look (with a hold-and-drag fallback when pointer lock is blocked), WASD/arrows, Shift sprint, Space jump, E gate travel, T Atlas, R return to Eden. |
-| **Portal Atlas** | Search, filter and browse all **477** worlds from the original catalogue with the original thumbnails. Any portal can be entered; its seed generates a new WebGPU interpretation of that world. |
-| **Visual Lab** | A fullscreen TSL node instrument with six live presets — Aurora Drift, Ion Storm, Neon Tunnel, Liquid Mirror, Event Horizon and Kaleido Bloom — plus energy, speed, hue, pointer steering, audio reactivity and PNG capture. |
-| **Planet Synth** | A browser-only generative ambient score: poly-pad, plucked arpeggio, sub bass and airy noise. Three patches, four musical modes, tempo/volume controls and a live oscilloscope; its signal also pulses the WebGPU planet and the Visual Lab. |
-| **Cinema Orbit** | A four-shot automatic director (Orbit, Dolly, Ridge, Dawn) with letterbox framing, pause and “take control” hand-off into FPS Explorer. |
+| **FPS Explorer** | First-person walk over procedural Planet Eden with the rebuilt **8-slot exosuit**: Hands, physics Energy Orb, Wrist Grapple, Scanner, TSL Crystal Builder, Visor, six-mode Portal Gun and the native Voxel Multi-Tool. |
+| **Portal Atlas** | Search and filter all **477** worlds and travel into a deterministic, fully native WebGPU reinterpretation with its own terrain, palette, sky and shader gate. |
+| **Visual Lab** | Six fullscreen TSL node presets, energy/speed/hue controls, pointer steering, audio reactivity and PNG capture. |
+| **VJ Rig** | Two native TSL decks (8 deck presets), A/B crossfader, 8 FX pads, auto-pilot, Web MIDI input and microphone analysis — all inside the Visual Lab stage. |
+| **Planet Synth** | The ambient generative Web Audio score, plus a native **Modular Synth**: 6 layers × 16-step sequencer, 4 modes, mute/solo, layer gain, 8 macros, live FFT bands, oscilloscope and 8 snapshots. |
+| **Cinema 3D** | Four autonomous surface camera shots plus the new native **Ring Eclipse** orbital camera with the TSL ring system. |
+| **Full Studio** | A `Ctrl+K` native command deck for every mode, plus the **Live Code Lab** editor: 23 native commands, 8 examples, 8 slots, JSON sharing and transactional validation. |
 
-### FPS Explorer
+### Screenshots
 
-![FPS Explorer](docs/screenshots/explorer.webp)
+![Native eight-slot exosuit toolbelt](docs/screenshots/explorer-toolbelt.webp)
 
-### Portal Atlas + generated portal world
+![Native VJ Rig with dual TSL decks, FX pads and performance inputs](docs/screenshots/vj-rig.webp)
 
-![Portal Atlas](docs/screenshots/atlas.webp)
+![Native Modular Planet Synth](docs/screenshots/modular-synth.webp)
 
-![Aurora Fjord portal world](docs/screenshots/portal-aurora-fjord.webp)
+![Native Live Code Lab](docs/screenshots/code-lab.webp)
 
-### Visual Lab, Planet Synth, Cinema Orbit
+![Cinema 3D Ring Eclipse camera](docs/screenshots/cinema-3d-rings.webp)
 
-![Visual Lab](docs/screenshots/visual-lab.webp)
-
-![Planet Synth](docs/screenshots/planet-synth.webp)
-
-![Cinema Orbit](docs/screenshots/cinema-orbit.webp)
+![Native Full Studio command deck](docs/screenshots/full-studio-deck.webp)
 
 ## Controls
 
 | Context | Input | Action |
 | --- | --- | --- |
-| Global | `Esc` | Close detail modal / back to launcher |
-| Launcher | Mouse / click | Move pointer for subtle planet parallax; click a card to enter |
-| Explorer | Click stage | Capture mouse (falls back to hold-and-drag looking if unavailable) |
-| Explorer | `W A S D` / arrows | Walk / strafe |
-| Explorer | Mouse | Look around (pointer lock or drag fallback) |
-| Explorer | `Shift` | Sprint |
-| Explorer | `Space` | Jump |
-| Explorer | `E` near the shader gate | Step through to a random Atlas world |
-| Explorer | `T` | Open Portal Atlas |
-| Explorer | `R` | Return to Planet Eden |
-| Visual Lab | `1`–`6` | Switch TSL preset |
-| Visual Lab | Move pointer | Steer the composition |
-| Cinema Orbit | Click shot chips / `Space` | Change shot / pause-resume |
-| Top bar | Quality | Cycle **Balanced → Ultra → Performance**; remembered locally |
+| Global | `Esc` | Close modal / overlay / return to launcher |
+| Global | `Ctrl+K` | Open the native Full Studio command deck |
+| Explorer | `W A S D` / arrows · mouse · `Shift` · `Space` | Walk / strafe · look · sprint · jump |
+| Explorer | `1`–`8` | Select exosuit slot: Hands, Orb, Grapple, Scanner, Crystal, Visor, Portal Gun, Voxel |
+| Explorer | Click / right-click | Fire / alternate native tool (orb, grapple, scan, crystal, visor, portal, place/remove voxels) |
+| Explorer | `Q` | Cycle the six Portal Gun modes |
+| Explorer | `[` / `]` · `Ctrl+Z` · `Ctrl+Y` | Cycle voxel material · undo · redo |
+| Explorer | `T` · `E` · `R` | Portal Atlas · enter gate · reset to Planet Eden |
+| Visual Lab | `1`–`6` · pointer | Select TSL preset · steer |
+| VJ Rig | `1`–`8` · `AUTO-PILOT` · `MIDI` · `MIC IN` | Pulse FX pad · evolve decks · Web MIDI learn · microphone analysis |
+| Modular Synth | `Start modular` · step grid · macros · `S1–S8` | Play / edit pattern / shape sound / save-load snapshots |
+| Cinema 3D | shot chips · `Space` · `Ring Eclipse` · `Take control` | Choose camera · pause · orbital ring camera · hand-off to Explorer |
+| Full Studio | `Ctrl+K` → `Live Code Lab` | Open the native script editor; run one statement per line |
 
-## Technical overview
+## Architecture
 
 ```text
 src/
-├── main.ts                 app state, mode switching, UI glue, render loop
-├── style.css               design system + responsive layouts
-├── index.html              Vite HTML entry
+├── main.ts                  state, input, native integrations and render loop
+├── index.html / style.css   launcher, explorer, VJ, synth, cinema, code lab UI
 ├── core/
-│   ├── gpu.ts              WebGPURenderer boot, backend detection, adapter label
-│   ├── OrbitalScene.ts     procedural TSL planet + atmosphere + rings (home / Atlas / Synth backdrop)
-│   ├── PlanetScene.ts      explorer terrain, water, crystals, motes, gate, FP controller, cinema camera
-│   ├── VisualLab.ts        six fullscreen TSL fragment graphs
-│   ├── sky.ts              TSL sky dome (gradient, horizon glow, sun disc, stars)
-│   ├── themes.ts           deterministic palette + terrain parameters from an Atlas seed
-│   └── noise.ts            seeded Perlin / fBm / ridged noise
+│   ├── PlanetScene.ts       procedural terrain, water, sky, gate, FP/cinema cameras
+│   ├── OrbitalScene.ts      TSL planet + ring system (launcher, synth, Ring Eclipse)
+│   ├── VisualLab.ts         6 fullscreen TSL visual graphs
+│   ├── NativeVJ.ts          dual-deck TSL VJ instrument + 8 FX pads
+│   ├── NativeVoxel.ts       TSL instanced voxel editor (14 materials, undo, export)
+│   ├── NativeCodeLab.ts     transactional native code interpreter (23 commands)
+│   └── themes.ts, noise.ts, gpu.ts, sky.ts
 ├── audio/
-│   └── SynthEngine.ts      Web Audio scheduler, synth voices, delay bus, analyser
-└── data/
-    └── atlas.ts            manifest types, loader, search index, thumbnail URLs
-public/
-├── atlas/                  copied manifest.json + 477 original thumbnails
-└── favicon.svg, manifest.webmanifest
-scripts/
-└── publish-dist.mjs        publishes dist/ to repo root for GitHub Pages
-legacy/                     untouched v6.3.0 WebGL build + full original portal sources
+│   ├── SynthEngine.ts       ambient generative score
+│   └── NativeModularSynth.ts 6-layer, 16-step native modular synth
+└── data/atlas.ts            original manifest + 477 thumbnails
 ```
 
-**Rendering pipeline** — every scene is rendered by one `WebGPURenderer` created from `three/webgpu`. Each mode has a `RenderPipeline` (`pass()` → colour texture → `bloom()` → output). All materials on the fresh build are node materials or TSL graphs; no external textures are required for the 3D visuals.
+**Rendering.** Every scene renders through one `WebGPURenderer` created by `src/core/gpu.ts`; all stage materials are Three.js node materials / TSL. The three.js `WebGPURenderer` can fall back to WebGL 2 with `?webgl=1`. The WGPU stage is shared by the orbital planet, planet terrain, Visual Lab, VJ decks and native tools; no secondary renderer or iframe is loaded.
 
-**Terrain** — a seeded CPU heightfield (domain-warped fBm + ridged multifractal) drives a 241 × 241 vertex mesh and the walk collision. A sculpted central valley gives every seed a clear landing view of its gate. A TSL terrain material paints height zones, slope rock, dry patches and slowly pulsing bioluminescent cracks. The water plane is a second node material with animated noise, fresnel and glints.
+**Native tools.** The exosuit is implemented with real three.js objects added to the planet scene: ballistic orbs with heightfield collision, a TSL cylinder grapple, projected scanner pulses, TSL crystal cones, a CSS/TSL visor overlay, native portal rings with twin-pair teleports, and a native `NativeVoxelSystem` with InstancedMesh TSL materials, undo/redo, snapshots and `.vox`/`.glb` export.
 
-**Portals** — the Atlas uses the original manifest and thumbnails as seeds. Entering a portal regenerates terrain geometry, palette uniforms, sky, lighting, bloom, crystals, motes and the gate vortex in place. The v7 worlds are procedural reinterpretations, not ports of the 477 original handcrafted Three.js scenes — those remain in `legacy/portals/src`.
+**Native performance.** The VJ Rig uses one fullscreen `MeshBasicNodeMaterial` whose `colorNode` mixes two TSL deck graphs and an FX chain. The modular synth is a native Web Audio graph (25 ms scheduler, 120 ms look-ahead, 6 filtered voices, delay, convolution reverb, compressor, AnalyserNode). The Code Lab interprets literal commands without `eval` and validates a whole patch before dispatching to the existing native controls.
 
-**Performance** — antialias on, a single directional shadow map that follows the player, instanced crystal groves, additive point fields and capped pixel ratio. Quality cycles through Balanced / Ultra / Performance pixel-ratio targets (with caps, so 1× / 1.25× / 0.75× on a standard display). Headless Brave on the AMD RDNA 4 test machine measured roughly 65–100 fps at 1600 × 1000 with WebGPU, depending on shader warm-up and mode.
+**Game Design Studio.** The working browser project is stored in the DSH browser profile. Changes to the design: pillar 1 is *Native-first, no shortcuts*, pillar 2 *One WebGPU stage*, pillar 3 *Rebuild, then improve*; the nine mechanics cover the exosuit, Portal Gun, voxel editor, VJ Rig, Cinema 3D, modular synth, Live Code Lab, 477-world gallery and WebXR. The exported Markdown blueprint is in [`docs/GDD-v8-native-webgpu.md`](docs/GDD-v8-native-webgpu.md).
 
-**Fallback & resilience** — if WebGPU is not available, three's `WebGPURenderer` uses WebGL 2 with the same TSL graphs. Add `?webgl=1` to force the WebGL 2 path for testing. If pointer lock is denied, Explorer switches to a hold-and-drag look mode instead of getting stuck.
+## Run & build
 
-## Run it
-
-Requires Node.js 22+ (Node 24 tested).
+Requires Node.js 22+ and a WebGPU-capable browser (Chrome/Edge/Brave; WebGL 2 fallback available).
 
 ```bash
 npm install
-npm run dev        # http://127.0.0.1:5173
-npm run build      # type-check, Vite build → dist/, publish to repo root
-npm run preview    # serve dist/ (including legacy/) on http://127.0.0.1:4173
+npm run dev        # Vite dev server http://127.0.0.1:5173
+npm run build      # tsc --noEmit && vite build && publish root for Pages
+npm run preview    # serve dist on http://127.0.0.1:4173
 npm run typecheck
 ```
 
-> **Editing note:** the source HTML entry is [`src/index.html`](src/index.html). The root [`index.html`](index.html) and root `assets/` are generated by `npm run build` so GitHub Pages can serve the app directly from the branch root. Edit `src/` then rebuild; do not edit the generated root files by hand.
+The Vite source root is `src/`. `npm run build` writes `dist/` and publishes the generated root `index.html`, `assets/`, `atlas/`, icons and manifest for GitHub Pages; `legacy/` is copied only as the unchanged reference archive and **is never loaded by the v8 UI**.
 
-### Deployment
+## Native parity notes
 
-`npm run build` writes a fresh Vite build into `dist/`, then `scripts/publish-dist.mjs`:
-
-- replaces the generated root `index.html`, `assets/`, `atlas/`, `favicon.svg`, `manifest.webmanifest` and `.nojekyll`;
-- leaves `legacy/`, `src/`, `public/` and all tooling untouched;
-- copies `legacy/` into `dist/` too, so `npm run preview` is feature-identical to the root deployment.
-
-Commit and push the resulting root files to `main`; GitHub Pages serves the rebuilt site at the existing URL while `/legacy/` keeps serving v6.3.0.
-
-## Known scope
-
-- v7 rebuilds the **core engine and experience** (life-world rendering, atlas, visual synth, generative audio, cinematic camera). The original v6.3 toys that are not yet reimplemented in WebGPU — 8-slot FPS loadout, exosuit rig, voxel multi-tool, WebXR VR, hand-authored 477 portal scenes and the CodeMirror-based Live Studio — remain playable through the **Open v6.3 WebGL legacy** link in the footer.
-- The 477 new portal worlds use deterministic procedural seeds (hue, terrain amplitudes, crystal density, palette, sky, gate) rather than reproducing the original meshes and shader chains. Hand-tuned hue/biome overrides exist for headline portals such as Aurora Fjord, Neon Monsoon, Amber Reticulum and Airbrushed Black Hole.
-- Audio is entirely generated in the browser through the Web Audio API; the synth starts only after a click (browser autoplay policy). No project data leaves the page.
+- **No legacy runtime is referenced by the v8 app.** The old `legacy/` tree is kept for comparison/reference only; the v8 launcher no longer links to it.
+- The 477 worlds in the v8 Atlas are deterministic native WebGPU reinterpretations seeded from the original manifest and palette; they are not copies of the old handcrafted WebGL meshes.
+- WebXR VR/AR entry points (`Enter VR` / `Enter AR` in Explorer) use `navigator.xr` plus the renderer's XR manager. They require a real WebXR-capable headset/browser and were not hardware-tested here.
+- Web MIDI (`VJ MIDI`) and microphone analysis (`VJ MIC IN`) have UI entry points and failure handling; they need the corresponding hardware/permission to test end-to-end.
+- All other native integrations (exosuit tools, voxel editing, VJ decks/FX/autopilot, modular synth, Code Lab, Cinema Ring Eclipse, Full Studio) were exercised in headless Brave on the WebGPU backend.
