@@ -1,6 +1,6 @@
 /**
  * NativeModularSynth — EDEN // HYDRA v8 · native Web Audio modular groovebox.
- * Fully native: no embedded frames, no legacy runtime, no libraries, no dynamic code.
+ * Fully native: no embedded frames, no external runtime, no libraries, no dynamic code.
  * Six layers (SUB, BASS, ARP, PAD, BELL, AIR) play 16-step rows through per-layer low-pass filters,
  * a convolution reverb, a feedback delay and a soft-clip master (compressor →
  * AnalyserNode → destination). Scheduler = 25 ms tick with a 120 ms look-ahead.
