@@ -21,7 +21,7 @@ import {
   type PortalManifest,
 } from './data/atlas';
 
-type Mode = 'boot' | 'home' | 'explorer' | 'atlas' | 'visuals' | 'synth' | 'cinema';
+type Mode = 'boot' | 'home' | 'explorer' | 'atlas' | 'visuals' | 'synth' | 'cinema' | 'classic';
 type QualityId = 'balanced' | 'ultra' | 'performance';
 
 interface QualitySetting {
@@ -43,6 +43,7 @@ const MODE_LABELS: Record<string, string> = {
   visuals: 'VISUAL LAB',
   synth: 'PLANET SYNTH',
   cinema: 'CINEMA ORBIT',
+  classic: 'FULL STUDIO',
 };
 
 const CINEMA_CAPTIONS: Record<CinemaShot, string> = {
@@ -60,7 +61,33 @@ const SCREEN_IDS: Record<Mode, string> = {
   visuals: 'screen-visuals',
   synth: 'screen-synth',
   cinema: 'screen-cinema',
+  classic: 'screen-classic',
 };
+
+interface ClassicEntry {
+  id: string;
+  /** legacy launcher card id */
+  mode: string;
+  label: string;
+  note: string;
+}
+
+/**
+ * The complete v6.3 toolkit is preserved losslessly in legacy/ and embedded as
+ * a first-class compatibility runtime. Each entry boots the legacy app and
+ * clicks its original launcher card, so no legacy feature is reduced to a stub.
+ */
+const CLASSIC_ENTRIES: ClassicEntry[] = [
+  { id: 'full-studio', mode: 'full-studio', label: 'Full Studio', note: 'Every v6.3 module unlocked together: Planet Eden, 477 AI Portals, Synth, VJ Rig, Live Studio and VR.' },
+  { id: 'fps-explorer', mode: 'fps-explorer', label: 'FPS Explorer Classic', note: 'Full exosuit rig, 8-slot loadout, six-mode Portal Gun, Rust-WASM Voxel Multi-Tool, scanner and VR.' },
+  { id: 'vj-rig', mode: 'vj-rig', label: 'VJ Rig', note: 'Dual shader decks A/B, crossfader, eight FX pads, MIDI learn, kick detection and auto-pilot.' },
+  { id: 'cinema-3d', mode: 'cinema-3d', label: 'Cinema 3D', note: 'Planetary rings, solar eclipses, eruptions, orbital flyovers and multi-cam PiP director.' },
+  { id: 'planet-synth', mode: 'planet-synth', label: 'Planet Synth Classic', note: 'Six-layer modular synth, 16-step sequencer, XY morph pad, breakcore slicer and eight snapshots.' },
+  { id: 'live-studio', mode: 'live-studio', label: 'Live Studio', note: 'Hydra JS + custom GLSL live-coding IDE with instant evaluation, eight code slots and reference.' },
+  { id: 'portals', mode: 'portals', label: 'Portals Classic', note: 'All 477 handcrafted Three.js portal worlds and 21 journeys in the original 6DoF runtime.' },
+];
+
+const CLASSIC_ID_SET = new Set(CLASSIC_ENTRIES.map((entry) => entry.id));
 
 const CARDINALS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
 
@@ -133,6 +160,14 @@ class EdenApp {
   private cinemaPaused = false;
   private visualPresetIndex = 0;
   private synthPatchIndex = 0;
+
+  // Lossless legacy-runtime integration (Full Studio deck + original worlds).
+  private overlayRuntime: 'none' | 'classic' | 'original' = 'none';
+  private classicEntryId = 'full-studio';
+  private classicLoadToken = 0;
+  private originalToken = 0;
+  private originalWorld: AtlasWorld | null = null;
+  private originalBridge: any = null;
 
   private readonly onKeyDown = (e: KeyboardEvent) => this.handleKeyDown(e);
   private readonly onKeyUp = (e: KeyboardEvent) => this.keys.delete(e.code);
@@ -539,6 +574,7 @@ class EdenApp {
     byId('btn-home').addEventListener('click', () => this.goHome());
     byId('btn-menu').addEventListener('click', () => this.goHome());
     byId('btn-quality').addEventListener('click', () => this.cycleQuality());
+    byId('btn-studio').addEventListener('click', () => this.openClassic('full-studio'));
 
     byId('exp-enter-btn').addEventListener('click', () => this.requestExplorerLock());
     byId('exp-atlas-btn').addEventListener('click', () => this.openAtlas());
@@ -583,6 +619,16 @@ class EdenApp {
       if (!world) return;
       this.closeAtlasDetail(false);
       void this.travelToWorld(world);
+    });
+    byId('detail-original').addEventListener('click', () => {
+      const world = this.detailWorld;
+      if (world) void this.openOriginalWorld(world);
+    });
+    byId('original-close').addEventListener('click', () => this.closeOriginalWorld());
+    byId('classic-home').addEventListener('click', () => this.goHome());
+    byId('classic-modes').addEventListener('click', (e) => {
+      const tab = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-classic]');
+      if (tab?.dataset.classic) this.openClassic(tab.dataset.classic);
     });
 
     byId('visual-presets').addEventListener('click', (e) => {
@@ -701,6 +747,11 @@ class EdenApp {
 
   private handleKeyDown(e: KeyboardEvent): void {
     if (!this.ready) return;
+    if (this.overlayRuntime === 'original' && e.code === 'Escape') {
+      e.preventDefault();
+      this.closeOriginalWorld();
+      return;
+    }
     const target = e.target as HTMLElement | null;
     if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) {
       if (e.code === 'Escape') (target as HTMLElement).blur();
@@ -753,7 +804,7 @@ class EdenApp {
   // ============================================================== mode switches
 
   private hideScreens(): void {
-    for (const id of ['screen-home', 'screen-explorer', 'screen-atlas', 'screen-visuals', 'screen-synth', 'screen-cinema']) {
+    for (const id of ['screen-home', 'screen-explorer', 'screen-atlas', 'screen-visuals', 'screen-synth', 'screen-cinema', 'screen-classic']) {
       byId(id).classList.add('hidden');
     }
   }
@@ -764,6 +815,8 @@ class EdenApp {
 
   private enterScreen(mode: Exclude<Mode, 'boot'>): void {
     const prev = this.mode;
+    if (prev === 'classic' && mode !== 'classic') this.stopClassicRuntime();
+    if (this.overlayRuntime === 'original' && mode !== 'atlas') this.closeOriginalWorld();
     if ((prev === 'synth' || prev === 'visuals') && mode !== prev) this.stopSynthIfPlaying();
     if (prev === 'explorer' && mode !== 'explorer') this.releasePointerLock();
     this.mode = mode;
@@ -813,6 +866,9 @@ class EdenApp {
       case 'cinema':
         this.openCinema();
         break;
+      case 'classic':
+        this.openClassic('full-studio');
+        break;
       case 'home':
         this.goHome();
         break;
@@ -837,6 +893,8 @@ class EdenApp {
       'planet-synth': 'synth',
       'cinema-3d': 'cinema',
       'portals': 'atlas',
+      'full-studio': 'classic',
+      classic: 'classic',
       atlas: 'atlas',
       explorer: 'explorer',
       visuals: 'visuals',
@@ -852,10 +910,13 @@ class EdenApp {
     else if (mode === 'visuals') this.openVisuals();
     else if (mode === 'synth') this.openSynth();
     else if (mode === 'cinema') this.openCinema();
+    else if (mode === 'classic') this.openClassic(arg || 'full-studio');
     else this.goHome();
   }
 
   private goHome(): void {
+    if (this.overlayRuntime === 'classic') this.stopClassicRuntime();
+    if (this.overlayRuntime === 'original') this.closeOriginalWorld();
     this.closeAtlasDetail(false);
     this.stopSynthIfPlaying();
     this.releasePointerLock();
@@ -1276,6 +1337,14 @@ class EdenApp {
     this.visual.setViewport(aspect);
     this.planet.camera.aspect = aspect;
     this.planet.camera.updateProjectionMatrix();
+    if (this.overlayRuntime === 'original' && this.originalBridge) {
+      const stage = byId('original-stage');
+      try {
+        this.originalBridge.resize?.(stage.clientWidth, stage.clientHeight, Math.min(window.devicePixelRatio || 1, 2));
+      } catch {
+        /* the original runtime may be between worlds */
+      }
+    }
   }
 
   // ============================================================== frame loop + HUD
@@ -1302,6 +1371,10 @@ class EdenApp {
 
   private frame(timestamp: number): void {
     if (!this.ready) return;
+    if (this.overlayRuntime !== 'none') {
+      this.lastTimestamp = timestamp;
+      return;
+    }
     if (this.lastTimestamp === 0) this.lastTimestamp = timestamp;
     const rawDt = (timestamp - this.lastTimestamp) / 1000;
     this.lastTimestamp = timestamp;
@@ -1360,6 +1433,223 @@ class EdenApp {
       default:
         break;
     }
+  }
+
+  // ============================================================== Full Studio + original v6.3 worlds
+
+  private getClassicEntry(id: string): ClassicEntry {
+    return CLASSIC_ENTRIES.find((entry) => entry.id === id) ?? CLASSIC_ENTRIES[0];
+  }
+
+  private openClassic(entryId = 'full-studio'): void {
+    const entry = this.getClassicEntry(CLASSIC_ID_SET.has(entryId) ? entryId : 'full-studio');
+    this.stopSynthIfPlaying();
+    this.releasePointerLock();
+    this.closeAtlasDetail(false);
+    this.overlayRuntime = 'classic';
+    this.classicEntryId = entry.id;
+    if (this.mode !== 'classic') this.enterScreen('classic');
+    this.refreshClassicUi(entry);
+    this.loadClassicFrame(entry);
+    this.setHash(`classic/${entry.id}`);
+  }
+
+  private refreshClassicUi(entry: ClassicEntry): void {
+    byId('classic-note').textContent = entry.note;
+    byId('classic-loading-title').textContent = `Launching ${entry.label}…`;
+    byId('classic-loading-note').textContent = 'Loading the lossless v6.3 compatibility runtime with the complete toolkit.';
+    document.querySelectorAll<HTMLButtonElement>('.classic-tab').forEach((tab) => {
+      tab.classList.toggle('active', tab.dataset.classic === entry.id);
+    });
+  }
+
+  private loadClassicFrame(entry: ClassicEntry): void {
+    const frame = byId<HTMLIFrameElement>('classic-frame');
+    const loading = byId('classic-loading');
+    loading.classList.remove('hidden');
+    const token = ++this.classicLoadToken;
+    const url = new URL('legacy/index.html', document.baseURI);
+    url.searchParams.set('classic', entry.id);
+    url.searchParams.set('t', String(Date.now()));
+    frame.onload = () => {
+      void this.pickClassicMode(frame, entry, token);
+    };
+    frame.src = url.href;
+  }
+
+  /** Boot the embedded v6.3 app and activate the requested original module. */
+  private async pickClassicMode(frame: HTMLIFrameElement, entry: ClassicEntry, token: number): Promise<void> {
+    const started = Date.now();
+    let clicked = false;
+    while (Date.now() - started < 20000 && token === this.classicLoadToken && this.mode === 'classic') {
+      let doc: Document | null = null;
+      try {
+        doc = frame.contentDocument;
+      } catch {
+        /* about:blank during navigation */
+      }
+      const card = doc?.getElementById(`launch-mode-${entry.mode}`) as HTMLElement | null;
+      if (card) {
+        card.click();
+        clicked = true;
+        break;
+      }
+      await sleep(120);
+    }
+    if (token !== this.classicLoadToken || this.mode !== 'classic') return;
+    if (clicked) {
+      // Let the original boot veil finish, then reveal the live classic module.
+      for (let i = 0; i < 150 && token === this.classicLoadToken; i++) {
+        let booted = false;
+        try {
+          booted = !!frame.contentDocument?.getElementById('boot-veil')?.classList.contains('boot-done');
+        } catch {
+          /* navigating */
+        }
+        if (booted) break;
+        await sleep(100);
+      }
+      if (token === this.classicLoadToken) {
+        byId('classic-loading').classList.add('hidden');
+        try {
+          frame.focus();
+        } catch {
+          /* focus is optional */
+        }
+      }
+    } else {
+      byId('classic-loading-title').textContent = 'The classic studio took too long to answer.';
+      byId('classic-loading-note').textContent = 'Use “Open in new tab” above to open the v6.3 runtime directly.';
+    }
+  }
+
+  private stopClassicRuntime(): void {
+    this.classicLoadToken++;
+    if (this.overlayRuntime === 'classic') this.overlayRuntime = 'none';
+    const frame = byId<HTMLIFrameElement>('classic-frame');
+    frame.onload = null;
+    try {
+      frame.src = 'about:blank';
+    } catch {
+      /* navigation can be refused mid-unload */
+    }
+    byId('classic-loading').classList.remove('hidden');
+    this.lastTimestamp = 0;
+  }
+
+  private async openOriginalWorld(world: AtlasWorld): Promise<void> {
+    if (this.overlayRuntime === 'classic') this.stopClassicRuntime();
+    if (this.overlayRuntime === 'original') this.closeOriginalWorld();
+    this.stopSynthIfPlaying();
+    this.releasePointerLock();
+    const token = ++this.originalToken;
+    this.overlayRuntime = 'original';
+    this.originalWorld = world;
+    this.originalBridge = null;
+    this.lastTimestamp = 0;
+
+    const overlay = byId('original-overlay');
+    overlay.classList.remove('hidden');
+    byId('original-title').textContent = `${world.name} — original v6.3 world`;
+    const stage = byId('original-stage');
+    stage.querySelectorAll('iframe.original-frame').forEach((el) => el.remove());
+    const loading = byId('original-loading');
+    loading.classList.remove('hidden');
+    byId('original-loading-title').textContent = `Loading ${world.name}…`;
+    byId('original-loading-note').textContent = 'Starting the handcrafted v6.3 Three.js world. Click the world for mouse-look; Esc releases it.';
+
+    const iframe = document.createElement('iframe');
+    iframe.className = 'original-frame';
+    iframe.title = `${world.name} — original v6.3 world`;
+    iframe.allow = 'fullscreen; autoplay; microphone; midi; gamepad; xr-spatial-tracking';
+    iframe.setAttribute('allowfullscreen', '');
+    iframe.addEventListener(
+      'load',
+      () => {
+        void this.startOriginalWorld(iframe, world, token);
+      },
+      { once: true },
+    );
+    iframe.src = new URL('legacy/portals/embed.html', document.baseURI).href;
+    stage.appendChild(iframe);
+  }
+
+  private async startOriginalWorld(iframe: HTMLIFrameElement, world: AtlasWorld, token: number): Promise<void> {
+    if (token !== this.originalToken || this.overlayRuntime !== 'original') return;
+    const started = Date.now();
+    let bridge: any = null;
+    while (Date.now() - started < 20000 && token === this.originalToken) {
+      try {
+        bridge = (iframe.contentWindow as any)?.__portalsBridge ?? null;
+      } catch {
+        bridge = null;
+      }
+      if (bridge) break;
+      await sleep(100);
+    }
+    if (token !== this.originalToken) return;
+    if (!bridge) {
+      byId('original-loading-title').textContent = 'The original runtime did not answer.';
+      byId('original-loading-note').textContent = 'Open the v6.3 legacy site directly from the launcher footer and try again.';
+      return;
+    }
+    const stage = byId('original-stage');
+    try {
+      byId('original-loading-note').textContent = 'Building terrain, portals and voxel physics…';
+      await bridge.start({
+        worldId: world.id,
+        width: Math.max(320, stage.clientWidth),
+        height: Math.max(240, stage.clientHeight),
+        quality: 'auto',
+      });
+      if (token !== this.originalToken) {
+        try {
+          bridge.dispose?.();
+        } catch {
+          /* already stopped */
+        }
+        return;
+      }
+      this.originalBridge = bridge;
+      bridge.setActive?.(true);
+      byId('original-loading').classList.add('hidden');
+      try {
+        iframe.focus();
+      } catch {
+        /* focus is optional */
+      }
+    } catch (err) {
+      console.warn('[EDEN] Original world failed to start', err);
+      if (token === this.originalToken) {
+        byId('original-loading-title').textContent = 'Could not start the original world.';
+        byId('original-loading-note').textContent = err instanceof Error ? err.message : String(err);
+      }
+    }
+  }
+
+  private closeOriginalWorld(): void {
+    this.originalToken++;
+    try {
+      this.originalBridge?.dispose?.();
+    } catch {
+      /* the runtime may already be disposed */
+    }
+    this.originalBridge = null;
+    this.originalWorld = null;
+    byId('original-overlay').classList.add('hidden');
+    byId('original-stage')
+      .querySelectorAll('iframe.original-frame')
+      .forEach((el) => {
+        try {
+          (el as HTMLIFrameElement).src = 'about:blank';
+        } catch {
+          /* ignore */
+        }
+        el.remove();
+      });
+    byId('original-loading').classList.remove('hidden');
+    if (this.overlayRuntime === 'original') this.overlayRuntime = 'none';
+    this.lastTimestamp = 0;
   }
 
   // ============================================================== misc UI
