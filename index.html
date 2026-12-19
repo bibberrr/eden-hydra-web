@@ -12,8 +12,8 @@
     />
     <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
     <link rel="manifest" href="./manifest.webmanifest" />
-    <script type="module" crossorigin src="./assets/index-Cqfff_CL.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-CIjNfP7_.css">
+    <script type="module" crossorigin src="./assets/index-Bd2Vt08r.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-DBrrDbw8.css">
   </head>
   <body>
     <div id="app" data-mode="boot" data-pointer-locked="false">
@@ -445,9 +445,14 @@
           <span class="cinema-sep" aria-hidden="true"></span>
           <button id="cinema-pause" class="ghost-btn small-btn" type="button" aria-pressed="false">Pause</button>
           <button id="cinema-ring" class="ghost-btn small-btn" type="button" aria-pressed="false" title="Native TSL ring system and eclipse pass">◎ Ring Eclipse</button>
+          <button id="cinema-pip-toggle" class="ghost-btn small-btn" type="button" aria-pressed="false" title="Native picture-in-picture multi-cam feed">◫ PiP Cam</button>
           <button id="cinema-explore" class="ghost-btn small-btn" type="button">Take control →</button>
         </div>
         <div id="cinema-caption" class="cinema-caption mono">SHOT 01 // ORBITAL SWEEP · 35mm</div>
+        <div id="cinema-pip-wrap" class="cinema-pip-wrap hidden">
+          <span class="cinema-pip-label mono">PIP CAM 02 // NATIVE CAMERA CROP</span>
+          <canvas id="cinema-pip" class="cinema-pip" width="480" height="270" aria-label="Picture-in-picture camera feed"></canvas>
+        </div>
       </section>
 
       <!-- Portal travel transition -->

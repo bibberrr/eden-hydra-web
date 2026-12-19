@@ -18,7 +18,7 @@ The design work was done with **Game Design Studio** in this DSH profile as the 
 | **Visual Lab** | Six fullscreen TSL node presets, energy/speed/hue controls, pointer steering, audio reactivity and PNG capture. |
 | **VJ Rig** | Two native TSL decks (8 deck presets), A/B crossfader, 8 FX pads, auto-pilot, Web MIDI input and microphone analysis — all inside the Visual Lab stage. |
 | **Planet Synth** | The ambient generative Web Audio score, plus a native **Modular Synth**: 6 layers × 16-step sequencer, 4 modes, mute/solo, layer gain, 8 macros, live FFT bands, oscilloscope and 8 snapshots. |
-| **Cinema 3D** | Four autonomous surface camera shots plus the new native **Ring Eclipse** orbital camera with the TSL ring system. |
+| **Cinema 3D** | Four autonomous surface camera shots, the native **Ring Eclipse** orbital camera with the TSL ring system, and a **◫ PiP Cam** live picture-in-picture canvas feed. |
 | **Full Studio** | A `Ctrl+K` native command deck for every mode, plus the **Live Code Lab** editor: 23 native commands, 8 examples, 8 slots, JSON sharing and transactional validation. |
 
 ### Screenshots
@@ -32,6 +32,8 @@ The design work was done with **Game Design Studio** in this DSH profile as the 
 ![Native Live Code Lab](docs/screenshots/code-lab.webp)
 
 ![Cinema 3D Ring Eclipse camera](docs/screenshots/cinema-3d-rings.webp)
+
+![Cinema 3D PiP Cam feed](docs/screenshots/cinema-3d-pip.webp)
 
 ![Native Full Studio command deck](docs/screenshots/full-studio-deck.webp)
 
@@ -50,7 +52,7 @@ The design work was done with **Game Design Studio** in this DSH profile as the 
 | Visual Lab | `1`–`6` · pointer | Select TSL preset · steer |
 | VJ Rig | `1`–`8` · `AUTO-PILOT` · `MIDI` · `MIC IN` | Pulse FX pad · evolve decks · Web MIDI learn · microphone analysis |
 | Modular Synth | `Start modular` · step grid · macros · `S1–S8` | Play / edit pattern / shape sound / save-load snapshots |
-| Cinema 3D | shot chips · `Space` · `Ring Eclipse` · `Take control` | Choose camera · pause · orbital ring camera · hand-off to Explorer |
+| Cinema 3D | shot chips · `Space` · `Ring Eclipse` · `PiP Cam` · `Take control` | Choose camera · pause · orbital ring camera · picture-in-picture feed · hand-off to Explorer |
 | Full Studio | `Ctrl+K` → `Live Code Lab` | Open the native script editor; run one statement per line |
 
 ## Architecture
@@ -101,4 +103,4 @@ The Vite source root is `src/`. `npm run build` writes `dist/` and publishes the
 - The 477 worlds in the v8 Atlas are deterministic native WebGPU reinterpretations seeded from the original manifest and palette; they are not copies of the old handcrafted WebGL meshes.
 - WebXR VR/AR entry points (`Enter VR` / `Enter AR` in Explorer) use `navigator.xr` plus the renderer's XR manager. They require a real WebXR-capable headset/browser and were not hardware-tested here.
 - Web MIDI (`VJ MIDI`) and microphone analysis (`VJ MIC IN`) have UI entry points and failure handling; they need the corresponding hardware/permission to test end-to-end.
-- All other native integrations (exosuit tools, voxel editing, VJ decks/FX/autopilot, modular synth, Code Lab, Cinema Ring Eclipse, Full Studio) were exercised in headless Brave on the WebGPU backend.
+- All other native integrations (exosuit tools, voxel editing, VJ decks/FX/autopilot, modular synth, Code Lab, Cinema Ring Eclipse, live PiP pixels, Full Studio) were exercised in headless Brave on the WebGPU backend.

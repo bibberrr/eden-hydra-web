@@ -191,6 +191,7 @@ class EdenApp {
   private cinemaShot: CinemaShot = 'orbit';
   private cinemaPaused = false;
   private cinemaRingMode = false;
+  private cinemaPip = false;
   private visualPresetIndex = 0;
   private vjActive = false;
   private vjAutopilot = false;
@@ -601,6 +602,27 @@ class EdenApp {
     const ring = byId<HTMLButtonElement>('cinema-ring');
     ring.setAttribute('aria-pressed', String(this.cinemaRingMode));
     ring.classList.toggle('active', this.cinemaRingMode);
+    const pip = byId<HTMLButtonElement>('cinema-pip-toggle');
+    pip.setAttribute('aria-pressed', String(this.cinemaPip));
+    pip.classList.toggle('active', this.cinemaPip);
+    byId('cinema-pip-wrap').classList.toggle('hidden', !this.cinemaPip);
+  }
+
+  private drawCinemaPip(): void {
+    const pip = byId<HTMLCanvasElement>('cinema-pip');
+    const ctx = pip.getContext('2d');
+    if (!ctx) return;
+    const sw = this.canvas.width;
+    const sh = this.canvas.height;
+    const cropW = Math.max(1, Math.min(sw, Math.floor(sh * 1.02)));
+    const cropH = Math.max(1, Math.min(sh, Math.floor(cropW * (9 / 16))));
+    const sx = Math.max(0, Math.floor(sw * 0.56 - cropW * 0.5));
+    const sy = Math.max(0, Math.floor(sh * 0.2));
+    try {
+      ctx.drawImage(this.canvas, sx, sy, cropW, cropH, 0, 0, pip.width, pip.height);
+    } catch {
+      /* a backend may not expose a readable canvas this frame */
+    }
   }
 
   private updateVisualControls(): void {
@@ -846,6 +868,11 @@ class EdenApp {
       this.orbital.setTheme(this.currentTheme);
       this.refreshCinemaUi();
       this.showToast(this.cinemaRingMode ? 'Cinema 3D → native TSL Ring Eclipse camera.' : 'Cinema 3D → surface camera shots.');
+    });
+    byId('cinema-pip-toggle').addEventListener('click', () => {
+      this.cinemaPip = !this.cinemaPip;
+      this.refreshCinemaUi();
+      this.showToast(this.cinemaPip ? 'Cinema 3D → native PiP cam feed on.' : 'Cinema 3D → PiP cam off.');
     });
     byId('cinema-explore').addEventListener('click', () => this.enterExplorerFromCinema());
 
@@ -1817,6 +1844,7 @@ class EdenApp {
     this.cinemaShot = 'orbit';
     this.cinemaPaused = false;
     this.cinemaRingMode = false;
+    this.cinemaPip = false;
     this.orbital.setTheme(this.currentTheme);
     this.planet.beginCinema();
     this.planet.setCinemaShot('orbit');
@@ -2706,6 +2734,7 @@ class EdenApp {
           this.planet.updateCinema(dt, time, this.cinemaShot, this.cinemaPaused);
           this.planetPipeline.pipeline.render();
         }
+        if (this.cinemaPip) this.drawCinemaPip();
         break;
       }
       default:

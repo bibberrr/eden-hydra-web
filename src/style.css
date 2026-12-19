@@ -3753,3 +3753,42 @@ input[type='range']:focus-visible::-webkit-slider-thumb {
     padding: 14px;
   }
 }
+
+/* Cinema 3D native picture-in-picture feed */
+
+.cinema-pip-wrap {
+  position: absolute;
+  right: clamp(18px, 3vw, 44px);
+  bottom: 148px;
+  z-index: 6;
+  width: clamp(190px, 20vw, 310px);
+  padding: 6px;
+  border: 1px solid rgba(255, 196, 107, 0.42);
+  border-radius: 12px;
+  background: rgba(3, 10, 13, 0.8);
+  box-shadow: 0 18px 54px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+}
+
+.cinema-pip-label {
+  display: block;
+  padding: 3px 5px 5px;
+  color: #d8b982;
+  font-size: 7px;
+  letter-spacing: 0.08em;
+}
+
+.cinema-pip {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 7px;
+  background: #02080a;
+}
+
+@media (max-width: 700px) {
+  .cinema-pip-wrap {
+    bottom: 128px;
+    width: 150px;
+  }
+}

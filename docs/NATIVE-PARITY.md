@@ -77,7 +77,9 @@ The native rebuild uses a GPU-instanced TSL block system instead of the old Rust
 | Orbital flyover / dolly / ridge / dawn shots | existing native `PlanetScene` cinema paths | ✅ |
 | Native Ring Eclipse camera | `Cinema 3D → Ring Eclipse` renders the TSL ring system with the current world palette | ✅ |
 | Planetary rings | native TSL ring density/colour in `OrbitalScene` | ✅ |
-| Eclipse / eruption / PiP multi-cam | Ring Eclipse camera pass; multi-camera Picture-in-Picture is not wired as a separate render target in v8 | ⚠️ partial |
+| Eclipse-style ring pass | native TSL ring system rendered by the Ring Eclipse camera with the current world palette | ✅ |
+| Picture-in-picture multi-cam | `◫ PiP Cam` shows a live cropped feed of the same rendered WebGPU frame in a native canvas overlay, updated every frame | ✅ |
+| Volcanic eruption FX | no separate volcano particle emitter; eruption energy is represented by the native TSL terrain glow and themed palettes | ℹ️ native reinterpretation |
 
 ## Live Code Lab — `src/core/NativeCodeLab.ts`
 
@@ -103,6 +105,6 @@ The native rebuild uses a GPU-instanced TSL block system instead of the old Rust
 
 - `npm run typecheck` → pass.
 - `npm run build` → pass (production root `assets/index-*.js`, CSS, GLTF chunk).
-- Headless Brave, WebGPU backend: home boot; Explorer 8 tools (orb, tether, scan, crystal, visor, portal rings, voxel count/colour); VJ dual decks / FX / crossfade / auto-pilot; Code Lab valid run (6 commands applied) and invalid run (nothing applied); Modular 6×16 grid, 8 macros, 8 snapshots, live playback and FFT bands; Cinema Ring Eclipse; Full Studio palette; returning to WebGPU home.
+- Headless Brave, WebGPU backend: home boot; Explorer 8 tools (orb, tether, scan, crystal, visor, portal rings, voxel count/colour); VJ dual decks / FX / crossfade / auto-pilot; Code Lab valid run (6 commands applied) and invalid run (nothing applied); Modular 6×16 grid, 8 macros, 8 snapshots, live playback and FFT bands; Cinema Ring Eclipse and live PiP pixels; Full Studio palette; returning to WebGPU home.
 - Legacy runtime is not imported by the v8 app. `legacy/` remains byte-identical to the pre-rebuild archive.
 - Not hardware-tested: WebXR sessions, physical MIDI device, microphone permission; these code paths fail gracefully when unavailable.
