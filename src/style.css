@@ -3133,6 +3133,37 @@ input[type='range']:focus-visible::-webkit-slider-thumb {
   color: #ffe5b4;
 }
 
+.vj-performance {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.vj-perf-btn {
+  flex: 1 1 auto;
+  padding: 6px 5px;
+  border: 1px solid rgba(157, 225, 215, 0.14);
+  border-radius: 7px;
+  background: rgba(4, 14, 17, 0.56);
+  color: #9bbab3;
+  font-family: var(--font-mono);
+  font-size: 7px;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.vj-perf-btn:hover {
+  border-color: rgba(157, 225, 215, 0.4);
+  color: #e9fff9;
+}
+
+.vj-perf-btn[aria-pressed='true'] {
+  border-color: rgba(255, 196, 107, 0.65);
+  background: rgba(255, 196, 107, 0.14);
+  color: #ffe2af;
+}
+
 /* Native Full Studio command deck */
 
 .studio-palette {

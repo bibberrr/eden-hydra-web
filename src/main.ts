@@ -104,6 +104,18 @@ interface NativePortalRing {
   life: number;
 }
 
+interface VjMidiEvent {
+  data?: Uint8Array | null;
+}
+
+interface VjMidiInputLike {
+  onmidimessage: ((event: VjMidiEvent) => void) | null;
+}
+
+interface VjMidiAccessLike {
+  inputs: { forEach: (callback: (input: VjMidiInputLike) => void) => void };
+}
+
 function byId<T extends HTMLElement = HTMLElement>(id: string): T {
   const el = document.getElementById(id);
   if (!el) throw new Error(`Missing element #${id}`);
@@ -180,6 +192,14 @@ class EdenApp {
   private cinemaPaused = false;
   private visualPresetIndex = 0;
   private vjActive = false;
+  private vjAutopilot = false;
+  private vjAutoClock = 0;
+  private vjAutoStep = 0;
+  private vjMidiAccess: VjMidiAccessLike | null = null;
+  private vjMicStream: MediaStream | null = null;
+  private vjMicCtx: AudioContext | null = null;
+  private vjMicAnalyser: AnalyserNode | null = null;
+  private vjMicData: Uint8Array<ArrayBuffer> | null = null;
   private modularActive = false;
   private synthPatchIndex = 0;
 
@@ -763,6 +783,14 @@ class EdenApp {
       if (pad?.dataset.fx === undefined) return;
       this.pulseVjFx(Number(pad.dataset.fx), pad);
     });
+    byId('vj-autopilot').addEventListener('click', () => {
+      this.vjAutopilot = !this.vjAutopilot;
+      this.vjAutoClock = 0;
+      this.refreshVjPerformanceUi();
+      this.showToast(this.vjAutopilot ? 'VJ auto-pilot online — decks and FX will evolve.' : 'VJ auto-pilot off.');
+    });
+    byId('vj-midi').addEventListener('click', () => void this.toggleVjMidi());
+    byId('vj-mic').addEventListener('click', () => void this.toggleVjMic());
 
     byId('synth-patches').addEventListener('click', (e) => {
       const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('.patch-btn');
@@ -1098,6 +1126,7 @@ class EdenApp {
     this.closeAtlasDetail(false);
     this.stopSynthIfPlaying();
     if (this.modular.isPlaying) this.modular.stop();
+    if (this.vjMicStream) this.stopVjMic();
     this.clearNativeToolEffects();
     this.releasePointerLock();
     this.enterScreen('home');
@@ -1588,7 +1617,9 @@ class EdenApp {
       this.vj.setSpeed(0.15 + (Number(byId<HTMLInputElement>('vj-speed').value) / 100) * 3.85);
       this.vj.setHue(Number(byId<HTMLInputElement>('vj-hue').value));
       this.refreshVjUi();
+      this.refreshVjPerformanceUi();
     } else {
+      this.stopVjMic();
       this.refreshVisualUi();
       byId('visual-reactive-label').textContent = this.visualReactive
         ? 'Audio reactive — Planet Synth signal live'
@@ -1605,6 +1636,136 @@ class EdenApp {
     byId('vj-crossfade-out').textContent = `${byId<HTMLInputElement>('vj-crossfade').value}%`;
     byId('vj-speed-out').textContent = byId<HTMLInputElement>('vj-speed').value;
     byId('vj-hue-out').textContent = `${byId<HTMLInputElement>('vj-hue').value}°`;
+  }
+
+  private refreshVjPerformanceUi(): void {
+    const auto = byId<HTMLButtonElement>('vj-autopilot');
+    auto.setAttribute('aria-pressed', String(this.vjAutopilot));
+    auto.textContent = this.vjAutopilot ? '■ AUTO-PILOT' : '▶ AUTO-PILOT';
+    const midi = byId<HTMLButtonElement>('vj-midi');
+    midi.setAttribute('aria-pressed', String(Boolean(this.vjMidiAccess)));
+    midi.textContent = this.vjMidiAccess ? 'MIDI ON' : 'MIDI';
+    const mic = byId<HTMLButtonElement>('vj-mic');
+    mic.setAttribute('aria-pressed', String(Boolean(this.vjMicStream)));
+    mic.textContent = this.vjMicStream ? 'MIC ON' : 'MIC IN';
+  }
+
+  private async toggleVjMidi(): Promise<void> {
+    if (this.vjMidiAccess) {
+      this.vjMidiAccess.inputs.forEach((input) => {
+        input.onmidimessage = null;
+      });
+      this.vjMidiAccess = null;
+      this.refreshVjPerformanceUi();
+      this.showToast('VJ MIDI input disabled.');
+      return;
+    }
+    const midiNav = navigator as unknown as { requestMIDIAccess?: () => Promise<VjMidiAccessLike> };
+    if (!midiNav.requestMIDIAccess) {
+      this.showToast('Web MIDI is not supported in this browser.');
+      return;
+    }
+    try {
+      const access = await midiNav.requestMIDIAccess();
+      this.vjMidiAccess = access;
+      access.inputs.forEach((input) => {
+        input.onmidimessage = (event) => this.handleVjMidiMessage(event);
+      });
+      this.refreshVjPerformanceUi();
+      this.showToast('VJ MIDI input armed — notes pulse FX, CC 74 crossfades.');
+    } catch (err) {
+      console.warn('[EDEN] MIDI access failed', err);
+      this.showToast('MIDI access was refused or no MIDI device is available.');
+    }
+  }
+
+  private handleVjMidiMessage(event: VjMidiEvent): void {
+    const data = event.data;
+    if (!data || data.length < 2) return;
+    const type = data[0] & 0xf0;
+    const d1 = data[1];
+    const d2 = data[2] ?? 0;
+    if (type === 0x90 && d2 > 0) {
+      this.pulseVjFx(d1 % 8);
+      return;
+    }
+    if (type === 0xb0) {
+      const input = byId<HTMLInputElement>('vj-crossfade');
+      if (d1 === 74) {
+        input.value = String(Math.round((d2 / 127) * 100));
+        this.updateRangeFill(input);
+        byId('vj-crossfade-out').textContent = `${input.value}%`;
+        this.vj.setCrossfade(Number(input.value) / 100);
+      } else if (d1 === 71) {
+        const hue = byId<HTMLInputElement>('vj-hue');
+        const value = Math.round((d2 / 127) * 360) - 180;
+        hue.value = String(value);
+        this.updateRangeFill(hue);
+        byId('vj-hue-out').textContent = `${value}°`;
+        this.vj.setHue(value);
+      }
+    }
+  }
+
+  private async toggleVjMic(): Promise<void> {
+    if (this.vjMicStream) {
+      this.stopVjMic();
+      this.showToast('VJ microphone input off.');
+      return;
+    }
+    if (!navigator.mediaDevices?.getUserMedia) {
+      this.showToast('Microphone input is not available in this browser.');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const ctx = new AudioContext();
+      await ctx.resume();
+      const source = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 1024;
+      analyser.smoothingTimeConstant = 0.72;
+      source.connect(analyser);
+      this.vjMicStream = stream;
+      this.vjMicCtx = ctx;
+      this.vjMicAnalyser = analyser;
+      this.vjMicData = new Uint8Array(new ArrayBuffer(analyser.frequencyBinCount));
+      this.refreshVjPerformanceUi();
+      this.showToast('VJ microphone live — drive the decks with the room.');
+    } catch (err) {
+      console.warn('[EDEN] Microphone input failed', err);
+      this.showToast('Microphone could not start — permission or device unavailable.');
+    }
+  }
+
+  private stopVjMic(): void {
+    if (this.vjMicStream) this.vjMicStream.getTracks().forEach((track) => track.stop());
+    if (this.vjMicCtx) void this.vjMicCtx.close().catch(() => undefined);
+    this.vjMicStream = null;
+    this.vjMicCtx = null;
+    this.vjMicAnalyser = null;
+    this.vjMicData = null;
+    this.refreshVjPerformanceUi();
+  }
+
+  private getVjMicBands(): { bass: number; mid: number; high: number; kick: number; level: number } | null {
+    const analyser = this.vjMicAnalyser;
+    const data = this.vjMicData;
+    if (!analyser || !data) return null;
+    analyser.getByteFrequencyData(data);
+    const band = (lo: number, hi: number): number => {
+      let sum = 0;
+      let count = 0;
+      for (let i = Math.floor(data.length * lo); i < Math.max(Math.floor(data.length * lo) + 1, Math.floor(data.length * hi)); i++) {
+        sum += data[i] ?? 0;
+        count++;
+      }
+      return count > 0 ? sum / count / 255 : 0;
+    };
+    const bass = band(0.01, 0.12);
+    const mid = band(0.12, 0.4);
+    const high = band(0.4, 0.85);
+    return { bass, mid, high, kick: Math.max(0, bass * 1.45 - 0.12), level: Math.min(1, (bass + mid + high) / 1.6) };
   }
 
   private pulseVjFx(index: number, button?: HTMLElement | null): void {
@@ -2439,12 +2600,33 @@ class EdenApp {
         if (this.vjActive) {
           const level = this.synth.isPlaying || this.modular.isPlaying ? audioLevel : 0;
           this.vj.setAudio(
-            bandsActive
-              ? modularBands
-              : { bass: Math.min(1, level * 1.3), mid: level * 0.85, high: level * 0.55, kick: Math.pow(level, 2.2), level },
+            this.getVjMicBands() ??
+              (bandsActive
+                ? modularBands
+                : { bass: Math.min(1, level * 1.3), mid: level * 0.85, high: level * 0.55, kick: Math.pow(level, 2.2), level }),
           );
           this.vj.update(dt, time);
           this.vjPipeline.pipeline.render();
+          if (this.vjAutopilot) {
+            this.vjAutoClock += dt;
+            if (this.vjAutoClock >= 2.4) {
+              this.vjAutoClock = 0;
+              this.vjAutoStep++;
+              this.vj.pulseFx(this.vjAutoStep % 8, 0.8);
+              if (this.vjAutoStep % 3 === 0) {
+                this.vj.cycleDeckPreset(this.vjAutoStep % 2 === 0 ? 'A' : 'B', 1);
+                this.refreshVjUi();
+              }
+              if (this.vjAutoStep % 5 === 0) {
+                const v = this.vjAutoStep % 10 === 0 ? 0.22 : 0.78;
+                const input = byId<HTMLInputElement>('vj-crossfade');
+                input.value = String(Math.round(v * 100));
+                this.updateRangeFill(input);
+                byId('vj-crossfade-out').textContent = `${Math.round(v * 100)}%`;
+                this.vj.setCrossfade(v);
+              }
+            }
+          }
         } else {
           this.visual.setAudioLevel(this.synth.isPlaying || this.modular.isPlaying ? audioLevel : 0);
           this.visual.update(dt, time);
