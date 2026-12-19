@@ -1,0 +1,348 @@
+﻿<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#050d10" />
+    <title>EDEN // HYDRA — WebGPU Living-World Engine</title>
+    <meta
+      name="description"
+      content="EDEN // HYDRA v7 — a Three.js + WebGPU rebuild of the living-world engine. Walk procedural Planet Eden, enter 477 portal seeds, shape a realtime TSL visual instrument and compose a generative planet synth."
+    />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+  </head>
+  <body>
+    <div id="app" data-mode="boot" data-pointer-locked="false">
+      <canvas id="stage" aria-label="EDEN // HYDRA interactive WebGPU canvas"></canvas>
+      <div class="screen-fx" aria-hidden="true"></div>
+
+      <!-- Persistent system bar -->
+      <header id="top-bar" class="top-bar">
+        <div class="top-left">
+          <button id="btn-home" class="brand-mini" type="button" aria-label="Back to the EDEN // HYDRA launcher">
+            <span class="brand-mark" aria-hidden="true">
+              <svg viewBox="0 0 32 32" width="22" height="22"><circle cx="16" cy="16" r="11" fill="none" stroke="currentColor" stroke-width="2.2" /><circle cx="16" cy="16" r="3.8" fill="currentColor" /><path d="M20 6 11 15l9 11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
+            </span>
+            <span>EDEN <em>//</em> HYDRA</span>
+          </button>
+          <span id="top-context" class="top-context">LAUNCHER</span>
+        </div>
+        <div class="top-right">
+          <span id="backend-chip" class="status-chip" title="Active renderer backend"><i class="dot"></i><span id="backend-label">initializing</span></span>
+          <span id="fps-chip" class="status-chip mono" title="Smoothed frames per second"><span id="fps-value">--</span>&nbsp;FPS</span>
+          <button id="btn-quality" class="ghost-btn small-btn" type="button" title="Cycle render resolution: Balanced → Ultra → Performance">Quality&nbsp;<span id="quality-label">Balanced</span></button>
+          <button id="btn-menu" class="ghost-btn small-btn" type="button">Menu <span class="kbd">Esc</span></button>
+        </div>
+      </header>
+
+      <!-- 00 — LAUNCHER -->
+      <section id="screen-home" class="screen screen-home" aria-label="Choose a workspace">
+        <div class="home-scrim" aria-hidden="true"></div>
+        <div class="home-content">
+          <div class="hero">
+            <div class="hero-eyebrow">
+              <span class="pulse-dot"></span>
+              <span>WEBGPU LIVING-WORLD ENGINE</span>
+              <span class="eyebrow-rule"></span>
+              <span class="eyebrow-version">REBUILD 7.0</span>
+            </div>
+            <h1 class="hero-title"><span>EDEN</span> <span class="slash">//</span> <span>HYDRA</span></h1>
+            <p class="hero-lede">
+              The living-world engine, rebuilt for the GPU generation. Procedural planets, 477 portal seeds and a live
+              TSL instrument — built with <strong>Three.js r187</strong> and rendered <strong>WebGPU-first</strong>.
+            </p>
+            <div class="hero-chips">
+              <span class="hero-chip">THREE.JS</span>
+              <span class="hero-chip">TSL NODE MATERIALS</span>
+              <span class="hero-chip">REALTIME BLOOM</span>
+              <span class="hero-chip">AUTO WEBGL2 FALLBACK</span>
+            </div>
+          </div>
+
+          <div id="launcher-grid" class="launcher-grid" role="group" aria-label="EDEN // HYDRA modes">
+            <button class="mode-card card-explorer" type="button" data-mode="explorer" style="--accent: #6fffe0; --accent-rgb: 111, 255, 224">
+              <span class="mode-card-top">
+                <span class="mode-index">01</span>
+                <span class="mode-badge">FLAGSHIP · FIRST PERSON</span>
+                <span class="mode-arrow" aria-hidden="true">↗</span>
+              </span>
+              <span class="mode-title">FPS Explorer</span>
+              <span class="mode-blurb">
+                Walk the living surface of Planet Eden. Procedural terrain, a bioluminescent forest of crystals,
+                real-time sky shading and a ring gate that bends you through 477 worlds.
+              </span>
+              <span class="mode-tags"><span>WASD + mouse look</span><span>Dynamic sunlight</span><span>Portal gates</span></span>
+              <span class="mode-cta">Enter Planet Eden <span aria-hidden="true">→</span></span>
+            </button>
+
+            <button class="mode-card card-atlas" type="button" data-mode="atlas" style="--accent: #b7ff6b; --accent-rgb: 183, 255, 107">
+              <span class="mode-card-top">
+                <span class="mode-index">02</span>
+                <span class="mode-badge">477 WORLDS</span>
+                <span class="mode-arrow" aria-hidden="true">↗</span>
+              </span>
+              <span class="mode-title">Portal Atlas</span>
+              <span class="mode-blurb">
+                Search the Atlas and step through any portal. Every entry seeds its own palette, terrain and sky.
+              </span>
+              <span class="mode-tags"><span>Search &amp; filter</span><span>One-click travel</span></span>
+              <span class="mode-cta">Open the Atlas <span aria-hidden="true">→</span></span>
+            </button>
+
+            <button class="mode-card card-visuals" type="button" data-mode="visuals" style="--accent: #ff8bd8; --accent-rgb: 255, 139, 216">
+              <span class="mode-card-top">
+                <span class="mode-index">03</span>
+                <span class="mode-badge">TSL REALTOR</span>
+                <span class="mode-arrow" aria-hidden="true">↗</span>
+              </span>
+              <span class="mode-title">Visual Lab</span>
+              <span class="mode-blurb">A generative instrument built from Three Shading Language nodes — steer it with your pointer, presets and audio.</span>
+              <span class="mode-tags"><span>6 live presets</span><span>Audio reactive</span></span>
+              <span class="mode-cta">Open instrument <span aria-hidden="true">→</span></span>
+            </button>
+
+            <button class="mode-card card-synth" type="button" data-mode="synth" style="--accent: #ffc46b; --accent-rgb: 255, 196, 107">
+              <span class="mode-card-top">
+                <span class="mode-index">04</span>
+                <span class="mode-badge">WEB AUDIO</span>
+                <span class="mode-arrow" aria-hidden="true">↗</span>
+              </span>
+              <span class="mode-title">Planet Synth</span>
+              <span class="mode-blurb">A generative ambient engine tuned to the biosphere: pads, plucked arps and sub-bass that follow your world.</span>
+              <span class="mode-tags"><span>Generative score</span><span>Live scope</span></span>
+              <span class="mode-cta">Tune the planet <span aria-hidden="true">→</span></span>
+            </button>
+
+            <button class="mode-card card-cinema" type="button" data-mode="cinema" style="--accent: #b59cff; --accent-rgb: 181, 156, 255">
+              <span class="mode-card-top">
+                <span class="mode-index">05</span>
+                <span class="mode-badge">AUTO DIRECTOR</span>
+                <span class="mode-arrow" aria-hidden="true">↗</span>
+              </span>
+              <span class="mode-title">Cinema Orbit</span>
+              <span class="mode-blurb">A hands-free director's cut: four cinematic camera paths over the planet, framed in anamorphic letterbox.</span>
+              <span class="mode-tags"><span>4 camera shots</span><span>Letterbox mode</span></span>
+              <span class="mode-cta">Roll camera <span aria-hidden="true">→</span></span>
+            </button>
+          </div>
+
+          <footer class="home-footer">
+            <span class="footer-left">THREE.JS r187 · TSL · WEBGPU-FIRST · 477 PORTAL SEEDS</span>
+            <span class="footer-right">
+              <a class="legacy-link" href="./legacy/index.html">Open v6.3 WebGL legacy <span aria-hidden="true">↗</span></a>
+            </span>
+          </footer>
+        </div>
+      </section>
+
+      <!-- 01 — FPS EXPLORER -->
+      <section id="screen-explorer" class="screen screen-explorer hidden" aria-label="FPS Explorer">
+        <div id="exp-vignette" class="exp-vignette" aria-hidden="true"></div>
+        <div class="exp-compass"><span id="exp-heading" class="mono">N · 000°</span><span class="exp-compass-line" aria-hidden="true"></span></div>
+
+        <aside class="exp-telemetry glass-panel" aria-label="Telemetry">
+          <div class="tele-row"><span class="tele-label">WORLD</span><span id="exp-tel-world" class="tele-value">Planet Eden</span></div>
+          <div class="tele-row"><span class="tele-label">BIOME</span><span id="exp-tel-biome" class="tele-value">Luminous Highland</span></div>
+          <div class="tele-row"><span class="tele-label">ALTITUDE</span><span id="exp-tel-alt" class="tele-value mono">0.0 m</span></div>
+          <div class="tele-row"><span class="tele-label">SPEED</span><span id="exp-tel-speed" class="tele-value mono">0.0 m/s</span></div>
+          <div class="tele-row"><span class="tele-label">TIME</span><span id="exp-tel-time" class="tele-value">Dawn</span></div>
+        </aside>
+
+        <div id="exp-world-flag" class="exp-world-flag">
+          <span id="exp-flag-kicker" class="eyebrow">HOME WORLD</span>
+          <strong id="exp-flag-name">Planet Eden</strong>
+          <p id="exp-flag-line">The original living world — now rendered in WebGPU.</p>
+        </div>
+
+        <div class="exp-crosshair" aria-hidden="true"><i></i><i></i><i></i><i></i><b></b></div>
+        <div id="exp-gate-prompt" class="exp-gate-prompt glass-pill hidden"><span class="keycap">E</span> Step through the gate</div>
+
+        <div class="exp-bottom-bar glass-pill" aria-hidden="true">
+          <span><kbd>WASD</kbd> Move</span>
+          <span><kbd>Shift</kbd> Sprint</span>
+          <span><kbd>Space</kbd> Jump</span>
+          <span><kbd>E</kbd> Portal</span>
+          <span><kbd>T</kbd> Atlas</span>
+          <span><kbd>R</kbd> Return to Eden</span>
+        </div>
+
+        <div id="exp-start" class="exp-start">
+          <div class="exp-start-card glass-panel">
+            <span id="exp-start-kicker" class="eyebrow">FPS EXPLORER // READY</span>
+            <h2 id="exp-start-title">Planet Eden</h2>
+            <p id="exp-start-line">Click below to capture the mouse. Look around with your pointer, walk with WASD and find the gate to another world.</p>
+            <div class="exp-start-actions">
+              <button id="exp-enter-btn" class="btn btn-primary" type="button">Click to explore</button>
+              <button id="exp-atlas-btn" class="btn btn-ghost" type="button">Open Portal Atlas</button>
+            </div>
+            <p class="exp-start-hint">Esc releases the mouse · Desktop recommended · WebGPU uses your hardware GPU</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- 02 — PORTAL ATLAS -->
+      <section id="screen-atlas" class="screen screen-atlas hidden" aria-label="Portal Atlas">
+        <div class="atlas-scrim" aria-hidden="true"></div>
+        <div class="atlas-content">
+          <header class="atlas-header">
+            <div>
+              <div class="eyebrow"><span class="pulse-dot"></span> AI PORTALS // 477 PROCEDURAL WORLDS</div>
+              <h1>Portal <span class="slash">Atlas</span></h1>
+              <p class="atlas-lede">Search the archive, pick a seed and let it paint a world. Each portal builds its own palette, terrain, sky and gate on the GPU.</p>
+            </div>
+            <div class="atlas-header-actions">
+              <button id="atlas-random" class="btn btn-ghost" type="button">⟐ Surprise me</button>
+              <button id="atlas-back" class="btn btn-ghost" type="button">← Back to launcher</button>
+            </div>
+          </header>
+
+          <div class="atlas-controls">
+            <div class="atlas-search">
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="1.8" /><path d="m16 16 4.5 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /></svg>
+              <input id="atlas-search" type="search" autocomplete="off" spellcheck="false" placeholder="Search 477 worlds, authors, places…" aria-label="Search portals" />
+              <button id="atlas-search-clear" class="search-clear" type="button" aria-label="Clear search">×</button>
+            </div>
+            <div id="atlas-cats" class="atlas-chips" role="group" aria-label="Filter by category"></div>
+          </div>
+
+          <div class="atlas-meta">
+            <span id="atlas-count" class="mono">477 worlds</span>
+            <span id="atlas-current" class="atlas-current mono">CURRENT SEED · PLANET EDEN</span>
+          </div>
+
+          <div id="atlas-grid" class="atlas-grid" aria-live="polite"></div>
+          <div id="atlas-empty" class="atlas-empty hidden">
+            <strong>No world answers that search.</strong>
+            <span>Try a different title, author or category.</span>
+            <button id="atlas-reset" class="btn btn-ghost" type="button">Reset filters</button>
+          </div>
+        </div>
+
+        <div id="atlas-detail" class="modal-layer hidden" role="dialog" aria-modal="true" aria-labelledby="detail-name">
+          <div class="detail-card glass-panel">
+            <button id="detail-close-x" class="modal-x" type="button" aria-label="Close portal details">×</button>
+            <div class="detail-media"><img id="detail-img" alt="" /><div class="detail-media-fade" aria-hidden="true"></div><span id="detail-cat" class="detail-cat mono">wilderness</span></div>
+            <div class="detail-body">
+              <div class="eyebrow">AI PORTAL // WORLD SEED</div>
+              <h2 id="detail-name">World name</h2>
+              <p id="detail-line" class="detail-line"></p>
+              <p id="detail-byline" class="detail-byline"></p>
+              <div class="detail-specs">
+                <div><span class="tele-label">SEED</span><span id="detail-seed" class="mono">—</span></div>
+                <div><span class="tele-label">WEIRDNESS</span><span id="detail-weird" class="mono">—</span></div>
+                <div><span class="tele-label">PALETTE</span><span id="detail-palette" class="palette-dots"></span></div>
+              </div>
+              <div class="detail-actions">
+                <button id="detail-enter" class="btn btn-primary" type="button">Step into this world <span aria-hidden="true">→</span></button>
+                <button id="detail-cancel" class="btn btn-ghost" type="button">Stay in the Atlas</button>
+              </div>
+              <p class="detail-hint">The Atlas seed generates a new procedural interpretation of this portal in the WebGPU planet engine.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 03 — VISUAL LAB -->
+      <section id="screen-visuals" class="screen screen-visuals hidden" aria-label="Visual Lab">
+        <div class="visual-copy">
+          <div class="eyebrow"><span class="pulse-dot"></span> TSL VISUAL LAB // FULL-SCREEN NODE INSTRUMENT</div>
+          <h1 id="visual-title">Aurora Drift</h1>
+          <p id="visual-sub">A flowing curtain of ionised light, computed live in Three Shading Language.</p>
+        </div>
+
+        <aside class="glass-panel visual-panel">
+          <div class="panel-head"><span>PRESET</span><span id="vis-index" class="mono">01 / 06</span></div>
+          <div id="visual-presets" class="visual-presets"></div>
+          <div class="slider-row"><label for="vis-energy">ENERGY <output id="vis-energy-out">58</output></label><input id="vis-energy" type="range" min="0" max="100" value="58" /></div>
+          <div class="slider-row"><label for="vis-speed">SPEED <output id="vis-speed-out">48</output></label><input id="vis-speed" type="range" min="0" max="100" value="48" /></div>
+          <div class="slider-row"><label for="vis-hue">HUE <output id="vis-hue-out">0°</output></label><input id="vis-hue" type="range" min="-180" max="180" value="0" /></div>
+          <div class="visual-actions">
+            <button id="vis-reactive" class="toggle-btn" type="button" aria-pressed="false"><span class="toggle-dot"></span>Audio reactive</button>
+            <button id="vis-capture" class="ghost-btn small-btn" type="button">Capture PNG</button>
+          </div>
+          <p class="panel-hint">Move the pointer to steer · keys <kbd>1</kbd>–<kbd>6</kbd> switch preset · audio uses the Planet Synth signal.</p>
+        </aside>
+
+        <div class="visual-status glass-pill"><span id="visual-status-dot" class="dot"></span><span id="visual-reactive-label">Silent mode — pointer steered</span></div>
+      </section>
+
+      <!-- 04 — PLANET SYNTH -->
+      <section id="screen-synth" class="screen screen-synth hidden" aria-label="Planet Synth">
+        <div class="synth-copy">
+          <div class="eyebrow"><span class="pulse-dot"></span> PLANET SYNTH // GENERATIVE BIOSPHERE AUDIO</div>
+          <h1>Resonance<br /><span class="slash">engine</span></h1>
+          <p>A generative ambient score tuned to the biosphere. Warm poly-pads, glassy arpeggios and a deep sub drift forever without repeating. Hit play — the planet pulses with the signal.</p>
+          <div class="synth-now"><span class="tele-label">NOW TUNED TO</span><strong id="synth-now-world">Planet Eden</strong></div>
+        </div>
+
+        <section class="glass-panel synth-deck" aria-label="Synth controls">
+          <div class="synth-deck-head">
+            <div><span class="panel-kicker">LIVE ENGINE</span><span id="synth-state" class="synth-state mono">IDLE</span></div>
+            <button id="synth-toggle" class="btn btn-primary" type="button">▶ Start signal</button>
+          </div>
+          <div class="synth-controls">
+            <div class="synth-field"><span class="tele-label">PATCH</span><div id="synth-patches" class="synth-patches"></div></div>
+            <div class="synth-field"><label for="synth-scale" class="tele-label">MODE</label><select id="synth-scale"><option value="dorian">Dorian</option><option value="phrygian">Phrygian</option><option value="lydian">Lydian</option><option value="hirajoshi">Hirajoshi</option></select></div>
+            <div class="synth-field slider-row"><label for="synth-bpm">BPM <output id="synth-bpm-out">72</output></label><input id="synth-bpm" type="range" min="54" max="112" value="72" /></div>
+            <div class="synth-field slider-row"><label for="synth-level">LEVEL <output id="synth-level-out">55</output></label><input id="synth-level" type="range" min="0" max="100" value="55" /></div>
+          </div>
+          <canvas id="synth-scope" class="synth-scope" width="820" height="96" aria-label="Live synth waveform"></canvas>
+          <div class="synth-deck-foot"><span id="synth-status">IDLE — PRESS START SIGNAL</span><span>100% generated in your browser · Web Audio API</span></div>
+        </section>
+      </section>
+
+      <!-- 05 — CINEMA ORBIT -->
+      <section id="screen-cinema" class="screen screen-cinema hidden" aria-label="Cinema Orbit">
+        <div class="cinema-bar cinema-bar-top" aria-hidden="true"></div>
+        <div class="cinema-bar cinema-bar-bottom" aria-hidden="true"></div>
+        <div class="cinema-title">
+          <div class="eyebrow">NOW SHOWING // AUTO DIRECTOR</div>
+          <h1 id="cinema-world-name">Planet Eden</h1>
+          <p id="cinema-world-line">Luminous Highland</p>
+        </div>
+        <div class="cinema-controls glass-pill">
+          <div class="cinema-shots" id="cinema-shots" role="group" aria-label="Camera shots">
+            <button class="chip active" data-shot="orbit" type="button">01 Orbit</button>
+            <button class="chip" data-shot="dolly" type="button">02 Dolly</button>
+            <button class="chip" data-shot="ridge" type="button">03 Ridge</button>
+            <button class="chip" data-shot="dawn" type="button">04 Dawn</button>
+          </div>
+          <span class="cinema-sep" aria-hidden="true"></span>
+          <button id="cinema-pause" class="ghost-btn small-btn" type="button" aria-pressed="false">Pause</button>
+          <button id="cinema-explore" class="ghost-btn small-btn" type="button">Take control →</button>
+        </div>
+        <div id="cinema-caption" class="cinema-caption mono">SHOT 01 // ORBITAL SWEEP · 35mm</div>
+      </section>
+
+      <!-- Portal travel transition -->
+      <div id="warp-overlay" class="warp-overlay" aria-hidden="true">
+        <div class="warp-ring warp-ring-a"></div>
+        <div class="warp-ring warp-ring-b"></div>
+        <div class="warp-core"></div>
+        <div class="warp-copy"><span class="eyebrow">DIMENSION SHIFT</span><strong id="warp-label">ENTERING PORTAL</strong></div>
+      </div>
+
+      <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+      <div id="boot-screen" class="boot-screen">
+        <div class="boot-orbit" aria-hidden="true"><span></span><span></span><i></i></div>
+        <div class="boot-title">EDEN <span class="slash">//</span> HYDRA</div>
+        <div class="boot-subtitle">WEBGPU LIVING-WORLD ENGINE</div>
+        <div class="boot-progress"><span id="boot-progress-bar"></span></div>
+        <div id="boot-message" class="boot-message mono">INITIALIZING RENDERER…</div>
+      </div>
+
+      <div id="fatal-error" class="fatal-error hidden" role="alert">
+        <div class="glass-panel fatal-card">
+          <div class="eyebrow">RENDERER OFFLINE</div>
+          <h2>EDEN could not start on this GPU.</h2>
+          <p id="fatal-message">Unknown initialization error.</p>
+          <p class="panel-hint">Try a Chromium-based browser with WebGPU or WebGL 2 enabled, then reload the page.</p>
+        </div>
+      </div>
+    </div>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

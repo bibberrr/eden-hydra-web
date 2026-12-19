@@ -1,0 +1,964 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="eden-teal">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>EDEN // HYDRA — Live-Coding Planet Synth &amp; FPS Explorer</title>
+  <meta name="description" content="Browser-based VJ, generative audio synth, Cinema 3D, FPS Explorer, 477 AI Portals, WebXR VR and live-coding planet synthesizer combining Planet Eden (Zig/WASM + Three.js) with Hydra WebGL shader chains." />
+  <script type="module" crossorigin src="./assets/index-ryrqsPv5.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-BTBC4jjY.css">
+  <link rel="manifest" href="./manifest.webmanifest" />
+</head>
+<body>
+  <div id="app">
+    <!-- Fullscreen multi-layer VJ stage + Multi-Cam PIP/Split + crossfade dissolve + orbit layer -->
+    <main id="stage" aria-label="Live VJ Stage">
+      <canvas id="planet-canvas"></canvas>
+      <div id="portals-host" aria-label="AI Portals Stage"></div>
+      <canvas id="hydra-canvas"></canvas>
+      <canvas id="multicam-canvas" aria-hidden="true"></canvas>
+      <canvas id="transition-canvas" aria-hidden="true"></canvas>
+      <!-- Transparent orbit interaction layer receiving drags outside editor/HUD -->
+      <div id="stage-orbit-layer" aria-hidden="true"></div>
+    </main>
+
+    <!-- Instant Zero-Blur Portal Warp Transition Overlay -->
+    <div id="portal-warp-overlay" class="portal-warp-overlay hidden" aria-hidden="true">
+      <div class="portal-warp-ring"></div>
+      <div id="portal-warp-label" class="portal-warp-label mono-num">WARPING DIMENSION...</div>
+    </div>
+
+    <!-- Minimalist Dynamic FPS Crosshair + Live Biome/Target Scanner (zero blur) -->
+    <div id="fps-crosshair" class="fps-crosshair hidden" aria-hidden="true">
+      <div class="fps-reticle">
+        <span class="fps-tick fps-tick-t"></span>
+        <span class="fps-tick fps-tick-r"></span>
+        <span class="fps-tick fps-tick-b"></span>
+        <span class="fps-tick fps-tick-l"></span>
+        <span class="fps-dot"></span>
+      </div>
+      <div id="fps-target-label" class="fps-target-label mono-num hidden"></div>
+      <div id="fps-scanner-readout" class="fps-scanner-readout mono-num hidden">
+        <div id="fps-scan-title" class="fps-scan-title">SCANNER ACTIVE</div>
+        <div id="fps-scan-meta" class="fps-scan-meta">BIOME · --m</div>
+      </div>
+    </div>
+
+    <!-- Clean Immersive FPS Explorer Top Compass & Biome/World Bar -->
+    <div id="fps-game-hud" class="fps-game-hud hidden" aria-label="FPS Explorer HUD">
+      <div class="fps-top-pill">
+        <span id="fps-top-heading" class="mono-num fps-top-heading">N · 000°</span>
+        <span class="fps-top-sep"></span>
+        <span id="fps-top-place" class="fps-top-place">GLOW-CRYSTAL SANCTUARY</span>
+        <span class="fps-top-sep"></span>
+        <span id="fps-top-mode" class="mono-num fps-top-mode">WALK</span>
+        <span id="fps-top-alt" class="mono-num fps-top-alt">0.0m</span>
+        <span id="fps-top-fps" class="mono-num fps-top-fps" title="Live Framerate &amp; Frame Time (F3 Profiler)">--fps</span>
+        <span id="fps-top-visor" class="mono-num fps-top-visor hidden">NVG</span>
+        <button type="button" id="btn-fps-top-vr" class="fps-top-vr-btn mono-num" title="Start Native WebXR VR in FPS Mode">🥽 VR</button>
+        <button type="button" id="btn-fps-top-settings" class="fps-top-icon-btn mono-num" title="Open Settings &amp; Tweaks">⚙</button>
+        <button type="button" id="btn-fps-open-menu" class="fps-top-menu-btn mono-num" title="Open FPS Pause &amp; Travel Menu (Tab / Esc)">[TAB] MENU</button>
+      </div>
+      <div id="fps-lock-prompt" class="fps-lock-prompt mono-num">CLICK STAGE FOR 1:1 MOUSE · 1–8 LOADOUT · Q PORTAL GUN · V VOXEL TOOL · TAB MENU</div>
+    </div>
+
+    <!-- Compact 8-Slot Explorer Loadout Hotbar (1-8 / Scroll Wheel) -->
+    <nav id="fps-hotbar" class="fps-hotbar hidden" aria-label="Explorer 8-Slot Loadout">
+      <button type="button" class="fps-slot-btn active" data-slot="0" title="1 · Bare Hands (Climb, Swim &amp; Interact)">
+        <span class="fps-slot-num mono-num">1</span>
+        <span class="fps-slot-icon" aria-hidden="true">✋</span>
+        <span class="fps-slot-name">Hands</span>
+      </button>
+      <button type="button" class="fps-slot-btn" data-slot="1" title="2 · Energy Orb Launcher (LMB throws physics orb)">
+        <span class="fps-slot-num mono-num">2</span>
+        <span class="fps-slot-icon" aria-hidden="true">◉</span>
+        <span class="fps-slot-name">Orb</span>
+      </button>
+      <button type="button" class="fps-slot-btn" data-slot="2" title="3 · Wrist Grappling Hook (LMB / RMB fires cable from left wrist)">
+        <span class="fps-slot-num mono-num">3</span>
+        <span class="fps-slot-icon" aria-hidden="true">⟐</span>
+        <span class="fps-slot-name">Grapple</span>
+      </button>
+      <button type="button" class="fps-slot-btn" data-slot="3" title="4 · Holo-Flashlight &amp; Biome Scanner (LMB toggles beam + scans)">
+        <span class="fps-slot-num mono-num">4</span>
+        <span class="fps-slot-icon" aria-hidden="true">⌖</span>
+        <span class="fps-slot-name">Scanner</span>
+      </button>
+      <button type="button" class="fps-slot-btn" data-slot="4" title="5 · Crystal Builder (LMB places light crystal / energy floor)">
+        <span class="fps-slot-num mono-num">5</span>
+        <span class="fps-slot-icon" aria-hidden="true">❖</span>
+        <span class="fps-slot-name">Crystal</span>
+      </button>
+      <button type="button" class="fps-slot-btn" data-slot="5" title="6 · Visor &amp; Bio-Sonar Pulse (LMB cycles NVG / Thermal / Sonar + pulse)">
+        <span class="fps-slot-num mono-num">6</span>
+        <span class="fps-slot-icon" aria-hidden="true">◎</span>
+        <span class="fps-slot-name">Visor</span>
+      </button>
+      <button type="button" class="fps-slot-btn fps-slot-portalgun" data-slot="6" title="7 / Q · Dimensional Portal Gun (LMB Fire · RMB/R Modulate · Hold Q Radial Dial)">
+        <span class="fps-slot-num mono-num">7</span>
+        <span class="fps-slot-icon" aria-hidden="true">⌬</span>
+        <span class="fps-slot-name">Portal Gun</span>
+      </button>
+      <button type="button" class="fps-slot-btn fps-slot-voxel" data-slot="7" title="8 / V · Gravimetric Voxel Multi-Tool (LMB Fire · RMB Secondary · Hold V / MMB Radial Dial · Ctrl+Z Undo)">
+        <span class="fps-slot-num mono-num">8</span>
+        <span class="fps-slot-icon" aria-hidden="true">⬢</span>
+        <span class="fps-slot-name">Voxel Tool</span>
+      </button>
+    </nav>
+
+    <!-- Sci-Fi Radial Dimension & Modulation Dial (Hold Q / Middle-Click, zero blur) -->
+    <section id="portal-gun-radial" class="pgr-backdrop hidden" role="dialog" aria-modal="true" aria-label="Portal Gun Dimension and Modulation Dial">
+      <div class="pgr-shell">
+        <header class="pgr-head">
+          <div>
+            <div class="pgr-eyebrow mono-num">C-137 MULTIVERSE EMITTER · PORTAL FLUID CALIBRATION</div>
+            <h3 class="pgr-title">PORTAL GUN <span class="brand-slash">//</span> <span id="pgr-mode-title">DIMENSION HOP</span></h3>
+          </div>
+          <div class="pgr-code-pill mono-num" id="pgr-active-code">C-137 · RANDOM</div>
+          <button type="button" id="btn-pgr-close" class="mini-btn active" title="Close Radial Dial (Q / Esc)">× Close</button>
+        </header>
+
+        <div class="pgr-modes-ring" role="radiogroup" aria-label="Portal Gun Modulations">
+          <button type="button" class="pgr-mode-btn active" data-pg-mode="hop">
+            <span class="pgr-mode-dot" style="background:#39ff14"></span>
+            <span class="pgr-mode-name">1 · Dimension Hop</span>
+            <small>Green fluid portal to any of 477 worlds or Planet Eden</small>
+          </button>
+          <button type="button" class="pgr-mode-btn" data-pg-mode="planet-clash">
+            <span class="pgr-mode-dot" style="background:#d946ef"></span>
+            <span class="pgr-mode-name">2 · Planet Clash Shot</span>
+            <small>Blast a live AI Portal biome zone directly onto Planet Eden</small>
+          </button>
+          <button type="button" class="pgr-mode-btn" data-pg-mode="portal-clash">
+            <span class="pgr-mode-dot" style="background:#22d3ee"></span>
+            <span class="pgr-mode-name">3 · Portal × Portal Clash</span>
+            <small>Collide 1–2 live 3D AI Portals physically inside your current portal</small>
+          </button>
+          <button type="button" class="pgr-mode-btn" data-pg-mode="twin">
+            <span class="pgr-mode-dot" style="background:#ff7b00"></span>
+            <span class="pgr-mode-name">4 · Twin Spatial A ↔ B</span>
+            <small>LMB Portal A · RMB Portal B · Live 3D peek-through &amp; momentum</small>
+          </button>
+          <button type="button" class="pgr-mode-btn" data-pg-mode="anomaly">
+            <span class="pgr-mode-dot" style="background:#fbbf24"></span>
+            <span class="pgr-mode-name">5 · Reality Anomaly</span>
+            <small>Zero-G · Slow-Mo · Hyper · Scale · Hydra Reality Glitch</small>
+          </button>
+          <button type="button" class="pgr-mode-btn" data-pg-mode="cluster">
+            <span class="pgr-mode-dot" style="background:#34d399"></span>
+            <span class="pgr-mode-name">6 · Citadel Cluster (4×)</span>
+            <small>Fire a 4-portal multiverse fan around you to preview &amp; pick</small>
+          </button>
+        </div>
+
+        <div class="pgr-sub-strip">
+          <div class="pgr-sub-group">
+            <span class="micro-label">PORTAL×PORTAL STYLE</span>
+            <div class="segmented compact" id="pgr-clash-style-group">
+              <button type="button" class="seg-btn active" data-pg-clash-style="sphere">Rift Sphere</button>
+              <button type="button" class="seg-btn" data-pg-clash-style="fusion">Full Fusion</button>
+              <button type="button" class="seg-btn" data-pg-clash-style="split">Glitch Split</button>
+            </div>
+          </div>
+          <div class="pgr-sub-group">
+            <span class="micro-label">ANOMALY PRESET</span>
+            <div class="segmented compact" id="pgr-anomaly-group">
+              <button type="button" class="seg-btn active" data-pg-anomaly="zero-g">Zero-G</button>
+              <button type="button" class="seg-btn" data-pg-anomaly="slow-mo">Slow-Mo</button>
+              <button type="button" class="seg-btn" data-pg-anomaly="hyper">Hyper</button>
+              <button type="button" class="seg-btn" data-pg-anomaly="scale">Scale</button>
+              <button type="button" class="seg-btn" data-pg-anomaly="glitch">Glitch</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="pgr-dial-box">
+          <div class="pgr-dial-head">
+            <input id="pgr-search-input" type="text" class="pgr-search mono-num" autocomplete="off" spellcheck="false" placeholder="Dial dimension (search 477 AI Portals, Planet biomes, or code e.g. glass-nave)..." />
+            <button type="button" id="btn-pgr-random" class="mini-btn active">⟐ Random</button>
+            <button type="button" id="btn-pgr-clear-all" class="mini-btn">× Clear Portals</button>
+          </div>
+          <div class="pgr-quick-chips" id="pgr-quick-chips">
+            <button type="button" class="pgr-chip" data-pg-target="random">⟐ Random Multiverse</button>
+            <button type="button" class="pgr-chip" data-pg-target="eden:rainforest">✦ Eden · Rainforest</button>
+            <button type="button" class="pgr-chip" data-pg-target="eden:desert">✦ Eden · Desert</button>
+            <button type="button" class="pgr-chip" data-pg-target="eden:glacier">✦ Eden · Glacier</button>
+            <button type="button" class="pgr-chip" data-pg-target="eden:coral">✦ Eden · Coral</button>
+            <button type="button" class="pgr-chip" data-pg-target="eden:volcanic">✦ Eden · Volcano</button>
+            <button type="button" class="pgr-chip" data-pg-target="eden:river">✦ Eden · River</button>
+          </div>
+          <div id="pgr-world-results" class="pgr-world-results"></div>
+        </div>
+
+        <footer class="pgr-foot mono-num">
+          <span>LMB Fire · RMB Modulate (or Portal B in Twin) · Hold Q / MMB Radial Dial · Shift+V Quick Portal</span>
+          <button type="button" id="btn-pgr-fire-now" class="fps-btn-primary">⌬ Equip &amp; Fire Now</button>
+        </footer>
+      </div>
+    </section>
+
+    <!-- Gravimetric Voxel Multi-Tool Radial Dial (Hold V / Middle-Click, zero blur, 100% English) -->
+    <section id="voxel-radial" class="vxr-backdrop hidden" role="dialog" aria-modal="true" aria-label="Voxel Multi-Tool Radial Dial">
+      <div class="vxr-shell">
+        <header class="vxr-head">
+          <div>
+            <div class="vxr-eyebrow mono-num">RUST WASM MICRO-VOXEL ENGINE · DUAL-RUNTIME SCULPTING &amp; DESTRUCTION</div>
+            <h3 class="vxr-title">VOXEL MULTI-TOOL <span class="brand-slash">//</span> <span id="vxr-mode-title">CARVE / CRATER</span></h3>
+          </div>
+          <div class="vxr-status-pill mono-num" id="vxr-status-pill">CRATER · BIOLUM · 1.15m · 0 VOX</div>
+          <button type="button" id="btn-vxr-close" class="mini-btn active" title="Close Voxel Radial Dial (V / Esc)">× Close</button>
+        </header>
+
+        <div class="vxr-modes-ring" role="radiogroup" aria-label="Voxel Multi-Tool Modes">
+          <button type="button" class="vxr-mode-btn active" data-vox-mode="crater">
+            <span class="vxr-mode-dot" style="background:#ff6b35"></span>
+            <span class="vxr-mode-name">1 · Carve / Crater</span>
+            <small>Blast hollow terrain craters + orbital debris shards</small>
+          </button>
+          <button type="button" class="vxr-mode-btn" data-vox-mode="build">
+            <span class="vxr-mode-dot" style="background:#24f2da"></span>
+            <span class="vxr-mode-name">2 · Build / Sculpt</span>
+            <small>LMB place 14 PBR/Hydra materials · RMB carve erase</small>
+          </button>
+          <button type="button" class="vxr-mode-btn" data-vox-mode="sand">
+            <span class="vxr-mode-dot" style="background:#f59e0b"></span>
+            <span class="vxr-mode-name">3 · Sand &amp; Fluids</span>
+            <small>30Hz WASM falling sand, water, lava &amp; steam reactions</small>
+          </button>
+          <button type="button" class="vxr-mode-btn" data-vox-mode="ca">
+            <span class="vxr-mode-dot" style="background:#c084fc"></span>
+            <span class="vxr-mode-name">4 · 3D-CA &amp; Markov</span>
+            <small>Audio-reactive 3D Cyclic-CA, Markov ruins &amp; DDA raymarcher</small>
+          </button>
+          <button type="button" class="vxr-mode-btn" data-vox-mode="shatter">
+            <span class="vxr-mode-dot" style="background:#f43f5e"></span>
+            <span class="vxr-mode-name">5 · Shatter Voxelizer</span>
+            <small>Voxelize &amp; shatter landmarks, crystals &amp; world meshes</small>
+          </button>
+          <button type="button" class="vxr-mode-btn" data-vox-mode="stamp">
+            <span class="vxr-mode-dot" style="background:#38bdf8"></span>
+            <span class="vxr-mode-name">6 · .VOX Blueprint</span>
+            <small>Stamp 8 built-in architectures or dropped MagicaVoxel .vox</small>
+          </button>
+        </div>
+
+        <div class="vxr-section">
+          <div class="vxr-section-head">
+            <span class="micro-label">MATERIALS (14 PBR · EMISSIVE · LIVE HYDRA o0)</span>
+            <span class="micro-label mono-num" id="vxr-mat-readout">BIOLUM CRYSTAL (#9)</span>
+          </div>
+          <div class="vxr-mat-grid" role="radiogroup" aria-label="Voxel Materials">
+            <button type="button" class="vxr-mat-btn" data-vox-mat="1" title="Basalt Stone"><span class="vxr-swatch" style="background:#64748b"></span><span>Stone</span></button>
+            <button type="button" class="vxr-mat-btn" data-vox-mat="2" title="Eden Soil"><span class="vxr-swatch" style="background:#3c8c5c"></span><span>Soil</span></button>
+            <button type="button" class="vxr-mat-btn" data-vox-mat="3" title="Falling Sand"><span class="vxr-swatch" style="background:#e5c17b"></span><span>Sand</span></button>
+            <button type="button" class="vxr-mat-btn" data-vox-mat="4" title="Liquid Water"><span class="vxr-swatch" style="background:#22b8cf"></span><span>Water</span></button>
+            <button type="button" class="vxr-mat-btn" data-vox-mat="5" title="Molten Lava"><span class="vxr-swatch" style="background:#ff5511"></span><span>Lava</span></button>
+            <button type="button" class="vxr-mat-btn" data-vox-mat="6" title="Fire / Ember"><span class="vxr-swatch" style="background:#ffaa22"></span><span>Fire</span></button>
+            <button type="button" class="vxr-mat-btn" data-vox-mat="7" title="Steam / Smoke"><span class="vxr-swatch" style="background:#b8c7d4"></span><span>Smoke</span></button>
+            <button type="button" class="vxr-mat-btn" data-vox-mat="8" title="Obsidian Glass"><span class="vxr-swatch" style="background:#281b38"></span><span>Obsidian</span></button>
+            <button type="button" class="vxr-mat-btn active" data-vox-mat="9" title="Biolum Crystal"><span class="vxr-swatch" style="background:#24f2da"></span><span>Biolum</span></button>
+            <button type="button" class="vxr-mat-btn" data-vox-mat="10" title="Prism Glass"><span class="vxr-swatch" style="background:#9cecff"></span><span>Glass</span></button>
+            <button type="button" class="vxr-mat-btn" data-vox-mat="11" title="Ancient Wood"><span class="vxr-swatch" style="background:#8b5a34"></span><span>Wood</span></button>
+            <button type="button" class="vxr-mat-btn" data-vox-mat="12" title="Exo Titanium"><span class="vxr-swatch" style="background:#94a9be"></span><span>Metal</span></button>
+            <button type="button" class="vxr-mat-btn" data-vox-mat="13" title="Live Hydra o0 Shader Block"><span class="vxr-swatch" style="background:#d946ef"></span><span>Hydra o0</span></button>
+            <button type="button" class="vxr-mat-btn" data-vox-mat="14" title="Explosive Plasma Charge"><span class="vxr-swatch" style="background:#39ff14"></span><span>Plasma</span></button>
+          </div>
+        </div>
+
+        <div class="vxr-controls-strip">
+          <div class="vxr-ctrl-group">
+            <span class="micro-label">BRUSH</span>
+            <div class="segmented compact">
+              <button type="button" class="seg-btn active" data-vox-brush="sphere">Sphere</button>
+              <button type="button" class="seg-btn" data-vox-brush="cube">Cube</button>
+              <button type="button" class="seg-btn" data-vox-brush="cylinder">Cylinder</button>
+              <button type="button" class="seg-btn" data-vox-brush="smooth">Smooth</button>
+            </div>
+          </div>
+          <div class="vxr-ctrl-group vxr-radius-wrap">
+            <label for="vxr-radius-slider" class="micro-label">RADIUS</label>
+            <input id="vxr-radius-slider" type="range" min="0.3" max="3.0" step="0.05" value="1.15" />
+            <span id="vxr-radius-val" class="mono-num val-chip">1.15m</span>
+          </div>
+          <div class="vxr-ctrl-group">
+            <span class="micro-label">CA / MARKOV</span>
+            <div class="segmented compact">
+              <button type="button" class="seg-btn active" data-vox-ca="ca">3D-CA</button>
+              <button type="button" class="seg-btn" data-vox-ca="dda">DDA Holo</button>
+              <button type="button" class="seg-btn" data-vox-ca="cathedral">Cathedral</button>
+              <button type="button" class="seg-btn" data-vox-ca="terrarium">Terrarium</button>
+              <button type="button" class="seg-btn" data-vox-ca="spire">Spire</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="vxr-section">
+          <div class="vxr-section-head">
+            <span class="micro-label">ARCHITECTURAL .VOX STAMPS (OR DRAG &amp; DROP ANY .VOX FILE ON STAGE)</span>
+            <span id="vxr-custom-stamp-label" class="micro-label mono-num hidden">CUSTOM .VOX LOADED</span>
+          </div>
+          <div class="vxr-stamp-chips">
+            <button type="button" class="vxr-chip active" data-vox-stamp="citadel">Obsidian Citadel</button>
+            <button type="button" class="vxr-chip" data-vox-stamp="monolith">Hydra Monolith</button>
+            <button type="button" class="vxr-chip" data-vox-stamp="bridge">Prism Bridge</button>
+            <button type="button" class="vxr-chip" data-vox-stamp="crystal-arch">Crystal Arch</button>
+            <button type="button" class="vxr-chip" data-vox-stamp="turret">Plasma Spire</button>
+            <button type="button" class="vxr-chip" data-vox-stamp="sanctuary">Biolum Sanctuary</button>
+            <button type="button" class="vxr-chip" data-vox-stamp="floating-island">Sky Terrarium</button>
+            <button type="button" class="vxr-chip" data-vox-stamp="portal-shrine">Portal Shrine</button>
+          </div>
+        </div>
+
+        <div class="vxr-io-strip">
+          <div class="vxr-action-row">
+            <button type="button" id="btn-vxr-undo" class="mini-btn" title="Undo Voxel Edit (Ctrl+Z)">↶ Undo</button>
+            <button type="button" id="btn-vxr-redo" class="mini-btn" title="Redo Voxel Edit (Ctrl+Y)">↷ Redo</button>
+            <button type="button" id="btn-vxr-import-vox" class="mini-btn">⬆ Import .VOX</button>
+            <input type="file" id="vxr-import-vox-input" accept=".vox" hidden />
+            <button type="button" id="btn-vxr-export-vox" class="mini-btn">⬇ Export .VOX</button>
+            <button type="button" id="btn-vxr-export-glb" class="mini-btn">⬇ Export .GLB</button>
+            <button type="button" id="btn-vxr-clear" class="mini-btn set-danger-btn">× Clear Voxels</button>
+          </div>
+          <div class="vxr-slots-row">
+            <span class="micro-label">INDEXEDDB SAVES</span>
+            <div class="vxr-slots-grid">
+              <div class="vxr-slot-pair"><button type="button" class="mini-btn" data-vox-save-slot="1" title="Save Slot 1">S1</button><button type="button" class="mini-btn" data-vox-load-slot="1" title="Load Slot 1">L1</button></div>
+              <div class="vxr-slot-pair"><button type="button" class="mini-btn" data-vox-save-slot="2" title="Save Slot 2">S2</button><button type="button" class="mini-btn" data-vox-load-slot="2" title="Load Slot 2">L2</button></div>
+              <div class="vxr-slot-pair"><button type="button" class="mini-btn" data-vox-save-slot="3" title="Save Slot 3">S3</button><button type="button" class="mini-btn" data-vox-load-slot="3" title="Load Slot 3">L3</button></div>
+              <div class="vxr-slot-pair"><button type="button" class="mini-btn" data-vox-save-slot="4" title="Save Slot 4">S4</button><button type="button" class="mini-btn" data-vox-load-slot="4" title="Load Slot 4">L4</button></div>
+              <div class="vxr-slot-pair"><button type="button" class="mini-btn" data-vox-save-slot="5" title="Save Slot 5">S5</button><button type="button" class="mini-btn" data-vox-load-slot="5" title="Load Slot 5">L5</button></div>
+              <div class="vxr-slot-pair"><button type="button" class="mini-btn" data-vox-save-slot="6" title="Save Slot 6">S6</button><button type="button" class="mini-btn" data-vox-load-slot="6" title="Load Slot 6">L6</button></div>
+            </div>
+          </div>
+        </div>
+
+        <footer class="vxr-foot mono-num">
+          <span>LMB Fire · RMB Secondary · R Cycle Mode · Hold V / MMB Radial Dial · Ctrl+Z / Ctrl+Y Undo/Redo</span>
+          <button type="button" id="btn-vxr-fire-now" class="fps-btn-primary">⬢ Equip &amp; Fire Now</button>
+        </footer>
+      </div>
+    </section>
+
+    <!-- Tab / Esc AAA Tabbed FPS Pause & Travel Menu -->
+    <section id="fps-pause-menu" class="fps-pause-backdrop hidden" role="dialog" aria-modal="true" aria-label="FPS Explorer Pause and Travel Menu">
+      <div class="fps-pause-panel fps-pause-tabbed">
+        <header class="fps-pause-head">
+          <div>
+            <div class="fps-pause-eyebrow mono-num">EXOSUIT MK-IV · FIRST-PERSON EXPLORER &amp; NATIVE WEBXR</div>
+            <h2 class="fps-pause-title">EDEN <span class="brand-slash">//</span> EXPLORER COMMAND</h2>
+          </div>
+          <div class="fps-pause-head-right">
+            <button type="button" id="btn-fps-all-settings-top" class="mini-btn" title="Open Full 5-Tab Settings &amp; Tweaks">⚙ Settings &amp; Tweaks</button>
+            <button type="button" id="btn-fps-resume-top" class="mini-btn active" title="Resume (Tab / Esc)">× Close</button>
+          </div>
+        </header>
+
+        <div class="fps-pause-body">
+          <!-- Left Navigation Rail -->
+          <nav class="fps-pause-rail" role="tablist" aria-label="Pause Menu Sections">
+            <button type="button" class="fps-rail-btn active" data-pause-tab="explore" role="tab" aria-selected="true">
+              <span class="fps-rail-ico">✦</span>
+              <span>Explore &amp; Portals</span>
+            </button>
+            <button type="button" class="fps-rail-btn" data-pause-tab="clash" role="tab" aria-selected="false">
+              <span class="fps-rail-ico">◈</span>
+              <span>Dimension Clash</span>
+              <span id="fps-clash-rail-pip" class="fps-rail-pip hidden">ON</span>
+            </button>
+            <button type="button" class="fps-rail-btn" data-pause-tab="vr" role="tab" aria-selected="false">
+              <span class="fps-rail-ico">🥽</span>
+              <span>VR &amp; Quest 3</span>
+            </button>
+            <button type="button" class="fps-rail-btn" data-pause-tab="quick" role="tab" aria-selected="false">
+              <span class="fps-rail-ico">⚡</span>
+              <span>Quick Settings</span>
+            </button>
+            <div class="fps-rail-spacer"></div>
+            <button type="button" id="btn-fps-open-all-settings" class="fps-rail-cta">
+              <span>⚙ All Settings &amp; Tweaks</span>
+              <small>5 Tabs · Themes · Profiles</small>
+            </button>
+          </nav>
+
+          <!-- Main Tab Content Stage (all 4 panes kept mounted for instant live binding) -->
+          <div class="fps-pause-stage">
+            <!-- TAB 1: EXPLORE & PORTALS -->
+            <div class="fps-pause-pane" data-pause-pane="explore">
+              <div class="fps-pause-split">
+                <div class="fps-pause-card">
+                  <h3 class="fps-pause-sec-title mono-num">PLANET EDEN · BIOMES &amp; LANDMARKS</h3>
+                  <div class="fps-biome-grid" id="fps-biome-travel-grid">
+                    <button type="button" class="fps-travel-btn" data-biome="rainforest">✦ Glow-Crystal Sanctuary<small>Rainforest</small></button>
+                    <button type="button" class="fps-travel-btn" data-biome="desert">✦ Star Monolith<small>Desert &amp; Mesa</small></button>
+                    <button type="button" class="fps-travel-btn" data-biome="glacier">✦ Ice Arch Gate<small>Glacier</small></button>
+                    <button type="button" class="fps-travel-btn" data-biome="coral">✦ Coral Atoll<small>Ocean &amp; Swim</small></button>
+                    <button type="button" class="fps-travel-btn" data-biome="volcanic">✦ Obsidian Pillar<small>Volcano</small></button>
+                    <button type="button" class="fps-travel-btn" data-biome="river">✦ River Stone Circle<small>River Valley</small></button>
+                  </div>
+                  <h4 class="fps-pause-sub-title mono-num">TIME OF DAY</h4>
+                  <div class="fps-time-row">
+                    <button type="button" class="mini-btn fps-time-btn" data-hour="6.5">Dawn</button>
+                    <button type="button" class="mini-btn fps-time-btn" data-hour="11">Day</button>
+                    <button type="button" class="mini-btn fps-time-btn" data-hour="17.5">Golden Hour</button>
+                    <button type="button" class="mini-btn fps-time-btn" data-hour="23.5">Night</button>
+                  </div>
+                </div>
+
+                <div class="fps-pause-card">
+                  <h3 class="fps-pause-sec-title mono-num">3D WALK-THROUGH PORTAL ON PLANET (SHIFT+V)</h3>
+                  <div class="fps-portal-here-row">
+                    <button type="button" id="btn-fps-open-portal-here" class="fps-portal-cta">✦ Open 3D Portal Ahead (Shift+V)</button>
+                    <button type="button" id="btn-fps-close-portal" class="mini-btn">Close</button>
+                  </div>
+                  <div id="fps-portal-gate-status" class="fps-gate-status mono-num">No active 3D portal on Planet Eden — press Shift+V to open one ahead</div>
+
+                  <h3 class="fps-pause-sec-title mono-num" style="margin-top:8px;">477 AI PORTALS MULTIVERSE</h3>
+                  <div class="fps-portal-actions">
+                    <button type="button" id="btn-fps-open-portals-gallery" class="fps-portal-cta">✦ Open Portal Gallery (477 Worlds)</button>
+                    <button type="button" id="btn-fps-random-portal" class="fps-travel-btn">⟐ Random AI Portal<small>Launch straight into FPS Walk</small></button>
+                    <button type="button" id="btn-fps-return-eden" class="fps-travel-btn">◎ Return to Planet Eden<small>Preserve portal anchor &amp; gear</small></button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- TAB 2: DIMENSION CLASH -->
+            <div class="fps-pause-pane hidden" data-pause-pane="clash">
+              <div class="fps-pause-card fps-clash-card">
+                <div class="fps-clash-head">
+                  <div>
+                    <h3 class="fps-pause-sec-title mono-num">✦ DIMENSION CLASH · COLLIDE 1–4 PORTAL BIOMES ON PLANET EDEN</h3>
+                    <div class="fps-clash-sub">Fuse 1 to 4 AI Portals (from all 477 worlds) directly onto Planet Eden — authentic color DNA, sky atmosphere, grass &amp; solid 3D architecture.</div>
+                  </div>
+                  <div class="fps-clash-mode-group">
+                    <button type="button" id="btn-fps-clash-zones" class="mini-btn active">Region Zones</button>
+                    <button type="button" id="btn-fps-clash-planet" class="mini-btn">Whole Planet</button>
+                  </div>
+                </div>
+                <div class="fps-clash-bar">
+                  <button type="button" id="btn-fps-clash-rand2" class="mini-btn active">✦ Random Clash (2×)</button>
+                  <button type="button" id="btn-fps-clash-rand3" class="mini-btn">✦ Chaos Clash (3×)</button>
+                  <button type="button" id="btn-fps-clash-rand4" class="mini-btn">✦ 4× Multiverse</button>
+                  <button type="button" id="btn-fps-clash-tp" class="mini-btn">→ Teleport to Zone</button>
+                  <button type="button" id="btn-fps-clash-clear" class="mini-btn">× Reset Clash</button>
+                </div>
+                <div class="fps-clash-input-row">
+                  <input id="fps-clash-input" type="text" class="fps-clash-input mono-num" placeholder="Portal IDs or names (1–4, e.g. glass-nave, blown-city, amber-reticulum)" />
+                  <button type="button" id="btn-fps-clash-apply" class="mini-btn active">Apply</button>
+                </div>
+                <div id="fps-clash-chips" class="fps-clash-chips mono-num">No active Dimension Clash — choose a preset or enter 1–4 world IDs</div>
+              </div>
+            </div>
+
+            <!-- TAB 3: VR & META QUEST 3 -->
+            <div class="fps-pause-pane hidden" data-pause-pane="vr">
+              <div class="fps-pause-card">
+                <h3 class="fps-pause-sec-title mono-num">NATIVE WEBXR VR &amp; MIXED REALITY (META QUEST 3)</h3>
+                <div class="fps-vr-row">
+                  <button type="button" id="btn-fps-enter-vr" class="fps-vr-cta">🥽 Start VR (FPS · 1:1 Hands)</button>
+                  <button type="button" id="btn-fps-enter-ar" class="mini-btn">◎ Mixed Reality (AR)</button>
+                </div>
+                <div id="fps-vr-diag-box" class="fps-vr-diag mono-num">
+                  <div class="fps-vr-diag-head">
+                    <span id="fps-vr-diag-status">🥽 Checking WebXR headset status...</span>
+                    <button type="button" id="btn-fps-vr-rescan" class="mini-btn">↻ Rescan</button>
+                  </div>
+                  <div id="fps-vr-diag-detail" class="fps-vr-diag-detail"></div>
+                </div>
+                <h4 class="fps-pause-sub-title mono-num">QUICK VR COMFORT</h4>
+                <div class="fps-toggles-grid">
+                  <button type="button" id="btn-fps-vr-turn" class="mini-btn active">Turn: Snap 30°</button>
+                  <button type="button" id="btn-fps-vr-comfort" class="mini-btn active">Comfort Vignette: On</button>
+                  <button type="button" id="btn-fps-vr-haptics" class="mini-btn active">Haptics: On</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- TAB 4: QUICK SETTINGS -->
+            <div class="fps-pause-pane hidden" data-pause-pane="quick">
+              <div class="fps-pause-card">
+                <div class="fps-quick-head">
+                  <h3 class="fps-pause-sec-title mono-num">EXOSUIT, PERFORMANCE &amp; QUICK FPS TWEAKS</h3>
+                  <button type="button" id="btn-fps-quick-more" class="mini-btn active">⚙ Open Full Settings &amp; Tweaks →</button>
+                </div>
+                <div class="fps-settings-list">
+                  <div class="fps-setting-row">
+                    <label for="fps-set-fov" class="mono-num">FOV</label>
+                    <input id="fps-set-fov" type="range" min="55" max="110" step="1" value="72" />
+                    <span id="fps-set-fov-val" class="mono-num fps-val-chip">72°</span>
+                  </div>
+                  <div class="fps-setting-row">
+                    <label for="fps-set-sens" class="mono-num">SENS</label>
+                    <input id="fps-set-sens" type="range" min="0.4" max="2.4" step="0.05" value="1.0" />
+                    <span id="fps-set-sens-val" class="mono-num fps-val-chip">1.00×</span>
+                  </div>
+                  <div class="fps-toggles-grid">
+                    <button type="button" id="btn-fps-set-perf" class="mini-btn" title="Toggle between Quality (Ultra) and Smooth (Max FPS)">✦ Performance: Quality</button>
+                    <button type="button" id="btn-fps-set-body" class="mini-btn active">Hands &amp; Body: On</button>
+                    <button type="button" id="btn-fps-set-bob" class="mini-btn active">Head-Bob: On</button>
+                    <button type="button" id="btn-fps-set-flash" class="mini-btn">Flashlight (L): Off</button>
+                    <button type="button" id="btn-fps-set-audio" class="mini-btn active">Tactile Audio: On</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <footer class="fps-pause-foot">
+          <div class="fps-pause-keys mono-num">
+            WASD Move · Shift Sprint · C / Shift+C Slide · Space Jump · 2×Space / F Fly · 1–8 Loadout · Q Portal Gun · V Voxel Tool · Hold V Dial · L Flashlight · X Visor
+          </div>
+          <div class="fps-pause-cta-row">
+            <button type="button" id="btn-fps-resume" class="fps-btn-primary">▶ Resume (Lock Mouse)</button>
+            <button type="button" id="btn-fps-toggle-studio" class="mini-btn">Full Studio HUD</button>
+            <button type="button" id="btn-fps-launcher" class="mini-btn">Launcher</button>
+          </div>
+        </footer>
+      </div>
+    </section>
+
+    <!-- Floating Portal Compass & FPS HUD (shown in Studio Mode during AI Portals Walk / Free-Fly) -->
+    <div id="portal-compass-hud" class="hud-chrome hidden" aria-label="Portal Compass and FPS Mode">
+      <span id="compass-arrow" class="compass-arrow" aria-hidden="true">↑</span>
+      <span id="compass-dist" class="mono-num compass-dist">PORTAL --m</span>
+      <span id="compass-mode-badge" class="mono-num compass-mode-badge">FPS WALK</span>
+      <span id="compass-hint" class="mono-num compass-hint">WASD · Space Jump/Climb · Shift+C Slide · E/RMB Grapple · T Orb · X Visor · F Walk/Fly · G Floor · N Noclip · R Rail</span>
+      <div class="pfly-actions">
+        <button type="button" id="btn-compass-walkfly" class="mini-btn" title="Switch seamlessly between FPS Walk and 6DoF Fly (Key F or 2× Space)">Walk/Fly</button>
+        <button type="button" id="btn-compass-visor" class="mini-btn" title="Cycle tactical visor: Off / NVG / Thermal FLIR / 3D Sonar (Key X)">Visor</button>
+        <button type="button" id="btn-compass-floor" class="mini-btn" title="Toggle holographic energy floor for void worlds (Key G)">Floor (G)</button>
+        <button type="button" id="btn-compass-noclip" class="mini-btn" title="Toggle Noclip — walk/fly through walls &amp; floors (Key N)">Noclip</button>
+        <button type="button" id="btn-compass-rail" class="mini-btn" title="Return to automatic rail path (Key R)">Rail</button>
+      </div>
+    </div>
+
+    <!-- Floating Planet Eden FPS Walk & 6DoF Free-Fly HUD (shown in Studio Mode) -->
+    <div id="planet-flight-hud" class="hud-chrome hidden" aria-label="Planet Eden FPS Telemetry">
+      <span id="pfly-mode-badge" class="mono-num planet-fly-badge">✦ FPS WALK</span>
+      <span id="pfly-alt" class="mono-num pfly-alt">ALT 0.0m · WALK · GROUND</span>
+      <span id="pfly-biome" class="mono-num pfly-biome">RAINFOREST</span>
+      <span id="pfly-speed" class="mono-num pfly-speed">1.0×</span>
+      <span class="mono-num compass-hint">WASD · Space Jump · Shift+C Slide · E/RMB Grapple · T Orb · Shift+T Crystal · X Visor · F Walk/Fly · N Noclip · R Orbit</span>
+      <div class="pfly-actions">
+        <button type="button" id="btn-pfly-walkfly" class="mini-btn" title="Switch seamlessly between FPS Walk and 6DoF Fly (Key F or 2× Space)">Fly</button>
+        <button type="button" id="btn-pfly-visor" class="mini-btn" title="Cycle tactical visor: Off / NVG / Thermal FLIR / 3D Sonar (Key X)">Visor</button>
+        <button type="button" id="btn-pfly-dive" class="mini-btn" title="Dive directly into the rainforest in FPS Walk (Key G)">Forest</button>
+        <button type="button" id="btn-pfly-noclip" class="mini-btn" title="Toggle Noclip — fly freely through terrain &amp; trees (Key N)">Noclip</button>
+        <button type="button" id="btn-pfly-fps" class="mini-btn" title="FPS mouse look via Pointer Lock (Esc releases)">FPS</button>
+        <button type="button" id="btn-pfly-orbit" class="mini-btn" title="Return to Orbital view (Key R)">Orbit</button>
+      </div>
+    </div>
+
+    <!-- F3 Tracy-Style Live Frame Profiler Overlay (hidden by default) -->
+    <aside id="eden-profiler-overlay" class="hud-chrome profiler-overlay hidden" aria-label="Live Frame Profiler">
+      <div class="profiler-head">
+        <span class="profiler-title mono-num">✦ TRACY PROFILER · <span id="prof-host">PLANET EDEN</span></span>
+        <span id="prof-budget-badge" class="mono-num prof-badge">60Hz</span>
+        <button type="button" id="btn-prof-close" class="mini-btn" title="Close Profiler (F3)">×</button>
+      </div>
+      <canvas id="profiler-graph" width="296" height="68" aria-label="120-frame ms graph"></canvas>
+      <div class="profiler-grid mono-num">
+        <div><span class="pk">FRAME</span><span id="prof-frame">--ms</span></div>
+        <div><span class="pk">RENDER</span><span id="prof-render">--ms</span></div>
+        <div><span class="pk">PHYS</span><span id="prof-phys">--ms</span></div>
+        <div><span class="pk">AUDIO</span><span id="prof-audio">--ms</span></div>
+        <div><span class="pk">CALLS</span><span id="prof-calls">0</span></div>
+        <div><span class="pk">TRIS</span><span id="prof-tris">0</span></div>
+        <div><span class="pk">BVH</span><span id="prof-bvh">0</span></div>
+        <div><span class="pk">HEAP</span><span id="prof-heap">--</span></div>
+        <div><span class="pk">FX</span><span id="prof-fx">0o 0s 0d</span></div>
+        <div><span class="pk">ACOUST</span><span id="prof-acoust">R.35 O0%</span></div>
+        <div><span class="pk">SGSR</span><span id="prof-sgsr">OFF</span></div>
+        <div><span class="pk">VISOR</span><span id="prof-visor">OFF</span></div>
+      </div>
+      <div class="profiler-actions">
+        <button type="button" id="btn-prof-bvh" class="mini-btn" title="Toggle 3D BVH / Collision Wireframe (Shift+F3)">3D BVH</button>
+        <button type="button" id="btn-prof-sgsr" class="mini-btn" title="Toggle Qualcomm SGSR v1 Spatial Upscaling">SGSR v1</button>
+        <button type="button" id="btn-prof-visor" class="mini-btn" title="Cycle Tactical Visor (Key X)">Visor (X)</button>
+        <button type="button" id="btn-prof-crystal" class="mini-btn" title="Spawn Breakable Crystal (Shift+T)">Crystal</button>
+        <button type="button" id="btn-prof-console" class="mini-btn" title="Open In-Game Dev Console (~)">Console</button>
+      </div>
+    </aside>
+
+    <!-- Backquote (~) In-Game Dev Console -->
+    <section id="eden-dev-console" class="hud-chrome dev-console hidden" aria-label="In-Game Developer Console">
+      <div class="dev-console-head">
+        <span class="mono-num dev-console-title">✦ EDEN // DEV CONSOLE <small>(help · visor · sgsr · bvh · spawn crystal · throw · gravity · world · benchmark)</small></span>
+        <button type="button" id="btn-console-clear" class="mini-btn">Clear</button>
+        <button type="button" id="btn-console-close" class="mini-btn" title="Close Console (~ / Esc)">×</button>
+      </div>
+      <div id="dev-console-log" class="dev-console-log mono-num" role="log" aria-live="polite"></div>
+      <form id="dev-console-form" class="dev-console-form" autocomplete="off">
+        <span class="dev-prompt mono-num">&gt;</span>
+        <input id="dev-console-input" type="text" class="mono-num" spellcheck="false" placeholder="Type command (e.g. visor thermal, sgsr on, spawn crystal 3, bvh on, world glass-nave, benchmark)..." />
+        <button type="submit" class="mini-btn active">Run</button>
+      </form>
+    </section>
+
+    <!-- Translucent CodeMirror 6 Live-Coding Overlay -->
+    <section id="code-overlay" aria-label="Live Code Editor">
+      <div id="editor-studio-bar" class="editor-studio-bar hidden">
+        <div class="segmented compact" role="tablist" aria-label="Editor Buffer Language">
+          <button type="button" id="btn-editor-js" class="seg-btn active" role="tab">JS / Hydra</button>
+          <button type="button" id="btn-editor-glsl" class="seg-btn" role="tab">GLSL (s3)</button>
+        </div>
+        <select id="glsl-starter-select" class="dark-select hidden" aria-label="GLSL Starter Shader"></select>
+        <button type="button" id="btn-compile-glsl" class="mini-btn active hidden" title="Compile GLSL shader to Hydra s3 (Ctrl+Enter)">Compile</button>
+        <button type="button" id="btn-close-editor" class="mini-btn editor-close-btn" title="Hide code overlay (Ctrl+E)" aria-label="Hide code overlay">×</button>
+      </div>
+      <div id="editor-host"></div>
+      <div id="editor-hints" class="editor-hints">
+        <span><kbd>Ctrl</kbd>+<kbd>Enter</kbd> block</span>
+        <span><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Enter</kbd> all</span>
+        <span><kbd>Ctrl</kbd>+<kbd>E</kbd> code</span>
+        <span><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd> synth rack</span>
+        <span><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>H</kbd> clean</span>
+        <span class="hint-sep">Drag stage to orbit · Wheel to zoom</span>
+      </div>
+    </section>
+
+    <!-- Expandable Floating Modular Darkcore & Industrial Synth-Rack (Ctrl+Shift+S) -->
+    <section id="synth-rack-overlay" class="hud-chrome synth-rack hidden" aria-label="Modular Hardcore Planet Synth Rack"></section>
+
+    <!-- Top Compact Studio Bar -->
+    <header id="top-bar" class="hud-chrome" aria-label="Output and Routing Controls">
+      <div class="bar-left">
+        <button type="button" id="btn-mode-menu" class="chrome-btn menu-btn" title="Return to Workspace Launcher">Menu</button>
+        <h1 class="brand-mark">EDEN <span class="brand-slash">//</span> HYDRA</h1>
+        <span id="stat-mode-badge" class="mode-badge mono-num">STUDIO</span>
+        <div class="live-readout" id="top-telemetry">
+          <button type="button" id="stat-fps" class="mono-num fps-micro-btn" title="Live FPS &amp; frame-ms · Click or F3: Tracy Profiler · Shift+F3: 3D BVH · ~: Dev Console">--·--ms</button>
+          <span class="dot-sep"></span>
+          <span id="stat-era" class="mono-num">STONE</span>
+          <span class="dot-sep"></span>
+          <span id="stat-day" class="mono-num">DAY 1</span>
+        </div>
+      </div>
+
+      <div class="bar-center">
+        <div class="segmented" id="view-mode-group" role="group" aria-label="Stage View Mode">
+          <button type="button" id="btn-view-hydra" class="seg-btn active" data-view="hydra">Hydra</button>
+          <button type="button" id="btn-view-planet" class="seg-btn" data-view="planet">Planet</button>
+          <button type="button" id="btn-view-portals" class="seg-btn hidden" data-view="portals">Portals</button>
+          <button type="button" id="btn-view-ab" class="seg-btn" data-view="ab">A/B</button>
+        </div>
+
+        <div id="ab-crossfade-wrap" class="crossfade-wrap hidden">
+          <span class="cf-label">A</span>
+          <input id="ab-crossfade" type="range" min="0" max="1" step="0.01" value="0.5" aria-label="Planet to Hydra Crossfader" />
+          <span class="cf-label">B</span>
+        </div>
+
+        <div class="segmented" id="scale-group" role="group" aria-label="Render Resolution Scale">
+          <button type="button" id="btn-scale-50" class="seg-btn" data-scale="0.5">0.5x</button>
+          <button type="button" id="btn-scale-75" class="seg-btn" data-scale="0.75">0.75x</button>
+          <button type="button" id="btn-scale-100" class="seg-btn active" data-scale="1">1x</button>
+        </div>
+
+        <button type="button" id="btn-s1-mode" class="chrome-btn" title="Switch Hydra s1 source between Live Planet Biome Map and Webcam">s1: BioMap</button>
+      </div>
+
+      <div class="bar-right">
+        <button type="button" id="btn-toggle-code" class="chrome-btn" title="Toggle live code editor (Ctrl+E)">Code</button>
+        <button type="button" id="btn-eval-all" class="chrome-btn primary-action" title="Evaluate full patch (Ctrl+Shift+Enter)">Run</button>
+        <button type="button" id="btn-cmd-palette" class="chrome-btn" title="Command Palette (Ctrl+K): search 477 worlds, voxel tools, settings, themes, Clash &amp; recipes">⌘K</button>
+        <button type="button" id="btn-top-vr" class="chrome-btn top-vr-btn" title="Start Native WebXR VR (Meta Quest 3 / PCVR)">🥽 VR</button>
+
+        <div class="topbar-menu-wrap" id="menu-file-wrap">
+          <button type="button" id="btn-menu-file" class="chrome-btn" aria-haspopup="menu" aria-expanded="false" title="Patch Save/Load, Share URL, PNG Screenshot, Recording &amp; Projector">File ▾</button>
+          <div id="menu-file-popover" class="topbar-dropdown hidden" role="menu" aria-label="File and Capture Actions">
+            <button type="button" id="btn-export-json" class="dropdown-item" role="menuitem"><span>Save Patch JSON</span><kbd>JSON</kbd></button>
+            <button type="button" id="btn-import-json" class="dropdown-item" role="menuitem"><span>Load Patch JSON…</span><kbd>Open</kbd></button>
+            <input type="file" id="import-json-input" accept=".json,application/json" class="hidden" />
+            <button type="button" id="btn-share-url" class="dropdown-item" role="menuitem"><span>Copy Shareable URL</span><kbd>Link</kbd></button>
+            <div class="dropdown-sep"></div>
+            <button type="button" id="btn-screenshot" class="dropdown-item" role="menuitem"><span>Save PNG Screenshot</span><kbd>P</kbd></button>
+            <button type="button" id="btn-record" class="dropdown-item" role="menuitem"><span>Record Stage WebM</span><kbd>Rec</kbd></button>
+            <button type="button" id="btn-popout" class="dropdown-item" role="menuitem"><span>Projector Pop-out</span><kbd>2nd</kbd></button>
+          </div>
+        </div>
+
+        <div class="topbar-menu-wrap" id="menu-tools-wrap">
+          <button type="button" id="btn-menu-tools" class="chrome-btn" aria-haspopup="menu" aria-expanded="false" title="Hydra Reference, Profiler, Dev Console, Shortcuts, Fullscreen &amp; Panic">Tools ▾</button>
+          <div id="menu-tools-popover" class="topbar-dropdown hidden" role="menu" aria-label="Studio Tools and Diagnostics">
+            <button type="button" id="btn-cheatsheet" class="dropdown-item" role="menuitem"><span>Hydra DSL Reference</span><kbd>Ref</kbd></button>
+            <button type="button" id="btn-open-profiler" class="dropdown-item" role="menuitem"><span>Tracy Frame Profiler</span><kbd>F3</kbd></button>
+            <button type="button" id="btn-open-console" class="dropdown-item" role="menuitem"><span>In-Game Dev Console</span><kbd>~</kbd></button>
+            <button type="button" id="btn-hotkeys" class="dropdown-item" role="menuitem"><span>Shortcuts &amp; Quest 3 Guide</span><kbd>?</kbd></button>
+            <button type="button" id="btn-fullscreen" class="dropdown-item" role="menuitem"><span>Toggle Fullscreen</span><kbd>Shift+F</kbd></button>
+            <div class="dropdown-sep"></div>
+            <button type="button" id="btn-panic" class="dropdown-item dropdown-danger" role="menuitem"><span>Panic / Safe-Reset</span><kbd>Shift+Esc</kbd></button>
+          </div>
+        </div>
+
+        <button type="button" id="btn-open-settings" class="chrome-btn top-settings-btn" title="Open Central Settings &amp; Tweaks (5 Tabs, Themes &amp; Profiles)">⚙</button>
+        <button type="button" id="btn-hide-ui" class="chrome-btn" title="Zen Mode — Hide / Show all UI (H or Ctrl+Shift+H)">Zen</button>
+      </div>
+    </header>
+
+    <!-- Diegetic World Title Card (auto-fades cleanly) -->
+    <div id="eden-world-title-card" class="world-title-card hidden" aria-live="polite">
+      <div id="wtc-title" class="wtc-title"></div>
+      <div id="wtc-sub" class="wtc-sub"></div>
+      <div id="wtc-musical" class="wtc-musical mono-num"></div>
+    </div>
+
+    <!-- Floating Return-to-AI-Portals Portal Badge (shown when arriving on Desktop Planet Eden from Portals) -->
+    <button type="button" id="eden-return-portal-btn" class="eden-return-portal-btn hidden" title="Dive back into AI Portals with musical warp transition">
+      ✦ Return to AI Portals
+    </button>
+
+    <!-- Bottom Collapsible Modular VJ Dock -->
+    <section id="vj-dock" class="hud-chrome" aria-label="VJ Controls">
+      <div class="dock-top-strip">
+        <div id="dock-mode-tabs" class="dock-mode-tabs" role="tablist" aria-label="Workspace Module Tabs"></div>
+        <button type="button" id="btn-dock-collapse" class="dock-collapse-handle" title="Collapse or expand VJ dock" aria-expanded="true">
+          <span class="handle-grip"></span>
+          <span id="dock-collapse-label">DOCK</span>
+        </button>
+      </div>
+
+      <div id="vj-dock-body" class="dock-body">
+        <!-- Evolution & World Strip -->
+        <div class="dock-section evolution-section">
+          <div class="section-head">
+            <span class="section-title">EVOLUTION</span>
+            <div class="seed-controls">
+              <label for="seed-input" class="micro-label">SEED</label>
+              <input id="seed-input" type="number" min="1" max="999999999" value="42071" class="seed-input mono-num" />
+              <button type="button" id="btn-seed-apply" class="mini-btn" title="Apply seed">Set</button>
+              <button type="button" id="btn-seed-random" class="mini-btn" title="Generate new random planet">Rnd</button>
+            </div>
+            <div class="sim-transport">
+              <button type="button" id="btn-sim-play" class="mini-btn active" title="Play / Pause planet simulation">Pause</button>
+              <label for="timescale-slider" class="micro-label">SPEED</label>
+              <input id="timescale-slider" type="range" min="0" max="6" step="0.1" value="1" />
+              <span id="timescale-val" class="mono-num val-chip">1.0x</span>
+            </div>
+          </div>
+
+          <div class="telemetry-strip">
+            <div class="tele-cell"><span class="tele-k">EPOCH</span><span id="tele-epoch" class="tele-v mono-num">0.00</span></div>
+            <div class="tele-cell"><span class="tele-k">ALIVE</span><span id="tele-alive" class="tele-v mono-num">0</span></div>
+            <div class="tele-cell"><span class="tele-k">BIOMASS</span><span id="tele-biomass" class="tele-v mono-num">0%</span></div>
+            <div class="tele-cell"><span class="tele-k">WATER</span><span id="tele-water" class="tele-v mono-num">0%</span></div>
+            <div class="tele-cell"><span class="tele-k">WEATHER</span><span id="tele-weather" class="tele-v mono-num">CLEAR</span></div>
+            <div class="tele-cell"><span class="tele-k">ACTIVITY</span><span id="tele-activity" class="tele-v mono-num">0%</span></div>
+          </div>
+
+          <div class="event-triggers" role="group" aria-label="Quick Planet Events">
+            <button type="button" id="evt-storm" class="evt-btn" data-evt="storm">Storm</button>
+            <button type="button" id="evt-clear" class="evt-btn" data-evt="clear">Clear</button>
+            <button type="button" id="evt-lightning" class="evt-btn" data-evt="lightning">Lightning</button>
+            <button type="button" id="evt-fire" class="evt-btn" data-evt="fire">Wildfire</button>
+            <button type="button" id="evt-tribe" class="evt-btn" data-evt="tribe">+Tribe</button>
+            <button type="button" id="evt-war" class="evt-btn" data-evt="war">War</button>
+            <button type="button" id="evt-meteor" class="evt-btn" data-evt="meteor">Meteor</button>
+            <button type="button" id="evt-aurora" class="evt-btn" data-evt="aurora">Aurora</button>
+            <button type="button" id="evt-blessing" class="evt-btn" data-evt="blessing">Bless</button>
+          </div>
+        </div>
+
+        <!-- Presets + Camera Viewpoints Strip -->
+        <div class="dock-section presets-section">
+          <div class="section-head">
+            <span class="section-title">PRESETS</span>
+            <span id="active-preset-desc" class="preset-desc">Curated planet + shader patches</span>
+            <button type="button" id="btn-keep-world" class="mini-btn active" title="Keep living planet &amp; seed intact when switching presets (click to load preset seeds instead)">Keep World</button>
+          </div>
+          <div id="preset-grid" class="preset-grid" role="group" aria-label="Live Coding Presets"></div>
+          <div class="camera-strip">
+            <span class="micro-label">CAM</span>
+            <div class="segmented compact" id="camera-mode-group" role="group" aria-label="Camera Viewpoints">
+              <button type="button" id="btn-cam-orbit" class="seg-btn active" data-cam="orbit" title="Full orbital framing">Orbit</button>
+              <button type="button" id="btn-cam-freefly" class="seg-btn" data-cam="freefly" title="6DoF Free-Fly around &amp; across Planet Eden (WASD · Space/C · Wheel)">Free-Fly</button>
+              <button type="button" id="btn-cam-walk" class="seg-btn" data-cam="walk" title="First-Person Walk on Planet Eden with spherical gravity &amp; collision (Key F)">FPS Walk</button>
+              <button type="button" id="btn-cam-flyover" class="seg-btn" data-cam="flyover" title="Low-altitude scenic biome flyover">Flyover</button>
+              <button type="button" id="btn-cam-horizon" class="seg-btn" data-cam="horizon" title="Low dramatic atmospheric horizon">Horizon</button>
+              <button type="button" id="btn-cam-tribe" class="seg-btn" data-cam="tribe" title="Track active tribe settlement">Tribe</button>
+              <button type="button" id="btn-cam-reset" class="seg-btn" data-cam="reset" title="Reset camera angle &amp; zoom offsets">Reset</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Audio / Live Planet FX Tabbed Strip -->
+        <div class="dock-section audio-section">
+          <div class="section-head">
+            <div class="segmented compact" id="right-dock-tabs" role="tablist" aria-label="Audio or Visual FX Controls">
+              <button type="button" id="btn-tab-audio" class="seg-btn active" data-panel="audio" role="tab" aria-selected="true">AUDIO</button>
+              <button type="button" id="btn-tab-fx" class="seg-btn" data-panel="fx" role="tab" aria-selected="false">FX</button>
+            </div>
+            <div id="audio-head-controls" class="audio-head-controls">
+              <div class="segmented compact" id="audio-source-group" role="group" aria-label="Audio Source">
+                <button type="button" id="btn-audio-test" class="seg-btn active" data-audio="test">Beat</button>
+                <button type="button" id="btn-audio-mic" class="seg-btn" data-audio="mic">Mic</button>
+                <button type="button" id="btn-audio-tab" class="seg-btn" data-audio="tab">Tab</button>
+                <button type="button" id="btn-audio-off" class="seg-btn" data-audio="off">Off</button>
+              </div>
+              <button type="button" id="btn-audio-monitor" class="mini-btn" title="Unmute audible monitor for built-in Test Beat">Mute</button>
+            </div>
+            <div id="fx-head-controls" class="fx-head-controls hidden">
+              <button type="button" id="fx-alpha-toggle" class="mini-btn" title="Toggle transparent space cutout for Hydra .layer(planet())">Alpha: Off</button>
+            </div>
+          </div>
+
+          <div id="audio-panel" class="audio-body">
+            <canvas id="fft-meter" width="160" height="44" aria-label="FFT Spectrum Meter"></canvas>
+            <div class="audio-sliders">
+              <div class="slider-row">
+                <label for="audio-gain" class="micro-label">GAIN</label>
+                <input id="audio-gain" type="range" min="0.2" max="3.0" step="0.05" value="1.2" />
+                <span id="audio-gain-val" class="mono-num val-chip">1.2</span>
+              </div>
+              <div class="slider-row">
+                <label for="audio-smooth" class="micro-label">SMTH</label>
+                <input id="audio-smooth" type="range" min="0" max="0.92" step="0.02" value="0.45" />
+                <span id="audio-smooth-val" class="mono-num val-chip">0.45</span>
+              </div>
+            </div>
+            <div class="bpm-box">
+              <button type="button" id="btn-tap-bpm" class="tap-btn" title="Tap repeatedly to set BPM">TAP</button>
+              <span id="bpm-readout" class="mono-num bpm-num">120</span>
+              <span class="micro-label">BPM</span>
+            </div>
+          </div>
+
+          <div id="fx-panel" class="fx-grid hidden" aria-label="Live Planet Visual Sliders">
+            <div class="fx-row">
+              <label for="fx-terrain" class="micro-label">RELIEF</label>
+              <input id="fx-terrain" type="range" min="0.2" max="3.0" step="0.05" value="1.15" />
+              <span id="fx-terrain-val" class="mono-num val-chip">1.15</span>
+            </div>
+            <div class="fx-row">
+              <label for="fx-water" class="micro-label">WATER</label>
+              <input id="fx-water" type="range" min="0.28" max="0.85" step="0.01" value="0.50" />
+              <span id="fx-water-val" class="mono-num val-chip">0.50</span>
+            </div>
+            <div class="fx-row">
+              <label for="fx-atmo" class="micro-label">ATMO</label>
+              <input id="fx-atmo" type="range" min="0" max="2.4" step="0.05" value="0.75" />
+              <span id="fx-atmo-val" class="mono-num val-chip">0.75</span>
+            </div>
+            <div class="fx-row">
+              <label for="fx-bloom" class="micro-label">GLOW</label>
+              <input id="fx-bloom" type="range" min="0" max="2.0" step="0.05" value="0.50" />
+              <span id="fx-bloom-val" class="mono-num val-chip">0.50</span>
+            </div>
+            <div class="fx-row">
+              <label for="fx-clouds" class="micro-label">CLOUDS</label>
+              <input id="fx-clouds" type="range" min="0" max="1.5" step="0.05" value="1.00" />
+              <span id="fx-clouds-val" class="mono-num val-chip">1.00</span>
+            </div>
+            <div class="fx-row">
+              <label for="fx-lights" class="micro-label">LIGHTS</label>
+              <input id="fx-lights" type="range" min="0" max="2.8" step="0.05" value="1.15" />
+              <span id="fx-lights-val" class="mono-num val-chip">1.15</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Modular Mode-Specific Dock Decks (VJ Rig / Cinema 3D / Planet Synth / Live Studio) -->
+      <div id="mode-dock-panels" class="mode-dock-panels"></div>
+    </section>
+
+    <!-- Slide-Out Searchable 6-Tab Live Hydra DSL Reference Drawer -->
+    <aside id="cheatsheet-drawer" class="hud-chrome drawer-closed" aria-label="Live API and Telemetry Reference">
+      <div class="drawer-header">
+        <span class="section-title">HYDRA DSL REFERENCE</span>
+        <button type="button" id="btn-drawer-close" class="mini-btn" aria-label="Close reference drawer">×</button>
+      </div>
+      <div class="drawer-search-bar">
+        <input id="drawer-search-input" type="text" class="drawer-search-input mono-num" autocomplete="off" spellcheck="false" placeholder="Search DSL (clash, portalGun, player, visor, osc)..." />
+      </div>
+      <div class="drawer-tabs-bar">
+        <div class="segmented compact drawer-tabs-wrap" id="drawer-tabs">
+          <button type="button" id="tab-state" class="seg-btn active" data-tab="state">state</button>
+          <button type="button" id="tab-eden" class="seg-btn" data-tab="eden">eden.*</button>
+          <button type="button" id="tab-hydra" class="seg-btn" data-tab="hydra">Hydra</button>
+          <button type="button" id="tab-portals" class="seg-btn" data-tab="portals">Portals</button>
+          <button type="button" id="tab-player" class="seg-btn" data-tab="player">Player &amp; Gun</button>
+          <button type="button" id="tab-recipes" class="seg-btn" data-tab="recipes">Recipes</button>
+        </div>
+      </div>
+      <div id="drawer-content" class="drawer-content"></div>
+    </aside>
+
+    <!-- AI Portals 477-World & 21-Journey Gallery Modal (Key I) -->
+    <section id="portals-gallery-modal" class="hud-chrome hidden" role="dialog" aria-modal="true" aria-label="AI Portals Gallery"></section>
+
+    <!-- Fullscreen Startup Mode Launcher (Rendered BEFORE GPU/WASM/Audio boot) -->
+    <section id="launcher-screen" aria-label="Choose Workspace Mode">
+      <div class="launcher-backdrop" aria-hidden="true"></div>
+      <div class="launcher-inner">
+        <header class="launcher-header">
+          <div class="launcher-header-row">
+            <div class="launcher-brand-wrap">
+              <div class="launcher-eyebrow mono-num">PORTAL GUN · VOXEL MULTI-TOOL · DIMENSION CLASH · 477 AI PORTALS · NATIVE WEBXR VR</div>
+              <h1 class="launcher-brand">EDEN <span class="brand-slash">//</span> HYDRA</h1>
+            </div>
+            <div class="launcher-toolbar">
+              <button type="button" id="btn-launcher-resume" class="launcher-tool-btn is-resume hidden">▶ Resume Last Mode</button>
+              <button type="button" id="btn-launcher-vr" class="launcher-tool-btn is-vr">🥽 VR / Quest 3 Mode</button>
+              <button type="button" id="btn-launcher-settings" class="launcher-tool-btn">⚙ Settings</button>
+            </div>
+          </div>
+          <p class="launcher-lead">
+            Select your workspace. Only required GPU, audio, and shader modules are booted — switch live anytime via <strong>Menu</strong> or <strong>⌘K</strong>.
+          </p>
+        </header>
+        <div id="launcher-grid" class="launcher-grid" role="group" aria-label="Workspace Modes"></div>
+        <footer class="launcher-footer mono-num">
+          <span>PLANET EDEN (ZIG/WASM + THREE.JS)</span>
+          <span class="dot-sep"></span>
+          <span>AI PORTALS (477 3D WORLDS · 6DoF)</span>
+          <span class="dot-sep"></span>
+          <span>HYDRA WEBGL SYNTH</span>
+          <span class="dot-sep"></span>
+          <span>OFFLINE ENGINE</span>
+        </footer>
+      </div>
+    </section>
+
+    <!-- Meta Quest 3 Direct-to-VR 1-Tap Launch & Cross-Portal Handoff Overlay (Auto-shown on ?quest3=1, zero blur) -->
+    <section id="quest3-vr-overlay" class="q3-overlay hidden" role="dialog" aria-modal="true" aria-label="Meta Quest 3 Direct VR Launch">
+      <div class="q3-card">
+        <div id="q3-eyebrow" class="q3-eyebrow mono-num">META QUEST 3 · SNAPDRAGON XR2 GEN 2 · ZERO-LOSS HIGH FIDELITY</div>
+        <h2 class="q3-title"><span id="q3-title-text">EDEN <span class="brand-slash">//</span> HYDRA</span> <span id="q3-pill" class="q3-pill mono-num">90Hz · 1.15× HDR</span></h2>
+        <p id="q3-sub" class="q3-sub">Planet Eden, 477 AI Portals, the 3D Portal Gun &amp; the Rust WASM Voxel Multi-Tool are loaded at full visual fidelity (supersampled center + ACES HDR + cached 1024px shadows). Pull trigger below to enter 90Hz stereo 6DoF WebXR.</p>
+        <div class="q3-specs mono-num">
+          <span>1.15× SUPERSAMPLED</span>
+          <span>FFR 0.85</span>
+          <span>ACES HDR VR</span>
+          <span>1024px SHADOWS</span>
+          <span>384px TWIN RT</span>
+          <span>8-SLOT PORTAL + VOXEL</span>
+        </div>
+        <div class="q3-actions">
+          <button type="button" id="btn-q3-enter-vr" class="q3-btn is-primary">🥽 ENTER PLANET EDEN VR (1.15× HDR · 90Hz · 6DoF)</button>
+          <button type="button" id="btn-q3-enter-portals-vr" class="q3-btn is-portals">🌀 ENTER 477 AI PORTALS VR (ENDLESS PORTAL GUN HOPPING)</button>
+          <button type="button" id="btn-q3-enter-ar" class="q3-btn is-ar">◎ MIXED REALITY (COLOR PASSTHROUGH AR)</button>
+        </div>
+        <div class="q3-foot">
+          <button type="button" id="btn-q3-continue-2d" class="q3-link-btn">▶ Continue in 2D Panel</button>
+          <button type="button" id="btn-q3-settings" class="q3-link-btn">⚙ Quest 3 Settings</button>
+        </div>
+        <div id="q3-vr-status" class="q3-status mono-num">Ready · R-Trigger fires Portal Gun · R-Grip modulates / Portal B · Walk straight through portals!</div>
+      </div>
+    </section>
+
+    <!-- Non-blocking Toast Stack -->
+    <div id="toast-stack" aria-live="polite"></div>
+
+    <!-- Startup Loading Veil (shown only while booting a chosen workspace mode) -->
+    <div id="boot-veil" class="boot-done">
+      <div class="boot-inner">
+        <div class="boot-title">EDEN // HYDRA</div>
+        <div id="boot-status" class="boot-status mono-num">Initializing WASM biosphere &amp; WebGL synth...</div>
+      </div>
+    </div>
+  </div>
+
+</body>
+</html>

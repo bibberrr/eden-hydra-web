@@ -1,0 +1,12 @@
+{
+  "name": "EDEN // HYDRA — WebGPU Living-World Engine",
+  "short_name": "EDEN // HYDRA",
+  "description": "A Three.js + WebGPU rebuild of the EDEN // HYDRA living-world engine: procedural Planet Eden, 477 portal seeds, a TSL visual instrument and a generative synth.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#04090b",
+  "theme_color": "#061318",
+  "icons": [
+    { "src": "./favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}
