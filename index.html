@@ -12,8 +12,8 @@
     />
     <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
     <link rel="manifest" href="./manifest.webmanifest" />
-    <script type="module" crossorigin src="./assets/index-CJV8I_Bn.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-BwFguJIx.css">
+    <script type="module" crossorigin src="./assets/index-Cvu9kF0y.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-DLsUoyrC.css">
   </head>
   <body>
     <div id="app" data-mode="boot" data-pointer-locked="false">
@@ -35,9 +35,65 @@
           <span id="backend-chip" class="status-chip" title="Active renderer backend"><i class="dot"></i><span id="backend-label">initializing</span></span>
           <span id="fps-chip" class="status-chip mono" title="Smoothed frames per second"><span id="fps-value">--</span>&nbsp;FPS</span>
           <button id="btn-quality" class="ghost-btn small-btn" type="button" title="Cycle render resolution: Balanced → Ultra → Performance">Quality&nbsp;<span id="quality-label">Balanced</span></button>
+          <button id="btn-studio" class="ghost-btn small-btn" type="button" title="Open the native Full Studio command deck (Ctrl+K)">Full Studio <span class="kbd">Ctrl K</span></button>
           <button id="btn-menu" class="ghost-btn small-btn" type="button">Menu <span class="kbd">Esc</span></button>
         </div>
       </header>
+
+      <div id="studio-palette" class="studio-palette hidden" role="dialog" aria-modal="true" aria-labelledby="studio-palette-title">
+        <div class="studio-palette-card glass-panel">
+          <div class="studio-palette-head">
+            <span class="eyebrow">FULL STUDIO // NATIVE WEBGPU COMMAND DECK</span>
+            <button id="studio-close" class="ghost-btn small-btn" type="button" aria-label="Close Full Studio">Close ×</button>
+          </div>
+          <h2 id="studio-palette-title">One stage. Every legacy power, rebuilt.</h2>
+          <p class="studio-palette-lede">Every tool below runs natively in Three.js r187 + WebGPU/TSL on the same living planet — no iframe, no legacy runtime.</p>
+          <div id="studio-actions" class="studio-actions">
+            <button type="button" class="studio-action" data-studio-action="explorer"><span>01</span><strong>FPS Explorer</strong><small>8-slot exosuit · orb · grapple · scanner · crystal · visor · portal gun · voxel</small></button>
+            <button type="button" class="studio-action" data-studio-action="atlas"><span>02</span><strong>Portal Atlas</strong><small>477 native procedural seeds · search · instant travel</small></button>
+            <button type="button" class="studio-action" data-studio-action="visuals"><span>03</span><strong>Visual Lab</strong><small>6 fullscreen TSL graphs · pointer + audio reactive</small></button>
+            <button type="button" class="studio-action" data-studio-action="vj"><span>04</span><strong>VJ Rig</strong><small>Dual native TSL decks · crossfader · 8 FX pads</small></button>
+            <button type="button" class="studio-action" data-studio-action="synth"><span>05</span><strong>Planet Synth</strong><small>Generative Web Audio instrument · live oscilloscope</small></button>
+            <button type="button" class="studio-action" data-studio-action="cinema"><span>06</span><strong>Cinema 3D</strong><small>Four-shot native WebGPU auto director · take control</small></button>
+            <button type="button" class="studio-action" data-studio-action="codelab"><span>07</span><strong>Live Code Lab</strong><small>Native TSL performance scripts · examples · reference</small></button>
+            <button type="button" class="studio-action" data-studio-action="quality"><span>08</span><strong>Cycle quality</strong><small>Balanced → Ultra → Performance without leaving the stage</small></button>
+          </div>
+          <div class="studio-palette-foot"><span><kbd>Ctrl</kbd> + <kbd>K</kbd> toggles this deck</span><span><kbd>Esc</kbd> closes</span></div>
+        </div>
+      </div>
+
+      <div id="code-lab" class="code-lab hidden" role="dialog" aria-modal="true" aria-labelledby="code-lab-title">
+        <div class="code-lab-card glass-panel">
+          <div class="code-lab-head">
+            <div>
+              <span class="eyebrow">LIVE CODE LAB // NATIVE TSL PERFORMANCE SCRIPTS</span>
+              <h2 id="code-lab-title">Write the stage.</h2>
+            </div>
+            <button id="code-lab-close" class="ghost-btn small-btn" type="button">Close ×</button>
+          </div>
+          <div class="code-lab-grid">
+            <aside class="code-lab-side">
+              <span class="tele-label">EXAMPLES</span>
+              <div id="code-examples" class="code-examples"></div>
+              <span class="tele-label">QUICK REFERENCE</span>
+              <div id="code-reference" class="code-reference"></div>
+              <span class="tele-label">QUICK SLOTS</span>
+              <div id="code-slots" class="code-slots"></div>
+            </aside>
+            <section class="code-lab-editor">
+              <div class="code-lab-toolbar"><span>PATCH.NATIVE</span><span id="code-run-summary" class="mono">READY</span></div>
+              <textarea id="code-source" class="code-source" spellcheck="false" autocapitalize="off" aria-label="Native code patch"></textarea>
+              <div class="code-lab-actions">
+                <button id="code-run" class="btn btn-primary" type="button">▶ Run patch</button>
+                <button id="code-save" class="ghost-btn small-btn" type="button">Save slot</button>
+                <button id="code-export" class="ghost-btn small-btn" type="button">Copy JSON share</button>
+              </div>
+              <div id="code-log" class="code-log" role="status" aria-live="polite"></div>
+            </section>
+          </div>
+          <p class="code-lab-foot">One statement per line — <code>eden.visual.preset(2)</code>, <code>vj.rig.deck("A", 4)</code>, <code>synth.bpm(110)</code>. Edits compile straight into the native WebGPU stage.</p>
+        </div>
+      </div>
 
       <!-- 00 — LAUNCHER -->
       <section id="screen-home" class="screen screen-home" aria-label="Choose a workspace">
@@ -323,9 +379,10 @@
           <h1>Resonance<br /><span class="slash">engine</span></h1>
           <p>A generative ambient score tuned to the biosphere. Warm poly-pads, glassy arpeggios and a deep sub drift forever without repeating. Hit play — the planet pulses with the signal.</p>
           <div class="synth-now"><span class="tele-label">NOW TUNED TO</span><strong id="synth-now-world">Planet Eden</strong></div>
+          <button id="modular-toggle" class="btn btn-ghost modular-toggle" type="button">Open Native Modular Synth →</button>
         </div>
 
-        <section class="glass-panel synth-deck" aria-label="Synth controls">
+        <section id="synth-deck" class="glass-panel synth-deck" aria-label="Synth controls">
           <div class="synth-deck-head">
             <div><span class="panel-kicker">LIVE ENGINE</span><span id="synth-state" class="synth-state mono">IDLE</span></div>
             <button id="synth-toggle" class="btn btn-primary" type="button">▶ Start signal</button>
@@ -338,6 +395,29 @@
           </div>
           <canvas id="synth-scope" class="synth-scope" width="820" height="96" aria-label="Live synth waveform"></canvas>
           <div class="synth-deck-foot"><span id="synth-status">IDLE — PRESS START SIGNAL</span><span>100% generated in your browser · Web Audio API</span></div>
+        </section>
+
+        <section id="native-modular" class="native-modular glass-panel hidden" aria-label="Native modular Planet Synth">
+          <header class="mod-head">
+            <div>
+              <span class="eyebrow">NATIVE MODULAR PLANET SYNTH // 6 LAYERS · 16 STEPS · 8 MACROS</span>
+              <h2>Write the groove. Bend the planet.</h2>
+            </div>
+            <div class="mod-head-actions">
+              <button id="mod-toggle" class="btn btn-primary" type="button">▶ Start modular</button>
+              <button id="modular-close" class="ghost-btn small-btn" type="button">← Ambient deck</button>
+            </div>
+          </header>
+          <div class="mod-body">
+            <div id="mod-grid" class="mod-grid" aria-label="16-step sequencer"></div>
+            <aside class="mod-side">
+              <div class="mod-field slider-row"><label for="mod-bpm">BPM <output id="mod-bpm-out">96</output></label><input id="mod-bpm" type="range" min="40" max="200" value="96" /></div>
+              <div class="mod-field"><label for="mod-scale" class="tele-label">SCALE</label><select id="mod-scale"><option value="dorian">Dorian</option><option value="phrygian">Phrygian</option><option value="lydian">Lydian</option><option value="hirajoshi">Hirajoshi</option></select></div>
+              <div><span class="tele-label">MACROS</span><div id="mod-macros" class="mod-macros"></div></div>
+              <div><span class="tele-label">SNAPSHOTS 01–08</span><div id="mod-snaps" class="mod-snaps"></div></div>
+            </aside>
+          </div>
+          <div class="mod-foot"><span id="mod-status" class="mono">IDLE — PRESS START MODULAR</span><span>Native Web Audio graph · 6 voices · envelope · filter · reverb · delay</span></div>
         </section>
       </section>
 

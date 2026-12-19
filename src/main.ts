@@ -10,7 +10,17 @@ import { OrbitalScene } from './core/OrbitalScene';
 import { PlanetScene, type CinemaShot, type ExplorerInput } from './core/PlanetScene';
 import { VisualLab, VISUAL_PRESETS } from './core/VisualLab';
 import { NativeVJ, VJ_PRESETS, VJ_FX } from './core/NativeVJ';
+import { NativeCodeLab, type NativeCodeHost } from './core/NativeCodeLab';
 import { SynthEngine, SYNTH_MODES, SYNTH_PATCHES, type SynthModeId } from './audio/SynthEngine';
+import {
+  NativeModularSynth,
+  MODULAR_LAYERS,
+  MODULAR_MACROS,
+  MODULAR_LAYER_IDS,
+  MODULAR_SNAPSHOT_COUNT,
+  type ModularLayerId,
+  type ModularModeId,
+} from './audio/NativeModularSynth';
 import { EDEN_WORLD, makeTheme, type WorldTheme } from './core/themes';
 import { NativeVoxelSystem } from './core/NativeVoxel';
 import {
@@ -123,6 +133,7 @@ class EdenApp {
   private visual!: VisualLab;
   private vj!: NativeVJ;
   private synth!: SynthEngine;
+  private modular!: NativeModularSynth;
 
   private orbitalPipeline!: { pipeline: THREE.RenderPipeline; bloomPass: any };
   private planetPipeline!: { pipeline: THREE.RenderPipeline; bloomPass: any };
@@ -138,6 +149,10 @@ class EdenApp {
   private detailWorld: AtlasWorld | null = null;
 
   private mode: Mode = 'boot';
+  private studioPaletteOpen = false;
+  private codeLab!: NativeCodeLab;
+  private codeLabOpen = false;
+  private codeLabSlot = 0;
   private ready = false;
   private currentWorld: AtlasWorld = EDEN_WORLD;
   private currentTheme: WorldTheme = makeTheme(EDEN_WORLD);
@@ -165,6 +180,7 @@ class EdenApp {
   private cinemaPaused = false;
   private visualPresetIndex = 0;
   private vjActive = false;
+  private modularActive = false;
   private synthPatchIndex = 0;
 
   // v8 native exosuit tools — rebuilt on the shared WebGPU stage.
@@ -237,6 +253,9 @@ class EdenApp {
     this.synth.onPlayingChange = (playing) => this.handleSynthPlayingChange(playing);
     this.synth.setBpm(72);
     this.synth.setVolume(0.55);
+    this.modular = new NativeModularSynth();
+    this.modular.onPlayingChange = (playing) => this.handleModularPlayingChange(playing);
+    this.codeLab = new NativeCodeLab(this.makeCodeLabHost());
 
     this.setBoot(74, 'LOADING THE 477-WORLD ATLAS…');
     await nextFrame();
@@ -257,6 +276,8 @@ class EdenApp {
 
     this.buildUi();
     this.bindEvents();
+    this.buildCodeLabUi();
+    this.buildModularUi();
     this.applyInitialSliderFills();
     this.resize();
     this.applyBackendUi();
@@ -594,6 +615,54 @@ class EdenApp {
     byId('btn-home').addEventListener('click', () => this.goHome());
     byId('btn-menu').addEventListener('click', () => this.goHome());
     byId('btn-quality').addEventListener('click', () => this.cycleQuality());
+    byId('btn-studio').addEventListener('click', () => this.openStudioPalette());
+    byId('studio-close').addEventListener('click', () => this.closeStudioPalette());
+    byId('studio-palette').addEventListener('click', (e) => {
+      if (e.target === byId('studio-palette')) this.closeStudioPalette();
+    });
+    byId('studio-actions').addEventListener('click', (e) => {
+      const action = (e.target as HTMLElement).closest<HTMLElement>('[data-studio-action]');
+      if (action?.dataset.studioAction) this.runStudioAction(action.dataset.studioAction);
+    });
+    byId('code-lab-close').addEventListener('click', () => this.closeNativeCodeLab());
+    byId('code-lab').addEventListener('click', (e) => {
+      if (e.target === byId('code-lab')) this.closeNativeCodeLab();
+    });
+    byId('code-run').addEventListener('click', () => this.runNativeCodeLab());
+    byId('code-save').addEventListener('click', () => this.saveNativeCodeSlot());
+    byId('code-export').addEventListener('click', () => {
+      const json = this.codeLab.serialize();
+      void navigator.clipboard?.writeText(json).then(
+        () => this.showToast('Code Lab JSON copied to clipboard.'),
+        () => this.showToast('Clipboard unavailable — select the code and copy manually.'),
+      );
+    });
+    byId('code-examples').addEventListener('click', (e) => {
+      const button = (e.target as HTMLElement).closest<HTMLButtonElement>('.code-example');
+      if (!button || button.dataset.example === undefined) return;
+      const example = this.codeLab.getExamples()[Number(button.dataset.example)];
+      if (example) {
+        byId<HTMLTextAreaElement>('code-source').value = example.source;
+        byId<HTMLTextAreaElement>('code-source').focus();
+        byId('code-run-summary').textContent = example.name.toUpperCase();
+      }
+    });
+    byId('code-reference').addEventListener('click', (e) => {
+      const item = (e.target as HTMLElement).closest<HTMLElement>('.code-ref');
+      if (!item?.dataset.signature) return;
+      const area = byId<HTMLTextAreaElement>('code-source');
+      area.value = `${area.value.trimEnd()}\n${item.dataset.signature}\n`;
+      area.focus();
+      area.setSelectionRange(area.value.length, area.value.length);
+    });
+    byId('code-slots').addEventListener('click', (e) => {
+      const button = (e.target as HTMLElement).closest<HTMLButtonElement>('.code-slot');
+      if (!button || button.dataset.slot === undefined) return;
+      this.codeLabSlot = Number(button.dataset.slot);
+      byId<HTMLTextAreaElement>('code-source').value = this.codeLab.loadSlot(this.codeLabSlot);
+      this.refreshCodeLabSlots();
+      byId('code-run-summary').textContent = `SLOT ${this.codeLabSlot + 1} LOADED`;
+    });
 
     byId('exp-enter-btn').addEventListener('click', () => this.requestExplorerLock());
     byId('exp-atlas-btn').addEventListener('click', () => this.openAtlas());
@@ -809,6 +878,25 @@ class EdenApp {
 
   private handleKeyDown(e: KeyboardEvent): void {
     if (!this.ready) return;
+    if (this.codeLabOpen) {
+      if (e.code === 'Escape') {
+        e.preventDefault();
+        this.closeNativeCodeLab();
+      }
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.code === 'KeyK') {
+      e.preventDefault();
+      this.toggleStudioPalette();
+      return;
+    }
+    if (this.studioPaletteOpen) {
+      if (e.code === 'Escape') {
+        e.preventDefault();
+        this.closeStudioPalette();
+      }
+      return;
+    }
     const target = e.target as HTMLElement | null;
     if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) {
       if (e.code === 'Escape') (target as HTMLElement).blur();
@@ -913,6 +1001,7 @@ class EdenApp {
   private enterScreen(mode: Exclude<Mode, 'boot'>): void {
     const prev = this.mode;
     if ((prev === 'synth' || prev === 'visuals') && mode !== prev) this.stopSynthIfPlaying();
+    if (prev === 'synth' && mode !== 'synth' && this.modular.isPlaying) this.modular.stop();
     if (prev === 'explorer' && mode !== 'explorer') this.releasePointerLock();
     this.mode = mode;
     this.app.dataset.mode = mode;
@@ -1005,8 +1094,10 @@ class EdenApp {
   }
 
   private goHome(): void {
+    this.closeStudioPalette();
     this.closeAtlasDetail(false);
     this.stopSynthIfPlaying();
+    if (this.modular.isPlaying) this.modular.stop();
     this.clearNativeToolEffects();
     this.releasePointerLock();
     this.enterScreen('home');
@@ -1016,6 +1107,447 @@ class EdenApp {
     byId('exp-start').classList.remove('hidden');
     this.refreshHomeStatus();
     this.setHash('');
+  }
+
+  private buildModularUi(): void {
+    const grid = byId('mod-grid');
+    grid.replaceChildren();
+    for (const layer of MODULAR_LAYERS) {
+      const row = document.createElement('div');
+      row.className = 'mod-row';
+      row.dataset.layer = layer.id;
+      const title = document.createElement('strong');
+      title.textContent = layer.name;
+      const mute = document.createElement('button');
+      mute.type = 'button';
+      mute.className = 'mod-mini mod-mute';
+      mute.dataset.modMute = layer.id;
+      mute.textContent = 'M';
+      mute.title = `Mute ${layer.name}`;
+      const solo = document.createElement('button');
+      solo.type = 'button';
+      solo.className = 'mod-mini mod-solo';
+      solo.dataset.modSolo = layer.id;
+      solo.textContent = 'S';
+      solo.title = `Solo ${layer.name}`;
+      row.append(title, mute, solo);
+      for (let step = 0; step < 16; step++) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'mod-step';
+        button.dataset.modLayer = layer.id;
+        button.dataset.modStep = String(step);
+        button.textContent = String(step + 1).padStart(2, '0');
+        button.title = `${layer.name} · step ${step + 1}`;
+        row.appendChild(button);
+      }
+      const gain = document.createElement('input');
+      gain.type = 'range';
+      gain.className = 'mod-gain';
+      gain.min = '0';
+      gain.max = '100';
+      gain.value = String(Math.round(this.modular.getGain(layer.id) * 100));
+      gain.dataset.modGain = layer.id;
+      gain.title = `${layer.name} gain`;
+      row.appendChild(gain);
+      grid.appendChild(row);
+    }
+    grid.addEventListener('click', (e) => {
+      const target = e.target as HTMLElement;
+      const step = target.closest<HTMLButtonElement>('.mod-step');
+      if (step?.dataset.modLayer) {
+        const layer = step.dataset.modLayer as ModularLayerId;
+        const on = this.modular.toggleStep(layer, Number(step.dataset.modStep));
+        step.classList.toggle('on', on);
+        return;
+      }
+      const mute = target.closest<HTMLButtonElement>('.mod-mute');
+      if (mute?.dataset.modMute) {
+        const layer = mute.dataset.modMute as ModularLayerId;
+        this.modular.setMuted(layer, !this.modular.isMuted(layer));
+        this.refreshModularUi();
+        return;
+      }
+      const solo = target.closest<HTMLButtonElement>('.mod-solo');
+      if (solo?.dataset.modSolo) {
+        const layer = solo.dataset.modSolo as ModularLayerId;
+        this.modular.setSolo(this.modular.getSolo() === layer ? null : layer);
+        this.refreshModularUi();
+      }
+    });
+    grid.addEventListener('input', (e) => {
+      const target = e.target as HTMLInputElement;
+      if (target.classList.contains('mod-gain') && target.dataset.modGain) {
+        this.modular.setGain(target.dataset.modGain as ModularLayerId, Number(target.value) / 100);
+      }
+    });
+
+    const macros = byId('mod-macros');
+    macros.replaceChildren();
+    for (let i = 0; i < MODULAR_MACROS.length; i++) {
+      const label = document.createElement('label');
+      label.className = 'mod-macro';
+      const name = document.createElement('span');
+      name.textContent = MODULAR_MACROS[i];
+      const input = document.createElement('input');
+      input.type = 'range';
+      input.min = '0';
+      input.max = '100';
+      input.dataset.modMacro = String(i);
+      input.value = String(Math.round(this.modular.getMacro(i) * 100));
+      label.append(name, input);
+      macros.appendChild(label);
+    }
+    macros.addEventListener('input', (e) => {
+      const input = e.target as HTMLInputElement;
+      if (input.dataset.modMacro !== undefined) {
+        this.modular.setMacro(Number(input.dataset.modMacro), Number(input.value) / 100);
+      }
+    });
+
+    const snaps = byId('mod-snaps');
+    snaps.replaceChildren();
+    for (let i = 0; i < MODULAR_SNAPSHOT_COUNT; i++) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'mod-snap';
+      button.dataset.modSnap = String(i);
+      button.textContent = `S${i + 1}`;
+      button.title = 'Click to load or save · Shift+click to overwrite';
+      snaps.appendChild(button);
+    }
+    snaps.addEventListener('click', (e) => {
+      const button = (e.target as HTMLElement).closest<HTMLButtonElement>('.mod-snap');
+      if (!button || button.dataset.modSnap === undefined) return;
+      const index = Number(button.dataset.modSnap);
+      if (e.shiftKey || !this.modular.hasSnapshot(index)) {
+        this.modular.saveSnapshot(index);
+        this.showToast(`Modular snapshot ${index + 1} saved.`);
+      } else {
+        this.modular.loadSnapshot(index);
+        this.showToast(`Modular snapshot ${index + 1} loaded.`);
+      }
+      this.refreshModularUi();
+    });
+
+    byId('modular-toggle').addEventListener('click', () => this.setModularActive(true));
+    byId('modular-close').addEventListener('click', () => this.setModularActive(false));
+    byId('mod-toggle').addEventListener('click', () => void this.toggleModularSynth());
+    const bpm = byId<HTMLInputElement>('mod-bpm');
+    bpm.addEventListener('input', () => {
+      this.updateRangeFill(bpm);
+      byId('mod-bpm-out').textContent = bpm.value;
+      this.modular.setBpm(Number(bpm.value));
+    });
+    const scale = byId<HTMLSelectElement>('mod-scale');
+    scale.addEventListener('change', () => {
+      this.modular.setMode(scale.value as ModularModeId);
+      this.refreshModularUi();
+    });
+    this.refreshModularUi();
+  }
+
+  private refreshModularUi(): void {
+    const pattern = this.modular.getPattern();
+    byId('mod-grid').querySelectorAll<HTMLElement>('.mod-step').forEach((button) => {
+      const layer = (button.dataset.modLayer ?? 'sub') as ModularLayerId;
+      const li = MODULAR_LAYER_IDS.indexOf(layer);
+      const step = Number(button.dataset.modStep ?? 0);
+      button.classList.toggle('on', Boolean(pattern[li]?.[step]));
+    });
+    byId('mod-grid').querySelectorAll<HTMLInputElement>('.mod-gain').forEach((input) => {
+      if (input.dataset.modGain) input.value = String(Math.round(this.modular.getGain(input.dataset.modGain as ModularLayerId) * 100));
+    });
+    byId('mod-grid').querySelectorAll<HTMLElement>('.mod-mute').forEach((button) => {
+      if (button.dataset.modMute) button.classList.toggle('active', this.modular.isMuted(button.dataset.modMute as ModularLayerId));
+    });
+    byId('mod-grid').querySelectorAll<HTMLElement>('.mod-solo').forEach((button) => {
+      if (button.dataset.modSolo) button.classList.toggle('active', this.modular.getSolo() === button.dataset.modSolo);
+    });
+    const bpm = byId<HTMLInputElement>('mod-bpm');
+    bpm.value = String(this.modular.getBpm());
+    this.updateRangeFill(bpm);
+    byId('mod-bpm-out').textContent = String(this.modular.getBpm());
+    byId<HTMLSelectElement>('mod-scale').value = this.modular.getMode();
+    byId('mod-macros').querySelectorAll<HTMLInputElement>('input').forEach((input) => {
+      input.value = String(Math.round(this.modular.getMacro(Number(input.dataset.modMacro)) * 100));
+    });
+    byId('mod-snaps').querySelectorAll<HTMLElement>('.mod-snap').forEach((button, index) => {
+      button.classList.toggle('filled', this.modular.hasSnapshot(index));
+      button.textContent = `S${index + 1}${this.modular.hasSnapshot(index) ? ' ●' : ' ·'}`;
+    });
+    byId('mod-status').textContent = this.modular.isPlaying
+      ? `PLAYING — 6 LAYERS · ${this.modular.getBpm()} BPM · ${this.modular.getMode().toUpperCase()}`
+      : 'IDLE — PRESS START MODULAR';
+    byId<HTMLButtonElement>('mod-toggle').textContent = this.modular.isPlaying ? '■ Stop modular' : '▶ Start modular';
+    byId('mod-toggle').classList.toggle('is-playing', this.modular.isPlaying);
+  }
+
+  private setModularActive(active: boolean): void {
+    if (this.modularActive === active) {
+      if (active) this.refreshModularUi();
+      return;
+    }
+    if (active && this.synth.isPlaying) this.synth.stop();
+    if (!active && this.modular.isPlaying) this.modular.stop();
+    this.modularActive = active;
+    byId('screen-synth').classList.toggle('modular', active);
+    byId('native-modular').classList.toggle('hidden', !active);
+    byId('modular-toggle').textContent = active ? '← Ambient deck' : 'Open Native Modular Synth →';
+    if (active) this.refreshModularUi();
+    else {
+      this.refreshSynthUi();
+      this.updateSynthStatusLabel();
+    }
+  }
+
+  private async toggleModularSynth(): Promise<void> {
+    try {
+      await this.modular.toggle();
+    } catch (err) {
+      console.warn('[EDEN] Modular synth failed to start', err);
+      this.showToast('Modular audio could not start — check autoplay / audio permissions.');
+    }
+    this.refreshModularUi();
+  }
+
+  private handleModularPlayingChange(playing: boolean): void {
+    const screen = byId('screen-synth');
+    screen.classList.toggle('is-live', playing || this.synth.isPlaying);
+    if (this.modularActive) {
+      this.refreshModularUi();
+      if (playing) this.showToast('Native Modular Synth online — 6 layers, 16 steps, 8 macros.');
+    }
+  }
+
+  private makeCodeLabHost(): NativeCodeHost {
+    return {
+      setVisualPreset: (index) => this.selectVisualPreset(index, true),
+      setVisualHue: (deg) => this.visual.setHue(deg),
+      setVisualSpeed: (v01) => this.visual.setSpeed(v01),
+      setVjActive: (active) => {
+        if (active && this.mode !== 'visuals') this.openVisuals();
+        if (this.vjActive !== active) this.setVjActive(active);
+      },
+      setVjDeck: (deck, index) => {
+        this.vj.setDeckPreset(deck, index);
+        this.refreshVjUi();
+      },
+      setVjCrossfade: (v) => {
+        const input = byId<HTMLInputElement>('vj-crossfade');
+        input.value = String(Math.round(v * 100));
+        this.updateRangeFill(input);
+        byId('vj-crossfade-out').textContent = `${Math.round(v * 100)}%`;
+        this.vj.setCrossfade(v);
+      },
+      setVjHue: (deg) => {
+        const input = byId<HTMLInputElement>('vj-hue');
+        const shown = ((deg + 180) % 360) - 180;
+        input.value = String(Math.round(shown));
+        this.updateRangeFill(input);
+        byId('vj-hue-out').textContent = `${Math.round(shown)}°`;
+        this.vj.setHue(deg);
+      },
+      setVjSpeed: (v) => {
+        const input = byId<HTMLInputElement>('vj-speed');
+        const shown = Math.round(Math.min(100, Math.max(0, ((v - 0.15) / 3.85) * 100)));
+        input.value = String(shown);
+        this.updateRangeFill(input);
+        byId('vj-speed-out').textContent = String(shown);
+        this.vj.setSpeed(v);
+      },
+      pulseVjFx: (index) => this.pulseVjFx(index),
+      selectTool: (index) => this.selectNativeTool(index),
+      setVisor: (on) => {
+        this.visorOn = on;
+        this.app.dataset.visor = on ? 'on' : 'off';
+        this.refreshNativeToolUi();
+      },
+      setPortalGunMode: (index) => {
+        this.portalGunMode = index;
+        this.refreshNativeToolUi();
+      },
+      setQuality: (id) => this.setQualityById(id),
+      setSynthBpm: (bpm) => {
+        const input = byId<HTMLInputElement>('synth-bpm');
+        input.value = String(bpm);
+        this.updateRangeFill(input);
+        byId('synth-bpm-out').textContent = String(bpm);
+        this.synth.setBpm(bpm);
+      },
+      setSynthVolume: (v01) => {
+        const input = byId<HTMLInputElement>('synth-level');
+        const shown = Math.round(v01 * 100);
+        input.value = String(shown);
+        this.updateRangeFill(input);
+        byId('synth-level-out').textContent = String(shown);
+        this.synth.setVolume(v01);
+      },
+      setSynthPatch: (index) => {
+        this.synthPatchIndex = index;
+        this.synth.setPatch(index);
+        byId('synth-patches').querySelectorAll<HTMLButtonElement>('.patch-btn').forEach((b, i) => b.classList.toggle('active', i === index));
+        this.updateSynthStatusLabel();
+      },
+      setSynthMode: (mode) => {
+        byId<HTMLSelectElement>('synth-scale').value = mode;
+        this.synth.setMode(mode);
+        this.updateSynthStatusLabel();
+      },
+      nextWorld: () => this.openGateTravel(),
+      travelWorld: (id) => {
+        const world = this.worldById.get(id);
+        if (!world) {
+          this.showToast(`Unknown world id: ${id}`);
+          return;
+        }
+        if (this.mode === 'explorer') void this.travelToWorld(world, { inPlace: true, fromKey: true });
+        else this.openExplorer(world);
+      },
+      toast: (message) => this.showToast(message),
+    };
+  }
+
+  private buildCodeLabUi(): void {
+    const examplesHost = byId('code-examples');
+    examplesHost.replaceChildren();
+    this.codeLab.getExamples().forEach((example, index) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'code-example';
+      button.dataset.example = String(index);
+      button.textContent = example.name;
+      examplesHost.appendChild(button);
+    });
+    const referenceHost = byId('code-reference');
+    referenceHost.replaceChildren();
+    this.codeLab.getReference().forEach((item) => {
+      const row = document.createElement('div');
+      row.className = 'code-ref';
+      row.dataset.signature = item.signature;
+      row.title = 'Click to append this command to the editor';
+      const code = document.createElement('code');
+      code.textContent = item.signature;
+      const description = document.createElement('small');
+      description.textContent = item.description;
+      row.append(code, description);
+      referenceHost.appendChild(row);
+    });
+    byId('code-source').textContent = this.codeLab.getSource() || this.codeLab.getExamples()[0]?.source || '';
+    this.refreshCodeLabSlots();
+  }
+
+  private refreshCodeLabSlots(): void {
+    const host = byId('code-slots');
+    host.replaceChildren();
+    const slots = this.codeLab.getSlots();
+    for (let i = 0; i < slots.length; i++) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = `code-slot${i === this.codeLabSlot ? ' active' : ''}`;
+      button.dataset.slot = String(i);
+      button.textContent = `S${i + 1}${slots[i]?.trim() ? ' ●' : ' ·'}`;
+      button.title = slots[i]?.trim() ? `Load saved slot ${i + 1}` : `Slot ${i + 1} is empty`;
+      host.appendChild(button);
+    }
+  }
+
+  private openNativeCodeLab(): void {
+    this.closeStudioPalette();
+    this.releasePointerLock();
+    this.codeLabOpen = true;
+    byId('code-lab').classList.remove('hidden');
+    this.refreshCodeLabSlots();
+    const area = byId<HTMLTextAreaElement>('code-source');
+    if (!area.value.trim()) area.textContent = this.codeLab.getExamples()[0]?.source ?? '';
+    area.focus();
+  }
+
+  private closeNativeCodeLab(): void {
+    this.codeLabOpen = false;
+    byId('code-lab').classList.add('hidden');
+  }
+
+  private renderCodeLabLog(result: ReturnType<NativeCodeLab['run']>): void {
+    const host = byId('code-log');
+    host.replaceChildren();
+    if (result.messages.length === 0) {
+      const line = document.createElement('div');
+      line.className = 'code-log-line info';
+      line.textContent = 'No statements yet — write a command or load an example.';
+      host.appendChild(line);
+      return;
+    }
+    for (const message of result.messages) {
+      const line = document.createElement('div');
+      line.className = `code-log-line ${message.level}`;
+      line.textContent = `${message.level === 'error' ? '✕' : message.level === 'info' ? 'ℹ' : '✓'} ${message.line ? `L${message.line} ` : ''}${message.text}`;
+      host.appendChild(line);
+    }
+  }
+
+  private runNativeCodeLab(): void {
+    const source = byId<HTMLTextAreaElement>('code-source').value;
+    const result = this.codeLab.run(source);
+    this.renderCodeLabLog(result);
+    byId('code-run-summary').textContent = result.ok ? `${result.commands} COMMANDS APPLIED` : 'ERRORS — NOTHING APPLIED';
+    this.showToast(result.ok ? `Native Code Lab executed ${result.commands} command${result.commands === 1 ? '' : 's'}.` : 'Code Lab compile error — patch not applied.');
+  }
+
+  private saveNativeCodeSlot(): void {
+    this.codeLab.saveSlot(this.codeLabSlot, byId<HTMLTextAreaElement>('code-source').value);
+    this.refreshCodeLabSlots();
+    byId('code-run-summary').textContent = `SAVED SLOT ${this.codeLabSlot + 1}`;
+    this.showToast(`Code Lab slot ${this.codeLabSlot + 1} saved in this browser.`);
+  }
+
+  private openStudioPalette(): void {
+    this.studioPaletteOpen = true;
+    byId('studio-palette').classList.remove('hidden');
+    byId('studio-close').focus({ preventScroll: true });
+  }
+
+  private closeStudioPalette(): void {
+    this.studioPaletteOpen = false;
+    byId('studio-palette').classList.add('hidden');
+  }
+
+  private toggleStudioPalette(): void {
+    if (this.studioPaletteOpen) this.closeStudioPalette();
+    else this.openStudioPalette();
+  }
+
+  private runStudioAction(action: string): void {
+    this.closeStudioPalette();
+    switch (action) {
+      case 'explorer':
+        this.openExplorer(this.currentWorld);
+        break;
+      case 'atlas':
+        this.openAtlas();
+        break;
+      case 'visuals':
+        this.openVisuals();
+        break;
+      case 'vj':
+        this.openVisuals();
+        this.setVjActive(true);
+        break;
+      case 'synth':
+        this.openSynth();
+        break;
+      case 'cinema':
+        this.openCinema();
+        break;
+      case 'codelab':
+        this.openNativeCodeLab();
+        break;
+      case 'quality':
+        this.cycleQuality();
+        break;
+      default:
+        break;
+    }
   }
 
   private refreshHomeStatus(): void {
@@ -1096,6 +1628,7 @@ class EdenApp {
 
   private openSynth(): void {
     this.enterScreen('synth');
+    this.setModularActive(false);
     this.refreshSynthUi();
     this.handleSynthPlayingChange(this.synth.isPlaying);
     this.setHash('synth');
@@ -1726,9 +2259,10 @@ class EdenApp {
     }
     ctx.restore();
 
-    const data = this.synth.getWaveform();
+    const modularScope = this.modularActive || this.modular.isPlaying;
+    const data = modularScope ? this.modular.getWaveform() : this.synth.getWaveform();
     const n = data.length;
-    const playing = this.synth.isPlaying || this.synth.getLevel() > 0.004;
+    const playing = modularScope ? this.modular.isPlaying : this.synth.isPlaying || this.synth.getLevel() > 0.004;
     let peak = 0;
     for (let i = 0; i < n; i++) peak = Math.max(peak, Math.abs(data[i]));
     const gain = playing ? Math.min(2.8, 0.6 / Math.max(0.04, peak)) : 1;
@@ -1794,6 +2328,20 @@ class EdenApp {
     this.applyQuality();
     this.qualityLabelUpdate();
     this.showToast(`Render quality → ${QUALITIES[this.qualityIndex].label}`);
+  }
+
+  private setQualityById(id: 'balanced' | 'ultra' | 'performance'): void {
+    const index = QUALITIES.findIndex((q) => q.id === id);
+    if (index < 0) return;
+    this.qualityIndex = index;
+    try {
+      localStorage.setItem('eden_hydra_quality_v7', QUALITIES[index].id);
+    } catch {
+      /* ignore */
+    }
+    this.applyQuality();
+    this.qualityLabelUpdate();
+    this.showToast(`Render quality → ${QUALITIES[index].label}`);
   }
 
   private qualityLabelUpdate(): void {
@@ -1863,7 +2411,10 @@ class EdenApp {
       this.fpsAccum = 0;
     }
 
-    const audioLevel = this.synth ? this.synth.updateLevel(dt) : 0;
+    const ambientLevel = this.synth ? this.synth.updateLevel(dt) : 0;
+    const modularBands = this.modular.getBands();
+    const audioLevel = Math.max(ambientLevel, modularBands.level);
+    const bandsActive = modularBands.level > 0.004;
 
     switch (this.mode) {
       case 'home':
@@ -1886,18 +2437,16 @@ class EdenApp {
       }
       case 'visuals': {
         if (this.vjActive) {
-          const level = this.synth.isPlaying ? audioLevel : 0;
-          this.vj.setAudio({
-            bass: Math.min(1, level * 1.3),
-            mid: level * 0.85,
-            high: level * 0.55,
-            kick: Math.pow(level, 2.2),
-            level,
-          });
+          const level = this.synth.isPlaying || this.modular.isPlaying ? audioLevel : 0;
+          this.vj.setAudio(
+            bandsActive
+              ? modularBands
+              : { bass: Math.min(1, level * 1.3), mid: level * 0.85, high: level * 0.55, kick: Math.pow(level, 2.2), level },
+          );
           this.vj.update(dt, time);
           this.vjPipeline.pipeline.render();
         } else {
-          this.visual.setAudioLevel(this.synth.isPlaying ? audioLevel : 0);
+          this.visual.setAudioLevel(this.synth.isPlaying || this.modular.isPlaying ? audioLevel : 0);
           this.visual.update(dt, time);
           this.visualPipeline.pipeline.render();
         }
