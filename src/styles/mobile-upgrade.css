@@ -239,6 +239,28 @@
   background: rgba(242, 169, 59, 0.24);
 }
 
+.pfb-btn-targets {
+  border-color: rgba(244, 63, 94, 0.48);
+  background: rgba(244, 63, 94, 0.14);
+  color: #ffc2cc;
+}
+
+.pfb-btn-targets:hover {
+  border-color: rgba(251, 113, 133, 0.82);
+  background: rgba(244, 63, 94, 0.25);
+}
+
+.pfb-btn-restore {
+  border-color: rgba(52, 211, 153, 0.46);
+  background: rgba(52, 211, 153, 0.12);
+  color: #c2ffea;
+}
+
+.pfb-btn-restore:hover {
+  border-color: rgba(110, 231, 183, 0.8);
+  background: rgba(52, 211, 153, 0.22);
+}
+
 .pfb-dot {
   width: 7px;
   height: 7px;
@@ -393,7 +415,23 @@
 
 .mobile-action-utility {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  justify-content: flex-end;
+  gap: 6px;
+  pointer-events: auto;
+}
+
+.mobile-action-main {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.mobile-action-combat {
+  display: flex;
+  align-items: center;
   justify-content: flex-end;
   gap: 6px;
   pointer-events: auto;
@@ -426,7 +464,7 @@
   box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
-  transition: transform 0.08s ease, background-color 0.12s ease, border-color 0.12s ease;
+  transition: transform 0.08s ease, background-color 0.12s ease, border-color 0.12s ease, box-shadow 0.14s ease, color 0.12s ease;
 }
 
 .m-btn.is-pressed,
@@ -439,6 +477,7 @@
 .m-btn-util {
   min-width: 48px;
   min-height: 48px;
+  padding: 0 7px;
   font-size: 9.5px;
   border-radius: 12px;
   background: rgba(7, 12, 20, 0.72);
@@ -452,6 +491,29 @@
 .m-btn-v {
   border-color: rgba(167, 139, 250, 0.48);
   color: #d4c4ff;
+}
+
+.m-btn-arsenal {
+  min-width: 72px;
+  min-height: 48px;
+  padding: 0 9px;
+  border-radius: 12px;
+  border-color: rgba(249, 115, 22, 0.5);
+  background: rgba(28, 12, 10, 0.78);
+  color: #ffd0b0;
+  font-size: 9.5px;
+  letter-spacing: 0.06em;
+}
+
+.m-btn-r {
+  min-width: 48px;
+  min-height: 48px;
+  padding: 0;
+  border-radius: 12px;
+  border-color: rgba(244, 63, 94, 0.48);
+  background: rgba(22, 10, 16, 0.78);
+  color: #ffb8c8;
+  font-size: 12px;
 }
 
 .m-btn-act {
@@ -487,6 +549,58 @@
   border-color: rgba(52, 211, 153, 0.8);
   background: rgba(52, 211, 153, 0.24);
   color: #c2ffe4;
+}
+
+/* ── Destroy Arsenal active crimson-amber accent ─────────────────────────── */
+.mobile-fps-hud.is-arsenal-active .mobile-look-zone.is-looking {
+  background: radial-gradient(circle at 80% 60%, rgba(244, 63, 94, 0.07), transparent 60%);
+}
+
+.mobile-fps-hud.is-arsenal-active .mobile-joystick.is-active {
+  border-color: rgba(249, 115, 22, 0.78);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.52), 0 0 22px rgba(244, 63, 94, 0.26);
+}
+
+.mobile-fps-hud.is-arsenal-active .m-btn-arsenal,
+.m-btn-arsenal.is-active {
+  border-color: rgba(251, 146, 60, 0.96);
+  background: linear-gradient(135deg, rgba(225, 29, 72, 0.52), rgba(234, 88, 12, 0.44));
+  color: #fff3e6;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.5), 0 0 18px rgba(244, 63, 94, 0.45), inset 0 0 10px rgba(251, 191, 36, 0.24);
+}
+
+.mobile-fps-hud.is-arsenal-active .m-btn-r {
+  border-color: rgba(251, 146, 60, 0.85);
+  background: rgba(127, 29, 29, 0.55);
+  color: #ffe8d6;
+  box-shadow: 0 8px 18px rgba(0, 0, 0, 0.48), 0 0 14px rgba(249, 115, 22, 0.3);
+}
+
+.mobile-fps-hud.is-arsenal-active .m-btn-act {
+  border-color: rgba(251, 113, 133, 0.94);
+  background: radial-gradient(circle at 35% 30%, rgba(251, 146, 60, 0.46), rgba(159, 18, 57, 0.9));
+  color: #fff5ec;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.56), 0 0 22px rgba(244, 63, 94, 0.46);
+}
+
+.mobile-fps-hud.is-arsenal-active .m-btn-act.is-pressed,
+.mobile-fps-hud.is-arsenal-active .m-btn-act:active {
+  background: radial-gradient(circle at 35% 30%, rgba(253, 224, 71, 0.55), rgba(225, 29, 72, 0.92));
+  border-color: #fde047;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.56), 0 0 28px rgba(249, 115, 22, 0.65);
+}
+
+.mobile-fps-hud.is-arsenal-active .m-btn-alt {
+  border-color: rgba(251, 191, 36, 0.88);
+  background: radial-gradient(circle at 35% 30%, rgba(249, 115, 22, 0.36), rgba(80, 22, 12, 0.9));
+  color: #ffedd5;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.5), 0 0 16px rgba(249, 115, 22, 0.32);
+}
+
+.mobile-fps-hud.is-arsenal-active .m-btn-alt.is-pressed,
+.mobile-fps-hud.is-arsenal-active .m-btn-alt:active {
+  background: radial-gradient(circle at 35% 30%, rgba(253, 224, 71, 0.48), rgba(194, 65, 12, 0.92));
+  border-color: #fde68a;
 }
 
 /* ── Live Studio Mobile Code Toolbar ─────────────────────────────────────── */
@@ -698,12 +812,14 @@
   .portals-fps-bar {
     top: max(76px, calc(var(--safe-top) + 74px));
     padding: 4px 5px;
-    gap: 4px;
+    gap: 3px;
   }
 
   .pfb-btn {
-    padding: 5px 9px;
-    font-size: 10px;
+    min-height: 36px;
+    padding: 4px 8px;
+    font-size: 9.5px;
+    gap: 3px;
   }
 
   .mobile-joystick {
@@ -724,10 +840,33 @@
   .mobile-action-cluster {
     right: max(10px, calc(var(--safe-right) + 8px));
     bottom: max(76px, calc(var(--safe-bottom) + 68px));
+    gap: 6px;
   }
 
   .mobile-action-utility {
     gap: 4px;
+  }
+
+  .mobile-action-utility .m-btn-util {
+    min-width: 48px;
+    min-height: 48px;
+    padding: 0 5px;
+    font-size: 9px;
+  }
+
+  .mobile-action-main {
+    gap: 6px;
+  }
+
+  .mobile-action-combat {
+    gap: 5px;
+  }
+
+  .m-btn-arsenal {
+    min-width: 68px;
+    min-height: 48px;
+    padding: 0 7px;
+    font-size: 9px;
   }
 
   /* Responsive full-sheet AI Portals Gallery modal */
@@ -841,13 +980,54 @@
     gap: 5px;
   }
 
+  .mobile-action-utility {
+    gap: 4px;
+  }
+
+  .mobile-action-utility .m-btn-util {
+    min-width: 48px;
+    min-height: 48px;
+    padding: 0 6px;
+    font-size: 9px;
+  }
+
+  .mobile-action-main {
+    flex-direction: row;
+    align-items: flex-end;
+    gap: 6px;
+  }
+
+  .mobile-action-combat {
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 5px;
+  }
+
+  .m-btn-arsenal {
+    min-width: 68px;
+    min-height: 48px;
+    padding: 0 7px;
+    font-size: 9px;
+  }
+
+  .m-btn-r {
+    min-width: 48px;
+    min-height: 48px;
+  }
+
+  .mobile-action-primary-grid {
+    grid-template-columns: repeat(2, 54px);
+    gap: 5px;
+  }
+
   .m-btn-act {
     min-width: 54px;
     min-height: 54px;
   }
 
   .m-btn-alt,
-  .m-btn-jump {
+  .m-btn-jump,
+  .m-btn-fly {
     min-width: 48px;
     min-height: 48px;
   }
@@ -860,6 +1040,7 @@
   .portals-fps-bar {
     top: max(62px, calc(var(--safe-top) + 60px));
     padding: 3px 5px;
+    gap: 4px;
   }
 
   .pfb-btn {

@@ -11,6 +11,8 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@dgreenheck/three-pinata": "^2.0.1",
+    "plinkfx": "^0.3.0",
     "three": "0.187.0"
   },
   "devDependencies": {

@@ -69,6 +69,14 @@ export class MobileTouchFpsHud {
     this.onCycleVisor = options.onCycleVisor ?? null;
     this.onTogglePortalDial = options.onTogglePortalDial ?? null;
     this.onToggleVoxelDial = options.onToggleVoxelDial ?? null;
+    this.onToggleArsenal = options.onToggleArsenal ?? null;
+    this.onToggleWeaponWheel = options.onToggleWeaponWheel ?? null;
+    this.onHoldPrimaryStart = options.onHoldPrimaryStart ?? null;
+    this.onHoldPrimaryEnd = options.onHoldPrimaryEnd ?? null;
+    this.onHoldAltStart = options.onHoldAltStart ?? null;
+    this.onHoldAltEnd = options.onHoldAltEnd ?? null;
+    this.onPopulateTargets = options.onPopulateTargets ?? null;
+    this.onRestoreWorld = options.onRestoreWorld ?? null;
 
     this._visibilityMode = loadSavedVisibilityMode();
     this._visible = false;
@@ -85,6 +93,15 @@ export class MobileTouchFpsHud {
     this._lookPointerId = null;
     this._lookLast = { x: 0, y: 0 };
 
+    // Hold-to-fire pointer state
+    this._primaryHoldPointerId = null;
+    this._primaryHoldActive = false;
+    this._altHoldPointerId = null;
+    this._altHoldActive = false;
+
+    // Arsenal mode visual state
+    this._arsenalActive = false;
+
     // Jump double-tap state
     this._lastJumpTapMs = 0;
 
@@ -96,6 +113,9 @@ export class MobileTouchFpsHud {
     this._joySprintBadge = null;
     this._actionCluster = null;
     this._flyBtn = null;
+    this._actBtn = null;
+    this._altBtn = null;
+    this._arsenalBtn = null;
     this._portalsBar = null;
     this._portalsRailFpsBtn = null;
     this._coarseMq = null;
@@ -183,6 +203,7 @@ export class MobileTouchFpsHud {
     if (!this._mounted) return;
     this._mounted = false;
 
+    this._stopAllHolds();
     this._resetJoystick();
     this._lookPointerId = null;
     this._clearAllTargetsFlyKeys();
@@ -205,6 +226,9 @@ export class MobileTouchFpsHud {
     this._joySprintBadge = null;
     this._actionCluster = null;
     this._flyBtn = null;
+    this._actBtn = null;
+    this._altBtn = null;
+    this._arsenalBtn = null;
     this._portalsBar = null;
     this._portalsRailFpsBtn = null;
     this._coarseMq = null;
@@ -212,18 +236,31 @@ export class MobileTouchFpsHud {
 
   setMode({ visible, isPortals } = {}) {
     const prevPortals = this._isPortals;
+    const prevVisible = this._visible;
     if (typeof visible === 'boolean') {
       this._visible = visible;
     }
     if (typeof isPortals === 'boolean') {
       this._isPortals = isPortals;
     }
-    if (prevPortals !== this._isPortals) {
-      // Prevent stuck movement keys when hopping between Planet Eden and AI Portals
+    if (prevPortals !== this._isPortals || (prevVisible && !this._visible)) {
+      // Prevent stuck movement keys or auto-fire when hopping worlds or hiding HUD
+      this._stopAllHolds();
       this._resetJoystick();
       this._clearAllTargetsFlyKeys();
     }
     this._syncDom();
+  }
+
+  setArsenalActive(active) {
+    const next = !!active;
+    this._arsenalActive = next;
+    this._touchRoot?.classList.toggle('is-arsenal-active', next);
+    if (this._arsenalBtn) {
+      this._arsenalBtn.classList.toggle('is-active', next);
+      this._arsenalBtn.setAttribute('aria-pressed', String(next));
+    }
+    return next;
   }
 
   setVisibilityMode(mode) {
@@ -235,6 +272,7 @@ export class MobileTouchFpsHud {
       // ignore storage errors
     }
     if (!this._shouldShowTouchControls()) {
+      this._stopAllHolds();
       this._resetJoystick();
     }
     this._syncDom();
@@ -284,11 +322,17 @@ export class MobileTouchFpsHud {
         <button type="button" class="m-btn m-btn-util m-btn-v mono-num" data-act="voxel-dial" title="Voxel Multi-Tool Dial (V)" aria-label="Voxel Tool Dial">V</button>
         <button type="button" class="m-btn m-btn-util mono-num" data-act="menu" title="Pause & Travel Menu (Tab)" aria-label="Open Menu">MENU</button>
       </div>
-      <div class="mobile-action-primary-grid">
-        <button type="button" class="m-btn m-btn-fly mono-num" data-act="fly" title="Toggle Walk / Fly (F)" aria-label="Toggle Walk or Fly">FLY</button>
-        <button type="button" class="m-btn m-btn-alt mono-num" data-act="alt" title="Secondary Fire / Grapple / Voxel Erase" aria-label="Secondary Action">ALT</button>
-        <button type="button" class="m-btn m-btn-jump mono-num" data-act="jump" title="Tap: Jump · Double-tap: Walk / Fly" aria-label="Jump or Toggle Fly">JUMP</button>
-        <button type="button" class="m-btn m-btn-act mono-num" data-act="act" title="Primary Fire / Use Active Slot (1–8)" aria-label="Primary Action">ACT</button>
+      <div class="mobile-action-main">
+        <div class="mobile-action-combat">
+          <button type="button" class="m-btn m-btn-arsenal mono-num" data-act="arsenal" title="Toggle Explorer / Destroy Arsenal" aria-label="Toggle Destroy Arsenal" aria-pressed="false">ARSENAL</button>
+          <button type="button" class="m-btn m-btn-r mono-num" data-act="weapon-wheel" title="Weapon Wheel (R)" aria-label="Open Weapon Wheel">R</button>
+        </div>
+        <div class="mobile-action-primary-grid">
+          <button type="button" class="m-btn m-btn-fly mono-num" data-act="fly" title="Toggle Walk / Fly (F)" aria-label="Toggle Walk or Fly">FLY</button>
+          <button type="button" class="m-btn m-btn-alt mono-num" data-act="alt" title="Hold: Secondary Fire / Grapple / Voxel Erase" aria-label="Secondary Action">ALT</button>
+          <button type="button" class="m-btn m-btn-jump mono-num" data-act="jump" title="Tap: Jump · Double-tap: Walk / Fly" aria-label="Jump or Toggle Fly">JUMP</button>
+          <button type="button" class="m-btn m-btn-act mono-num" data-act="act" title="Hold: Primary Fire / Use Active Slot (1–8)" aria-label="Primary Action">ACT</button>
+        </div>
       </div>
     `;
     root.appendChild(cluster);
@@ -302,6 +346,10 @@ export class MobileTouchFpsHud {
     this._joySprintBadge = joyWrap.querySelector('.mobile-joystick-sprint');
     this._actionCluster = cluster;
     this._flyBtn = cluster.querySelector('[data-act="fly"]');
+    this._actBtn = cluster.querySelector('[data-act="act"]');
+    this._altBtn = cluster.querySelector('[data-act="alt"]');
+    this._arsenalBtn = cluster.querySelector('[data-act="arsenal"]');
+    this.setArsenalActive(this._arsenalActive);
   }
 
   _buildPortalsQuickBar() {
@@ -318,6 +366,12 @@ export class MobileTouchFpsHud {
       </button>
       <button type="button" class="pfb-btn pfb-btn-eden mono-num" data-pfb="eden" title="Open &amp; travel through portal to Planet Eden">
         <span class="pfb-ico" aria-hidden="true">✦</span><span class="pfb-lbl">Portal → Eden</span>
+      </button>
+      <button type="button" class="pfb-btn pfb-btn-targets mono-num" data-pfb="targets" title="Spawn living targets and tribes in this AI Portal world">
+        <span class="pfb-ico" aria-hidden="true">☠</span><span class="pfb-lbl">Targets</span>
+      </button>
+      <button type="button" class="pfb-btn pfb-btn-restore mono-num" data-pfb="restore" title="Herstel wereld (reset destruction)">
+        <span class="pfb-ico" aria-hidden="true">↺</span><span class="pfb-lbl">Herstel</span>
       </button>
       <button type="button" class="pfb-btn pfb-btn-mode mono-num" data-pfb="rail-fps" title="Toggle between automatic Rail tour and free FPS mode">
         <span class="pfb-dot" aria-hidden="true"></span><span class="pfb-lbl">Rail / FPS</span>
@@ -430,11 +484,52 @@ export class MobileTouchFpsHud {
     // ── Right Action Cluster ───────────────────────────────────────────────
     this._actionCluster?.querySelectorAll('.m-btn').forEach((btn) => {
       const act = btn.dataset.act;
+      const isHoldBtn = act === 'act' || act === 'alt';
+
       btn.addEventListener(
         'pointerdown',
         (ev) => {
           ev.preventDefault();
           ev.stopPropagation();
+
+          if (act === 'act') {
+            if (this._primaryHoldPointerId !== null) return;
+            this._primaryHoldPointerId = ev.pointerId ?? -1;
+            try {
+              if (ev.pointerId !== undefined) btn.setPointerCapture?.(ev.pointerId);
+            } catch {
+              // ignore capture errors
+            }
+            btn.classList.add('is-pressed');
+            vibrate(8);
+            if (typeof this.onHoldPrimaryStart === 'function') {
+              this._primaryHoldActive = true;
+              this.onHoldPrimaryStart();
+            } else {
+              this._handleActionDown('act');
+            }
+            return;
+          }
+
+          if (act === 'alt') {
+            if (this._altHoldPointerId !== null) return;
+            this._altHoldPointerId = ev.pointerId ?? -1;
+            try {
+              if (ev.pointerId !== undefined) btn.setPointerCapture?.(ev.pointerId);
+            } catch {
+              // ignore capture errors
+            }
+            btn.classList.add('is-pressed');
+            vibrate(8);
+            if (typeof this.onHoldAltStart === 'function') {
+              this._altHoldActive = true;
+              this.onHoldAltStart();
+            } else {
+              this._handleActionDown('alt');
+            }
+            return;
+          }
+
           btn.classList.add('is-pressed');
           vibrate(8);
           this._handleActionDown(act);
@@ -442,7 +537,29 @@ export class MobileTouchFpsHud {
         { signal, passive: false },
       );
 
-      const release = () => {
+      const release = (ev) => {
+        if (act === 'act') {
+          if (
+            this._primaryHoldPointerId !== null &&
+            ev?.pointerId !== undefined &&
+            ev.pointerId !== this._primaryHoldPointerId
+          ) {
+            return;
+          }
+          this._stopPrimaryHold();
+          return;
+        }
+        if (act === 'alt') {
+          if (
+            this._altHoldPointerId !== null &&
+            ev?.pointerId !== undefined &&
+            ev.pointerId !== this._altHoldPointerId
+          ) {
+            return;
+          }
+          this._stopAltHold();
+          return;
+        }
         btn.classList.remove('is-pressed');
         if (act === 'jump') {
           this._handleJumpRelease();
@@ -451,6 +568,9 @@ export class MobileTouchFpsHud {
       btn.addEventListener('pointerup', release, { signal });
       btn.addEventListener('pointercancel', release, { signal });
       btn.addEventListener('pointerleave', release, { signal });
+      if (isHoldBtn) {
+        btn.addEventListener('lostpointercapture', release, { signal });
+      }
     });
 
     // ── AI Portals FPS Quick Bar ───────────────────────────────────────────
@@ -465,13 +585,27 @@ export class MobileTouchFpsHud {
       );
     });
 
-    // Clear stuck keys when tab loses focus
+    // Clear stuck keys and holds when tab loses focus or becomes hidden
     window.addEventListener(
       'blur',
       () => {
+        this._stopAllHolds();
         this._resetJoystick();
         this._lookPointerId = null;
         this._lookZone?.classList.remove('is-looking');
+      },
+      { signal },
+    );
+
+    document.addEventListener(
+      'visibilitychange',
+      () => {
+        if (document.hidden) {
+          this._stopAllHolds();
+          this._resetJoystick();
+          this._lookPointerId = null;
+          this._lookZone?.classList.remove('is-looking');
+        }
       },
       { signal },
     );
@@ -538,6 +672,47 @@ export class MobileTouchFpsHud {
     this.pipeline?.portals?.clearFlyKeys?.();
   }
 
+  _stopPrimaryHold() {
+    const pid = this._primaryHoldPointerId;
+    const wasActive = this._primaryHoldActive;
+    this._primaryHoldPointerId = null;
+    this._primaryHoldActive = false;
+    this._actBtn?.classList.remove('is-pressed');
+    if (pid !== null && pid !== -1 && this._actBtn?.hasPointerCapture?.(pid)) {
+      try {
+        this._actBtn.releasePointerCapture(pid);
+      } catch {
+        // ignore release errors
+      }
+    }
+    if (wasActive) {
+      this.onHoldPrimaryEnd?.();
+    }
+  }
+
+  _stopAltHold() {
+    const pid = this._altHoldPointerId;
+    const wasActive = this._altHoldActive;
+    this._altHoldPointerId = null;
+    this._altHoldActive = false;
+    this._altBtn?.classList.remove('is-pressed');
+    if (pid !== null && pid !== -1 && this._altBtn?.hasPointerCapture?.(pid)) {
+      try {
+        this._altBtn.releasePointerCapture(pid);
+      } catch {
+        // ignore release errors
+      }
+    }
+    if (wasActive) {
+      this.onHoldAltEnd?.();
+    }
+  }
+
+  _stopAllHolds() {
+    this._stopPrimaryHold();
+    this._stopAltHold();
+  }
+
   _handleActionDown(act) {
     const target = this._getActiveTarget();
     const isPortals = this._resolveIsPortals();
@@ -600,6 +775,17 @@ export class MobileTouchFpsHud {
       }
       case 'fly': {
         this._toggleWalkFly();
+        break;
+      }
+      case 'arsenal': {
+        const res = this.onToggleArsenal?.();
+        if (typeof res === 'boolean') {
+          this.setArsenalActive(res);
+        }
+        break;
+      }
+      case 'weapon-wheel': {
+        this.onToggleWeaponWheel?.();
         break;
       }
       case 'visor': {
@@ -693,6 +879,24 @@ export class MobileTouchFpsHud {
         } else {
           portals?.summonEdenPortal?.();
           this.toasts?.show?.('✦ Golden Planet Eden portal opened ahead!', 'ok', 2000);
+        }
+        break;
+      }
+      case 'targets': {
+        if (this.onPopulateTargets) {
+          this.onPopulateTargets();
+        } else if (typeof portals?.populateTargets === 'function') {
+          portals.populateTargets(20);
+          this.toasts?.show?.('☠ Targets spawned!', 'info', 1500);
+        }
+        break;
+      }
+      case 'restore': {
+        if (this.onRestoreWorld) {
+          this.onRestoreWorld();
+        } else if (typeof portals?.restoreWorld === 'function') {
+          portals.restoreWorld();
+          this.toasts?.show?.('↺ Wereld hersteld!', 'ok', 1600);
         }
         break;
       }

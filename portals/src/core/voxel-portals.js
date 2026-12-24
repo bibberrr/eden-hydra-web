@@ -230,6 +230,7 @@ export class VoxelPortalsManager {
     this._lastReactions = 0;
     this._shatteredCount = 0;
     this._shatteredMeshes = [];
+    this._hiddenMeshes = this._shatteredMeshes;
     this._customStamp = null;
 
     // Scratch math objects
@@ -331,6 +332,7 @@ export class VoxelPortalsManager {
       this._clearActiveGeometryOnly();
       this.storage.clearHistory();
       this._shatteredMeshes = [];
+      this._hiddenMeshes = this._shatteredMeshes;
       this._hasLastPlayerPos = false;
     }
 
@@ -804,13 +806,23 @@ export class VoxelPortalsManager {
   }
 
   _restoreShatteredMeshes() {
+    let restored = 0;
     for (const rec of this._shatteredMeshes) {
       if (rec?.bvh && rec.meshId >= 0 && rec.bvh.meshTable?.[rec.meshId]) {
         rec.bvh.meshTable[rec.meshId].hidden = false;
       }
-      if (rec?.mesh) rec.mesh.visible = true;
+      if (rec?.mesh) {
+        rec.mesh.visible = rec.wasVisible !== undefined ? !!rec.wasVisible : true;
+        restored++;
+      }
     }
     this._shatteredMeshes = [];
+    this._hiddenMeshes = this._shatteredMeshes;
+    return restored;
+  }
+
+  restoreShatteredMeshes() {
+    return this._restoreShatteredMeshes();
   }
 
   undo() {
@@ -1161,8 +1173,14 @@ export class VoxelPortalsManager {
   // ---------- 5. UNIVERSAL IN-GAME MESH VOXELIZER & SHATTER DESTRUCTION (ALL 477 WORLDS) ----------
   _doShatter(opts = {}) {
     if (!opts.skipUndo) this.storage.pushUndo(this.captureSnapshot());
-    const hit = this._raycastCombined(28, true);
-    const maxPerHit = this.isQuest3 ? 64 : 96;
+    const hit = opts.hit || this._raycastCombined(Math.max(28, Number(opts.maxDist) || 28), true);
+    const qStr = String(opts.quality || this.engine?.qualitySetting || "auto").toLowerCase();
+    const maxPerHit =
+      this.isQuest3 || qStr === "medium"
+        ? 64
+        : qStr === "low" || qStr === "ultra-low"
+          ? 48
+          : 96;
 
     // Case A: Shatter an active voxel structure directly!
     if (hit.hitType === "voxel" && hit.vol) {
@@ -1217,15 +1235,16 @@ export class VoxelPortalsManager {
       };
     }
 
-    // Case B: Shatter a real 3D mesh from any of the 477 AI Portals worlds!
+    // Case B: Shatter a real 3D mesh of ANY size from any of the 477 AI Portals worlds!
     if ((hit.hitType === "bvh" || hit.hitType === "mesh") && hit.mesh) {
       const mesh = hit.mesh;
       const worldRadius = computeMeshWorldRadius(mesh);
       const isTerrain = isTerrainLikeMesh(mesh, hit.kind || 0);
-      const canHideWhole = !isTerrain && !mesh.isInstancedMesh && worldRadius > 0 && worldRadius <= 18;
+      // Huge cathedrals, pillars, walls, arches, and towers shatter freely; protect ground/terrain unless breakTerrain is explicitly requested.
+      const canHideWhole = !mesh.isInstancedMesh && (!isTerrain || !!opts.breakTerrain) && worldRadius > 0;
       const geo = mesh.geometry;
       const posAttr = geo?.attributes?.position;
-      const gridStep = 0.2;
+      const gridStep = worldRadius > 24 ? 0.35 : 0.2;
       const seenCells = new Set();
       let spawned = 0;
 
@@ -1235,7 +1254,12 @@ export class VoxelPortalsManager {
         const vCount = posAttr.count;
         const stride = Math.max(1, Math.floor(vCount / (maxPerHit * 4)));
         const tmp = this._v4;
-        const maxDistSq = canHideWhole ? 1e9 : 4.0; // Localized 2.0m burst if massive terrain/floor!
+        // Localize vertex sampling on giant structures/terrain around impact point for visceral rubble bursts
+        const maxDistSq = !canHideWhole
+          ? 4.0
+          : worldRadius > 24
+            ? Math.min(225.0, Math.max(16.0, worldRadius * worldRadius * 0.25))
+            : 1e9;
 
         for (let vi = 0; vi < vCount && spawned < maxPerHit; vi += stride) {
           tmp.set(posAttr.getX(vi), posAttr.getY(vi), posAttr.getZ(vi)).applyMatrix4(wm);
@@ -1249,27 +1273,28 @@ export class VoxelPortalsManager {
           seenCells.add(cellKey);
           const qPos = new THREE.Vector3(qx * gridStep, qy * gridStep, qz * gridStep);
           const rgb = sampleMeshRgb(mesh, vi, hit.instanceId ?? -1);
-          this._pushSingleShard(qPos, hit.normal, rgb, 1.15);
+          this._pushSingleShard(qPos, hit.normal, rgb, worldRadius > 18 ? 1.35 : 1.15);
           spawned++;
         }
       }
 
-      // If sparse vertices yielded few localized hits (e.g. big quad floor), fill quantized 0.20m micro-voxels around impact
+      // If sparse vertices yielded few localized hits (e.g. big quad wall/floor), fill micro-voxels around impact
       if (spawned < 28) {
         const baseRgb = sampleMeshRgb(mesh, hit.face?.a ?? 0, hit.instanceId ?? -1);
         this.spawnShards(hit.point, hit.normal, Math.min(maxPerHit - spawned, 48), baseRgb, 1.15);
       }
 
       if (canHideWhole) {
+        const wasVisible = mesh.visible;
         if (hit.bvh && Number.isInteger(hit.meshId) && hit.meshId >= 0) {
           hit.bvh.hideMesh(hit.meshId);
         }
         mesh.visible = false;
-        this._shatteredMeshes.push({ mesh, bvh: hit.bvh || null, meshId: hit.meshId ?? -1 });
+        this._shatteredMeshes.push({ mesh, bvh: hit.bvh || null, meshId: hit.meshId ?? -1, wasVisible });
       }
 
       this._shatteredCount++;
-      this.engine?.fpsRig?.addTrauma?.(0.32);
+      this.engine?.fpsRig?.addTrauma?.(worldRadius > 18 ? 0.42 : 0.32);
       this.audio.play("shatter");
       return {
         mode: "shatter",
@@ -1283,7 +1308,7 @@ export class VoxelPortalsManager {
     }
 
     // Case C: Air fallback — spawn prismatic shatter burst ahead
-    this.spawnShards(hit.point, hit.normal, 42, VOXEL_MATS[9].rgb, 1.0);
+    this.spawnShards(hit.point, hit.normal, Math.min(42, maxPerHit), VOXEL_MATS[9].rgb, 1.0);
     this._shatteredCount++;
     this.audio.play("shatter");
     return {

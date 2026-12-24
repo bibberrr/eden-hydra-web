@@ -36,6 +36,8 @@ const GOD_POWERS = [
   { id: 'volcano', icon: '🌋', label: 'Vulkaan', short: 'Vulkaan', desc: 'Activeer vulkanen en start eruptie', color: '#f87171' },
   { id: 'fire', icon: '🔥', label: 'Bosbrand', short: 'Brand', desc: 'Ontsteek terreinbrand op het oppervlak', color: '#fb7185' },
   { id: 'blessing', icon: '✧', label: 'Zegen', short: 'Zegen', desc: 'Schenk overvloed, flora & grondstoffen', color: '#a78bfa' },
+  { id: 'orbital_nuke', icon: '☢', label: 'Orbital Nuke', short: 'Nuke', desc: 'Klik op de planeet voor een gigantische kernkrater', color: '#ff5c26', apocalypse: true },
+  { id: 'lava_fissure', icon: '🌋', label: 'Lava Fissure', short: 'Spleet', desc: 'Klik om 5 vulkanische lavakraters te openen', color: '#ff3b30', apocalypse: true },
 ];
 
 export const GENESIS_SCENARIOS = [
@@ -678,12 +680,43 @@ export class EdenGenesisController {
               Selecteer een kracht en klik/tap kort op de planeet (&lt;8px). In <strong>Inspect</strong> blijft camera-orbit altijd vrij.
             </div>
             <div class="genesis-powers-grid" id="gen-powers-grid">
-              ${GOD_POWERS.map((pw) => `
+              ${GOD_POWERS.filter((pw) => !pw.apocalypse).map((pw) => `
                 <button type="button" class="genesis-power-card ${pw.id === 'inspect' ? 'is-active' : ''}" data-gen-power="${pw.id}" aria-pressed="${pw.id === 'inspect' ? 'true' : 'false'}">
                   <span class="gp-head"><span class="gp-icon" aria-hidden="true">${pw.icon}</span><span>${escapeHtml(pw.label)}</span></span>
                   <span class="gp-desc">${escapeHtml(pw.desc)}</span>
                 </button>
               `).join('')}
+            </div>
+
+            <div class="genesis-section genesis-apocalypse-section">
+              <div class="genesis-section-title">
+                <span class="genesis-apoc-heading">☠ Apocalypse / Destroy</span>
+                <span class="genesis-apoc-badge">EXODUS</span>
+              </div>
+              <div class="genesis-apocalypse-grid">
+                <button type="button" class="genesis-power-card genesis-apoc-card" data-gen-power="orbital_nuke" aria-pressed="false">
+                  <span class="gp-head"><span class="gp-icon" aria-hidden="true">☢</span><span>Orbital Nuke</span></span>
+                  <span class="gp-desc">Armeer &amp; klik planeet: paddenstoelwolk + krater</span>
+                </button>
+                <button type="button" class="genesis-power-card genesis-apoc-card" data-gen-apoc="meteor-swarm">
+                  <span class="gp-head"><span class="gp-icon" aria-hidden="true">☄</span><span>Meteor Swarm</span></span>
+                  <span class="gp-desc">7 gloeiende meteorieten op willekeurig land</span>
+                </button>
+                <button type="button" class="genesis-power-card genesis-apoc-card" data-gen-power="lava_fissure" aria-pressed="false">
+                  <span class="gp-head"><span class="gp-icon" aria-hidden="true">🌋</span><span>Lava Fissure</span></span>
+                  <span class="gp-desc">Armeer &amp; klik: 5 vulkanische lavakraters</span>
+                </button>
+                <button type="button" class="genesis-power-card genesis-apoc-card" data-gen-apoc="bio-extinction">
+                  <span class="gp-head"><span class="gp-icon" aria-hidden="true">☣</span><span>Bio-Extinction</span></span>
+                  <span class="gp-desc">Schokgolf wist ~80% van leven &amp; jaagt fauna op</span>
+                </button>
+              </div>
+              <button type="button" class="genesis-btn genesis-crack-btn" data-gen-apoc="crack-core">
+                💥 Crack Planet Core
+              </button>
+              <button type="button" class="genesis-btn genesis-restore-btn" data-gen-apoc="restore-world">
+                ↺ Herstel Wereld
+              </button>
             </div>
           </section>
 
@@ -741,11 +774,19 @@ export class EdenGenesisController {
       <!-- Quick God-Powers Palette Bar -->
       <div class="genesis-quickbar is-hidden" id="genesis-quickbar" role="toolbar" aria-label="Snelle God-Powers balk">
         ${GOD_POWERS.map((pw) => `
-          <button type="button" class="genesis-power-chip ${pw.id === 'inspect' ? 'is-active' : ''}" data-gen-power="${pw.id}" title="${escapeHtml(pw.desc)}" aria-pressed="${pw.id === 'inspect' ? 'true' : 'false'}">
+          <button type="button" class="genesis-power-chip ${pw.id === 'inspect' ? 'is-active' : ''} ${pw.apocalypse ? 'is-apoc' : ''}" data-gen-power="${pw.id}" title="${escapeHtml(pw.desc)}" aria-pressed="${pw.id === 'inspect' ? 'true' : 'false'}">
             <span class="gpc-icon" aria-hidden="true">${pw.icon}</span>
             <span>${escapeHtml(pw.short)}</span>
           </button>
         `).join('')}
+        <button type="button" class="genesis-power-chip is-apoc" data-gen-apoc="crack-core" title="Scheur de planeetkern met gloeiende magmabreuken">
+          <span class="gpc-icon" aria-hidden="true">💥</span>
+          <span>Kern</span>
+        </button>
+        <button type="button" class="genesis-power-chip is-restore" data-gen-apoc="restore-world" title="Herstel natuur, gebouwen, kraters en kern">
+          <span class="gpc-icon" aria-hidden="true">↺</span>
+          <span>Herstel</span>
+        </button>
       </div>
 
       <!-- Floating Return-to-Genesis Pill (visible when in FPS Dive) -->
@@ -832,6 +873,11 @@ export class EdenGenesisController {
     // Power selectors (both panel cards & quickbar chips)
     root.querySelectorAll('[data-gen-power]').forEach((btn) => {
       btn.addEventListener('click', () => this.setPower(btn.dataset.genPower), { signal });
+    });
+
+    // Apocalypse / Destroy immediate actions
+    root.querySelectorAll('[data-gen-apoc]').forEach((btn) => {
+      btn.addEventListener('click', () => this._handleApocalypseAction(btn.dataset.genApoc), { signal });
     });
 
     // Prominent FPS Dive button
@@ -1587,10 +1633,119 @@ export class EdenGenesisController {
         this._toast('✧ Wereld gezegend — overvloed & groei!', 'ok', 1900);
         break;
 
+      case 'orbital_nuke': {
+        const pd = this._pipeline?.planetDestruction;
+        if (pd?.orbitalNukeAt) {
+          pd.orbitalNukeAt(hit.worldPt, hit.worldDir);
+        } else {
+          // Graceful fallback without PlanetDestructionEngine
+          const craters = r.terrainUniforms?.uCraters?.value;
+          if (Array.isArray(craters) && craters.length > 0) {
+            const cursor = Number(r.craterCursor ?? 0) % craters.length;
+            craters[cursor]?.set?.(hit.localDir.x, hit.localDir.y, hit.localDir.z, 1);
+            r.craterCursor = (cursor + 1) % craters.length;
+          }
+          r.triggerMeteorImpact?.();
+          r.handleLightningStrike?.({ position: hit.localPt });
+          r.startFire?.(null, 'terrain', hit.localPt.clone());
+          r.visualEffects?.triggerScreenShake?.(1.5, 0.8);
+          r.visualEffects?.triggerLightningFlash?.();
+          this._toast('☢ Orbitale Nuke inslag!', 'warn', 2100);
+        }
+        this._renderTelemetry();
+        break;
+      }
+
+      case 'lava_fissure': {
+        const pd = this._pipeline?.planetDestruction;
+        if (pd?.lavaFissureAt) {
+          pd.lavaFissureAt(hit.worldPt, hit.worldDir);
+        } else {
+          p.setVolcanoes?.(true);
+          if (this._refs.volcanoChk) this._refs.volcanoChk.checked = true;
+          r.triggerVolcanoEruption?.(1.35);
+          r.startFire?.(null, 'terrain', hit.localPt.clone());
+          r.visualEffects?.triggerScreenShake?.(0.9, 0.45);
+          this._toast('🌋 Lavaspleet geopend!', 'warn', 1900);
+        }
+        break;
+      }
+
       default:
         break;
     }
 
+    this._syncHud();
+  }
+
+  _handleApocalypseAction(action) {
+    const p = this._planet;
+    const r = this._renderer;
+    const pd = this._pipeline?.planetDestruction;
+    if (!p) return;
+
+    switch (action) {
+      case 'meteor-swarm':
+        if (pd?.meteorSwarm) {
+          pd.meteorSwarm(7);
+        } else {
+          r?.triggerMeteorImpact?.();
+          p.triggerMeteor?.();
+          p.startFire?.(3);
+          r?.visualEffects?.triggerScreenShake?.(1.1, 0.55);
+          this._toast('☄ Meteorenregen ontketend!', 'warn', 2200);
+        }
+        break;
+
+      case 'bio-extinction':
+        if (pd?.bioExtinctionWave) {
+          pd.bioExtinctionWave();
+        } else {
+          p.startOutbreak?.(5);
+          r?.visualEffects?.triggerSonarPulse?.();
+          r?.visualEffects?.triggerScreenShake?.(1.0, 0.5);
+          this._toast('☣ Bio-Extinctie golf geactiveerd!', 'warn', 2200);
+        }
+        break;
+
+      case 'crack-core':
+        if (pd?.crackPlanetCore) {
+          pd.crackPlanetCore();
+        } else {
+          p.setVolcanoes?.(true);
+          if (this._refs.volcanoChk) this._refs.volcanoChk.checked = true;
+          r?.triggerVolcanoEruption?.(1.8);
+          r?.triggerMeteorImpact?.();
+          r?.visualEffects?.triggerScreenShake?.(1.8, 0.9);
+          r?.visualEffects?.triggerLightningFlash?.();
+          this._toast('💥 Planeetkern gescheurd!', 'warn', 2400);
+        }
+        break;
+
+      case 'restore-world':
+        if (pd?.restoreWorld) {
+          pd.restoreWorld();
+        } else {
+          r?.voxelCrust?.clearAll?.();
+          const craters = r?.terrainUniforms?.uCraters?.value;
+          if (Array.isArray(craters)) {
+            for (const c of craters) c?.set?.(0, 1, 0, 0);
+            r.craterCursor = 0;
+          }
+          if (r?.fires?.entries) {
+            for (const [, f] of r.fires) f?.mesh?.parent?.remove?.(f.mesh);
+            r.fires.clear?.();
+          }
+          this._toast('↺ Wereld hersteld!', 'ok', 2000);
+        }
+        break;
+
+      default:
+        return;
+    }
+
+    this._renderTelemetry();
+    this._renderTribes();
     this._syncHud();
   }
 

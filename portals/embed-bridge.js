@@ -7,6 +7,7 @@ import {
 } from "./src/core/eden-world.js";
 import { createWorldFx as ce } from "./src/core/world-fx.js";
 import { createFpsRig as de } from "./src/core/fps-rig.js";
+import { createPortalsDestructionSystem } from "./src/core/destroy-portals.js";
 import { WORLDS as k, SUITES as z } from "./src/worlds/index.js";
 import { RIDES as ue, COMPANIONS as fe, STYLES as pe } from "./src/extras.js";
 import { byline as H } from "./src/ui/share.js";
@@ -179,8 +180,25 @@ let _rmbGrapple = !1;
 let _eHoldTimer = null;
 let _eGrappled = !1;
 let _cachedHydraCanvas = null;
+let _destroy = null;
+let _arsenalHoldPrimary = !1;
+let _arsenalHoldAlt = !1;
 const J = (e) => {
     if (!t) return;
+    if (_destroy?.isArsenalMode?.() && (e.button === 0 || e.button === 2)) {
+      if (e.button === 2) e.preventDefault();
+      if (document.pointerLockElement === m || !t.freeFly) {
+        const isAlt = e.button === 2;
+        if (isAlt) _arsenalHoldAlt = !0;
+        else _arsenalHoldPrimary = !0;
+        _destroy.fireWeapon(null, { alt: isAlt });
+        return;
+      }
+      if (e.button === 0) {
+        try { m.requestPointerLock?.(); } catch {}
+        return;
+      }
+    }
     if (t.freeFly) {
       const _curSlot = t.getActiveSlot?.() ?? 0;
       const _pgSlot = _curSlot === 6;
@@ -295,6 +313,8 @@ const U = (e) => {
       (r || o) && t.addLookDelta(-r * I, -o * I * ySign));
   },
   B = (e) => {
+    if (e.button === 0) _arsenalHoldPrimary = !1;
+    if (e.button === 2) _arsenalHoldAlt = !1;
     if (_rmbGrapple && (e.button === 2 || e.button === 1)) {
       _rmbGrapple = !1;
       t?.releaseGrapple?.(!0);
@@ -564,6 +584,8 @@ const U = (e) => {
     r && ((t.flyKeys[r] = !1), r === "crouch" && (t.flyKeys.down = !1));
   },
   re = () => {
+    _arsenalHoldPrimary = !1;
+    _arsenalHoldAlt = !1;
     if (((V = !1), (A = -1), !!t))
       for (const e of Object.keys(t.flyKeys)) t.flyKeys[e] = !1;
   };
@@ -687,6 +709,8 @@ function P() {
     edenPortalActive: !!a?.group?.visible,
     spatial: Ee(),
     voxel: t?.getVoxelState?.() ?? null,
+    arsenalMode: !!_destroy?.isArsenalMode?.(),
+    destruction: _destroy ? _destroy.getStats() : null,
     vr: s ? s.getState() : void 0,
   };
 }
@@ -745,6 +769,7 @@ const l = {
   onPortalGunHop: void 0,
   onVrPortalGunFire: void 0,
   onVrVoxelToolFire: void 0,
+  onDestructionStats: void 0,
   getCatalog() {
     return we;
   },
@@ -818,9 +843,30 @@ const l = {
           })),
           y.updateSettings(S),
           (t.inertiaEnabled = S.inertia),
+          (_destroy = createPortalsDestructionSystem({
+            getScene: () => (v && p ? p.scene : t?.cur?.scene),
+            getCamera: () => t?.camera,
+            getRig: () => d,
+            getBvh: () => d?.getBvh?.(),
+            getVoxel: () => t?.voxelPortals,
+            getPhysicsFx: () => t?.physicsFx,
+            getPost: () => t?.post,
+            getAcoustics: () => t?.acoustics,
+            getQuality: () => t?.qualitySetting || "auto",
+            onStats: (st) => {
+              try { l.onDestructionStats?.(st); } catch {}
+            },
+          })),
           (t._desktopHook = {
             preRender(i, n, u, h) {
               const w = b(u || 0.016, 0.001, 0.08);
+              if (_destroy) {
+                if (_destroy.isArsenalMode() && (_arsenalHoldPrimary || _arsenalHoldAlt)) {
+                  const curW = _destroy.getArsenalWeapon();
+                  if (curW?.hold) _destroy.fireWeapon(curW.id, { alt: _arsenalHoldAlt });
+                }
+                _destroy.update(w);
+              }
               if (
                 ((t._desktopInEden = v),
                 t.freeFly && d && ((N += w), N >= 0.068))
@@ -930,6 +976,7 @@ const l = {
             (s?.setHydraCanvas?.(_cachedHydraCanvas),
             t?.setHydraCanvas?.(_cachedHydraCanvas)),
           (t.events.world = (i) => {
+            _destroy?.onWorldChange?.(i?.scene || null);
             F && f && f.world(i);
             const n = S.edenFrequency || "rare",
               u = n === "frequent" ? 0.2 : n === "rare" ? 0.1 : 0;
@@ -1052,10 +1099,21 @@ const l = {
       } catch {}
       p = null;
     }
+    if (_destroy) {
+      try {
+        _destroy.dispose();
+      } catch {}
+      _destroy = null;
+    }
+    _arsenalHoldPrimary = !1;
+    _arsenalHoldAlt = !1;
     ((v = !1), t && (t.dispose(), (t = null)), (L = null));
   },
   async jumpToWorld(e, r) {
-    return t ? t.jumpToWorld(e, r) : !1;
+    if (!t) return !1;
+    const ok = await t.jumpToWorld(e, r);
+    if (ok) _destroy?.onWorldChange?.(t.cur?.scene || null);
+    return ok;
   },
   preloadWorld(e) {
     return t?.preloadWorld ? t.preloadWorld(e) : !1;
@@ -1655,6 +1713,34 @@ const l = {
   },
   getVoxelState() {
     return t?.getVoxelState ? t.getVoxelState() : null;
+  },
+  setArsenalMode(bool) {
+    const on = !!bool;
+    if (!on) {
+      _arsenalHoldPrimary = !1;
+      _arsenalHoldAlt = !1;
+    }
+    const res = _destroy ? _destroy.setArsenalMode(on) : !1;
+    try { l.onWorldChange?.(P()); } catch {}
+    return res;
+  },
+  setArsenalWeapon(indexOrId) {
+    return _destroy ? _destroy.setArsenalWeapon(indexOrId) : null;
+  },
+  setGoreMode(mode) {
+    return _destroy ? _destroy.setGoreMode(mode) : "brutal";
+  },
+  fireArsenalWeapon(weaponId, opts) {
+    return _destroy ? _destroy.fireWeapon(weaponId, opts) : { fired: !1, reason: "not-ready" };
+  },
+  populateTargets(count = 20) {
+    return _destroy ? _destroy.populateTargets(count) : 0;
+  },
+  restoreWorld() {
+    return _destroy ? _destroy.restoreWorld() : { restored: 0 };
+  },
+  getDestructionStats() {
+    return _destroy ? _destroy.getStats() : { kills: 0, destroyed: 0, targetsAlive: 0, fracturedCount: 0 };
   },
   getExosuitDebugInfo() {
     return t?.getExosuitDebugInfo ? t.getExosuitDebugInfo() : null;

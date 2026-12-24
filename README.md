@@ -36,17 +36,46 @@ The launcher opens with a **Quality Tier bar**, **3 prominent Hero cards**, and 
 - **477 AI Portals (`portals/`)**: Three.js r187 `WebGLRenderer` preserving every handcrafted GLSL `ShaderMaterial` / `onBeforeCompile` world intact.
 - **Simulation & Audio**: `public/wasm/planet-eden.wasm` (Zig/WASM biosphere & civilization), `public/wasm/voxel-core.wasm` (Rust/WASM voxel engine), `src/vendor/hydra-audio-core.js` (Hydra synth, GLSL live shader compiler, audio FFT, Web MIDI).
 
+## Crush, Kill, Destroy Upgrade
+
+Everything living can die and everything can break — with a Dual-Loadout **Explorer ↔ Arsenal** toggle (`G`, hotbar button, or mobile `ARSENAL` button) that keeps all 8 Explorer tools intact while adding a full destruction sandbox:
+
+- **8-Weapon Arsenal (`1`–`8` / `R` Radial Wheel)** ([`src/modules/destroy-arsenal.js`](src/modules/destroy-arsenal.js)):
+  1. **Ripper** — Chainsaw Ripper / Gravity Hammer Slam
+  2. **Shotgun** — Auto-Shotgun / Dragon's Breath
+  3. **Minigun** — Rotary Minigun / Explosive Overdrive
+  4. **Railgun** — Hyper Railgun / Piercing Overcharge
+  5. **Rocket** — Rocket Launcher / 6× Cluster Mortar
+  6. **Napalm** — Napalm Flamethrower / Napalm Bomb
+  7. **Plasma** — Plasma Disintegrator / Black-Hole Singularity
+  8. **Mini-Nuke** — Tactical Mini-Nuke (3.5s cooldown) / Orbital Ion-Beam (5s cooldown)
+- **Morphing 3D Exosuit Arm-Cannon**: single dynamic right-arm weapon rig mounted on Planet Eden's `FpsExosuitHostRig` with recoil, spin-up, muzzle glow, and charge animations.
+- **Brutal Gore & Adaptive VFX** ([`src/modules/destroy-vfx.js`](src/modules/destroy-vfx.js), [`src/modules/destroy-audio.js`](src/modules/destroy-audio.js)): blood bursts, gibs, persistent blood/scorch decals, Voronoi mesh fracture, craters, shockwaves, mushroom clouds, and procedural Web Audio SFX (`plinkfx` + custom waveshaper/sub-bass DSP). Configurable in Settings: **`Gore: Brutal / Stylized / Off`**.
+- **Planet Eden Total Destruction & AI Panic** ([`src/modules/planet-destruction.js`](src/modules/planet-destruction.js)): direct WASM organism kill/knockback/panic-flee AI, dead bird/manta masking, firefly dimming, building shatter, flora/resource/crystal destruction, dynamic craters, and lossless 1-click **`↺ Herstel Wereld`**.
+- **Eden Genesis Apocalypse** ([`src/modules/genesis-controller.js`](src/modules/genesis-controller.js)): `Orbital Nuke`, `Meteor Swarm`, `Lava Fissure`, `Bio-Extinction`, **`Crack Planet Core`** (branching magma fissures across the sphere), and **`↺ Herstel`**.
+- **477 AI Portals Rampage** ([`portals/src/core/destroy-portals.js`](portals/src/core/destroy-portals.js), [`portals/src/core/voxel-portals.js`](portals/src/core/voxel-portals.js)): all 8×2 weapons inside every AI Portal world, unlimited architecture/mesh shattering (18m cap removed), **`☠ Targets`** button to spawn living prey/tribes on any world surface, and **`↺ Herstel`**.
+- **Mobile Hold-to-Fire Combat HUD** ([`src/modules/mobile-touch-hud.js`](src/modules/mobile-touch-hud.js), [`src/styles/destroy.css`](src/styles/destroy.css)): `>=48px` `ARSENAL` and `R` buttons, pointer-captured hold-to-fire `ACT`/`ALT`, and compact centered combat counter pill.
+
 ## Key Controls
 
-- `1`–`8`: Exosuit hotbar slots
+- `1`–`8`: Exosuit Explorer tools or Arsenal weapons (context-sensitive)
+- `G`: Toggle Dual-Loadout (`Explorer` ↔ `Arsenal`)
+- `R`: Open 8-weapon Radial Weapon Wheel (in Arsenal mode) / cycle Portal or Voxel variant (in Explorer slots 6/7)
+- `LMB` / `RMB`: Primary Fire (hold-to-fire for automatics) / Secondary Alt-Fire
 - `Q` / `V`: Portal Gun / Voxel Tool radial dials
 - `X`: Cycle tactical visor (`Off` / `NVG` / `Thermal FLIR` / `3D Bio-Sonar`)
 - `F3` / `Shift+F3`: Tracy live frame profiler (shows active `WEBGPU` / `WEBGL2` backend) / BVH wireframe debug
 - `H` / `Ctrl+Shift+H`: Zen clean stage toggle
-- `Ctrl+K`: Command Palette
+- `Ctrl+K`: Command Palette (includes Arsenal, Radial Wheel, Spawn Targets, Crack Core, Restore World)
 - `~`: Runtime Dev Console
 - `Tab`: Mode menu / pause
 - `?webgl=1`: Force Three.js r187 WebGL 2 backend on Planet Eden
+
+## Open-Source Credits
+
+- [`@dgreenheck/three-pinata`](https://github.com/dgreenheck/three-pinata) (MIT) — real-time Voronoi fracture & slicing for destructible meshes
+- [`plinkfx`](https://github.com/maximilianfeix/plinkfx) (MIT / CC0) — procedural Web Audio SFX synthesis presets
+- Three.js r187 `DecalGeometry` — surface blood splatters and blast scorch decals
 
 ## Development & Build
 

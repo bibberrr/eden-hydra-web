@@ -1,0 +1,418 @@
+/* EDEN // HYDRA — Destroy Mode Combat UI (Obsidian-Glass + Crimson/Amber) */
+
+:root {
+  --dst-bg: var(--glass-bg-strong, rgba(7, 11, 17, 0.92));
+  --dst-bg-soft: var(--glass-bg, rgba(11, 14, 22, 0.84));
+  --dst-border: rgba(255, 112, 72, 0.34);
+  --dst-border-strong: rgba(255, 76, 58, 0.62);
+  --dst-crimson: #ff3b30;
+  --dst-amber: var(--accent-amber, #f2a93b);
+  --dst-cyan: var(--accent-cyan, #38d9c0);
+  --dst-text: var(--text-primary, #eef4f8);
+  --dst-muted: rgba(214, 224, 235, 0.68);
+  --dst-shadow: 0 16px 42px rgba(0, 0, 0, 0.62), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+/* ── Destruction Counter Pill ───────────────────────────────────────────── */
+body.destroy-arsenal-active #fps-lock-prompt {
+  display: none !important;
+}
+
+body.destroy-arsenal-active .portals-fps-bar {
+  top: max(92px, calc(var(--safe-top, 0px) + 90px));
+}
+
+body.eden-genesis-mode:not(.fps-explorer-mode) .destroy-counter-pill {
+  display: none !important;
+}
+
+.destroy-counter-pill {
+  position: fixed;
+  top: max(56px, calc(env(safe-area-inset-top) + 52px));
+  left: max(12px, env(safe-area-inset-left));
+  z-index: 460;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: calc(100vw - 24px - env(safe-area-inset-left) - env(safe-area-inset-right));
+  padding: 4px 7px;
+  border-radius: 999px;
+  background: var(--dst-bg);
+  backdrop-filter: blur(16px) saturate(135%);
+  -webkit-backdrop-filter: blur(16px) saturate(135%);
+  border: 1px solid rgba(148, 184, 214, 0.24);
+  box-shadow: var(--dst-shadow);
+  color: var(--dst-text);
+  font: 600 11px/1 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  transition: border-color 180ms ease, box-shadow 180ms ease, opacity 180ms ease;
+}
+
+.destroy-counter-pill.is-arsenal {
+  top: max(52px, calc(env(safe-area-inset-top) + 48px));
+  left: 50%;
+  transform: translateX(-50%);
+  border-color: var(--dst-border-strong);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.65), 0 0 18px rgba(255, 59, 48, 0.22), inset 0 1px 0 rgba(255, 190, 140, 0.14);
+}
+
+/* Hide telemetry extras cleanly when still in Explorer mode to keep HUD minimal */
+.destroy-counter-pill:not(.is-arsenal) .destroy-stats-wrap,
+.destroy-counter-pill:not(.is-arsenal) .destroy-weapon-col,
+.destroy-counter-pill:not(.is-arsenal) .destroy-mini-btn {
+  display: none;
+}
+
+.destroy-loadout-toggle {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 28px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(56, 217, 192, 0.42);
+  background: rgba(56, 217, 192, 0.14);
+  color: #b8fff3;
+  font: 700 10.5px/1 system-ui, -apple-system, sans-serif;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 150ms ease, border-color 150ms ease, transform 120ms ease;
+}
+
+.destroy-counter-pill.is-arsenal .destroy-loadout-toggle {
+  border-color: rgba(255, 76, 58, 0.72);
+  background: linear-gradient(135deg, rgba(255, 59, 48, 0.34), rgba(242, 169, 59, 0.24));
+  color: #fff2e8;
+}
+
+.destroy-loadout-toggle:hover,
+.destroy-mini-btn:hover,
+.destroy-weapon-badge:hover {
+  transform: translateY(-1px);
+}
+
+.destroy-loadout-toggle:focus-visible,
+.destroy-mini-btn:focus-visible,
+.destroy-weapon-badge:focus-visible,
+.destroy-radial-seg:focus-visible {
+  outline: 2px solid var(--dst-amber);
+  outline-offset: 2px;
+}
+
+.destroy-stats-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 4px;
+}
+
+.destroy-stat {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.destroy-stat .ds-lbl {
+  font-size: 9.5px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--dst-muted);
+}
+
+.destroy-stat .ds-val {
+  font-size: 12px;
+  font-weight: 800;
+  color: #ffd5a1;
+}
+
+.destroy-sep {
+  width: 1px;
+  height: 14px;
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.destroy-weapon-col {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 82px;
+}
+
+.destroy-weapon-badge {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--w-color, #ff6b1a) 55%, transparent);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--dst-text);
+  font: 700 10.5px/1.2 system-ui, -apple-system, sans-serif;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.destroy-cooldown-bar {
+  width: 100%;
+  height: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+
+.destroy-cooldown-fill {
+  width: 100%;
+  height: 100%;
+  transform-origin: left center;
+  transform: scaleX(1);
+  background: var(--dst-amber);
+  transition: transform 60ms linear;
+}
+
+.destroy-mini-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 26px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--dst-text);
+  font: 600 10px/1 system-ui, -apple-system, sans-serif;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.destroy-restore-btn {
+  border-color: rgba(242, 169, 59, 0.45);
+  color: #ffe3b0;
+}
+
+.destroy-restore-btn:hover {
+  border-color: var(--dst-amber);
+  background: rgba(242, 169, 59, 0.18);
+}
+
+/* ── Hotbar Arsenal State (#fps-hotbar.is-arsenal) ─────────────────────── */
+#fps-hotbar.is-arsenal {
+  border-color: var(--dst-border-strong);
+  background: rgba(14, 9, 10, 0.88);
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.65), 0 0 22px rgba(255, 59, 48, 0.24);
+}
+
+#fps-hotbar.is-arsenal .fps-slot-btn.active {
+  border-color: #ff6b35;
+  background: linear-gradient(160deg, rgba(255, 59, 48, 0.36), rgba(242, 169, 59, 0.2));
+  box-shadow: 0 0 14px rgba(255, 82, 46, 0.42);
+}
+
+/* ── 8-Segment Radial Weapon Wheel (R) ─────────────────────────────────── */
+.destroy-radial {
+  position: fixed;
+  inset: 0;
+  z-index: 900;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 150ms ease;
+}
+
+.destroy-radial.is-open {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.destroy-radial-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(4, 6, 10, 0.72);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.destroy-radial-ring {
+  --wheel-size: clamp(276px, 46vmin, 396px);
+  --seg-radius: calc(var(--wheel-size) * 0.39);
+  position: relative;
+  width: var(--wheel-size);
+  height: var(--wheel-size);
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(16, 12, 14, 0.96) 0%, rgba(16, 10, 12, 0.8) 62%, rgba(255, 59, 48, 0.16) 100%);
+  border: 1px solid var(--dst-border-strong);
+  box-shadow: 0 24px 68px rgba(0, 0, 0, 0.76), 0 0 36px rgba(255, 59, 48, 0.22);
+  transform: scale(0.92);
+  transition: transform 170ms cubic-bezier(0.2, 0.85, 0.25, 1.12);
+}
+
+.destroy-radial.is-open .destroy-radial-ring {
+  transform: scale(1);
+}
+
+.destroy-radial-center {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 44%;
+  padding: 14px 10px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(10, 8, 12, 0.96) 55%, rgba(10, 8, 12, 0) 100%);
+  transform: translate(-50%, -50%);
+  text-align: center;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.dr-center-icon {
+  font-size: 26px;
+  line-height: 1;
+}
+
+.dr-center-name {
+  font: 800 13px/1.15 system-ui, -apple-system, sans-serif;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--dst-text);
+}
+
+.dr-center-sub {
+  font: 500 10px/1.25 system-ui, -apple-system, sans-serif;
+  color: var(--dst-muted);
+}
+
+.destroy-radial-seg {
+  appearance: none;
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 72px;
+  height: 72px;
+  margin-left: -36px;
+  margin-top: -36px;
+  transform: rotate(var(--seg-angle)) translate(var(--seg-radius)) rotate(calc(-1 * var(--seg-angle)));
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: var(--dst-bg);
+  color: var(--dst-text);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  cursor: pointer;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.55);
+  transition: border-color 140ms ease, background 140ms ease, box-shadow 140ms ease;
+}
+
+.destroy-radial-seg:hover,
+.destroy-radial-seg.is-active {
+  border-color: var(--seg-color, var(--dst-amber));
+  background: color-mix(in srgb, var(--seg-color, #ff6b1a) 24%, rgba(12, 14, 20, 0.94));
+  box-shadow: 0 0 18px color-mix(in srgb, var(--seg-color, #ff6b1a) 55%, transparent);
+}
+
+.dr-seg-key {
+  font: 700 9px/1 ui-monospace, SFMono-Regular, monospace;
+  color: var(--dst-muted);
+}
+
+.dr-seg-icon {
+  font-size: 20px;
+  line-height: 1;
+}
+
+.dr-seg-label {
+  font: 700 9.5px/1 system-ui, -apple-system, sans-serif;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+/* ── Mobile Portrait & Landscape Safe-Area Rules (>=44px touch targets) ─── */
+@media (max-width: 768px) {
+  .destroy-counter-pill {
+    top: max(54px, calc(env(safe-area-inset-top) + 48px));
+    left: max(8px, env(safe-area-inset-left));
+    right: auto;
+    gap: 5px;
+    padding: 4px 6px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .destroy-counter-pill.is-arsenal {
+    left: 50%;
+    transform: translateX(-50%);
+    max-width: calc(100vw - 16px - env(safe-area-inset-left) - env(safe-area-inset-right));
+  }
+
+  .destroy-counter-pill::-webkit-scrollbar {
+    display: none;
+  }
+
+  .destroy-loadout-toggle,
+  .destroy-mini-btn,
+  .destroy-weapon-badge {
+    min-height: 44px;
+    padding: 0 12px;
+    font-size: 11px;
+  }
+
+  .destroy-weapon-col {
+    min-width: 96px;
+  }
+
+  .destroy-radial-ring {
+    --wheel-size: min(90vw, 90vh, 332px);
+  }
+
+  .destroy-radial-seg {
+    width: 58px;
+    height: 58px;
+    margin-left: -29px;
+    margin-top: -29px;
+  }
+
+  .dr-seg-icon {
+    font-size: 17px;
+  }
+
+  .dr-seg-label {
+    font-size: 8.5px;
+  }
+}
+
+@media (max-height: 520px) and (orientation: landscape) {
+  .destroy-counter-pill {
+    top: max(48px, calc(env(safe-area-inset-top) + 46px));
+    padding: 3px 6px;
+    gap: 5px;
+  }
+
+  .destroy-counter-pill.is-arsenal {
+    left: 50%;
+    transform: translateX(-50%);
+  }
+
+  .destroy-loadout-toggle,
+  .destroy-mini-btn,
+  .destroy-weapon-badge {
+    min-height: 30px;
+    padding: 0 9px;
+    font-size: 10px;
+  }
+
+  .destroy-radial-ring {
+    --wheel-size: min(82vh, 320px);
+  }
+}

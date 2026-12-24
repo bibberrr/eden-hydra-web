@@ -1,0 +1,1416 @@
+/**
+ * EDEN // HYDRA — Destroy Mode VFX & Fracture System
+ * WebGPU + WebGL2 compatible (zero raw GLSL ShaderMaterial).
+ * Uses `@dgreenheck/three-pinata` for real-time Voronoi fracture/slice with
+ * jagged shard fallback, `DecalGeometry` for blood/scorch/bullet decals with
+ * oriented quad fallback, and pooled `InstancedMesh` particles/gibs tuned per
+ * adaptive-perf tier.
+ */
+
+import * as THREE from 'three';
+import { DestructibleMesh, FractureOptions, SliceOptions } from '@dgreenheck/three-pinata';
+import { DecalGeometry } from 'three/addons/geometries/DecalGeometry.js';
+
+const PERF_CAPS = Object.freeze({
+  'ultra-low': Object.freeze({
+    gibs: 90,
+    fragments: 24,
+    decals: 16,
+    explosions: 6,
+    smoke: 28,
+    beams: 8,
+    tracers: 16,
+    fires: 10,
+    maxFragPerObj: 5,
+  }),
+  'low-spec': Object.freeze({
+    gibs: 150,
+    fragments: 36,
+    decals: 28,
+    explosions: 8,
+    smoke: 44,
+    beams: 10,
+    tracers: 24,
+    fires: 16,
+    maxFragPerObj: 6,
+  }),
+  balanced: Object.freeze({
+    gibs: 260,
+    fragments: 56,
+    decals: 48,
+    explosions: 12,
+    smoke: 72,
+    beams: 14,
+    tracers: 36,
+    fires: 24,
+    maxFragPerObj: 8,
+  }),
+  high: Object.freeze({
+    gibs: 380,
+    fragments: 84,
+    decals: 76,
+    explosions: 16,
+    smoke: 100,
+    beams: 18,
+    tracers: 48,
+    fires: 34,
+    maxFragPerObj: 10,
+  }),
+  ultra: Object.freeze({
+    gibs: 520,
+    fragments: 112,
+    decals: 110,
+    explosions: 22,
+    smoke: 140,
+    beams: 24,
+    tracers: 64,
+    fires: 44,
+    maxFragPerObj: 12,
+  }),
+  'quest-3': Object.freeze({
+    gibs: 180,
+    fragments: 42,
+    decals: 34,
+    explosions: 10,
+    smoke: 52,
+    beams: 12,
+    tracers: 26,
+    fires: 18,
+    maxFragPerObj: 7,
+  }),
+});
+
+const DEFAULT_DOWN = new THREE.Vector3(0, -1, 0);
+const UP_REF = new THREE.Vector3(0, 1, 0);
+const FWD_REF = new THREE.Vector3(0, 0, 1);
+
+const _tmpV1 = new THREE.Vector3();
+const _tmpV2 = new THREE.Vector3();
+const _tmpV3 = new THREE.Vector3();
+const _tmpQuat = new THREE.Quaternion();
+const _tmpEuler = new THREE.Euler();
+const _tmpMat4 = new THREE.Matrix4();
+const _tmpScale = new THREE.Vector3();
+const _tmpColor = new THREE.Color();
+const _tmpBox = new THREE.Box3();
+const _tmpSize = new THREE.Vector3();
+const _tmpCenter = new THREE.Vector3();
+const _tmpInvMat = new THREE.Matrix4();
+const _tmpHideMat = new THREE.Matrix4().makeScale(0, 0, 0);
+
+const GIB_PALETTES = Object.freeze({
+  flesh: [0x8f0d18, 0xb51220, 0x620810, 0xc72d39],
+  bone: [0xe6dfd0, 0xd4cbb8, 0xf2ece0],
+  wood: [0x6e4726, 0x8a5b32, 0x4f3018, 0xa06f42],
+  stone: [0x6c727a, 0x52575e, 0x848b94, 0x3e4248],
+  metal: [0x8d9aa6, 0x5f6b75, 0xb4c0cc, 0xf59e0b],
+  molten: [0xff6b1a, 0xffae26, 0xd93814, 0x2d1610],
+  spark: [0x5ff7ff, 0xffd166, 0xff8c42, 0xffffff],
+});
+
+function createSplatterCanvasTexture(kind) {
+  if (typeof document === 'undefined') return null;
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  const cx = size * 0.5;
+  const cy = size * 0.5;
+  ctx.clearRect(0, 0, size, size);
+
+  if (kind === 'blood' || kind === 'pool') {
+    const coreGrad = ctx.createRadialGradient(cx, cy, 4, cx, cy, kind === 'pool' ? 54 : 38);
+    coreGrad.addColorStop(0, 'rgba(255,255,255,0.96)');
+    coreGrad.addColorStop(0.55, 'rgba(235,235,235,0.88)');
+    coreGrad.addColorStop(1, 'rgba(200,200,200,0)');
+    ctx.fillStyle = coreGrad;
+    ctx.beginPath();
+    ctx.arc(cx, cy, kind === 'pool' ? 54 : 36, 0, Math.PI * 2);
+    ctx.fill();
+
+    const lobes = kind === 'pool' ? 14 : 22;
+    for (let i = 0; i < lobes; i++) {
+      const a = (i / lobes) * Math.PI * 2 + (Math.random() - 0.5) * 0.4;
+      const dist = (kind === 'pool' ? 20 : 18) + Math.random() * (kind === 'pool' ? 24 : 38);
+      const r = (kind === 'pool' ? 7 : 3) + Math.random() * (kind === 'pool' ? 13 : 9);
+      ctx.fillStyle = `rgba(255,255,255,${0.55 + Math.random() * 0.4})`;
+      ctx.beginPath();
+      ctx.ellipse(cx + Math.cos(a) * dist, cy + Math.sin(a) * dist, r * 1.25, r * 0.85, a, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (kind === 'scorch') {
+    const g = ctx.createRadialGradient(cx, cy, 4, cx, cy, 60);
+    g.addColorStop(0, 'rgba(20,20,20,0.96)');
+    g.addColorStop(0.45, 'rgba(30,28,26,0.78)');
+    g.addColorStop(0.75, 'rgba(40,36,34,0.32)');
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 60, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = 'rgba(18,16,15,0.65)';
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2 + (Math.random() - 0.5) * 0.28;
+      const len = 30 + Math.random() * 28;
+      ctx.lineWidth = 1.5 + Math.random() * 3.5;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a) * 8, cy + Math.sin(a) * 8);
+      ctx.lineTo(cx + Math.cos(a) * len, cy + Math.sin(a) * len);
+      ctx.stroke();
+    }
+  } else if (kind === 'bullet') {
+    const ring = ctx.createRadialGradient(cx, cy, 2, cx, cy, 34);
+    ring.addColorStop(0, 'rgba(12,12,12,1)');
+    ring.addColorStop(0.32, 'rgba(24,24,24,0.95)');
+    ring.addColorStop(0.5, 'rgba(110,110,110,0.62)');
+    ring.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = ring;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 34, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = 'rgba(190,190,190,0.55)';
+    ctx.lineWidth = 1.8;
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2 + Math.random() * 0.4;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a) * 10, cy + Math.sin(a) * 10);
+      ctx.lineTo(cx + Math.cos(a) * (20 + Math.random() * 16), cy + Math.sin(a) * (20 + Math.random() * 16));
+      ctx.stroke();
+    }
+  } else if (kind === 'energy') {
+    const g = ctx.createRadialGradient(cx, cy, 2, cx, cy, 56);
+    g.addColorStop(0, 'rgba(255,255,255,0.98)');
+    g.addColorStop(0.4, 'rgba(255,255,255,0.68)');
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 56, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function getSafeColor(input, fallback) {
+  if (input && input.isColor) return input.clone();
+  try {
+    return new THREE.Color(input ?? fallback);
+  } catch {
+    return new THREE.Color(fallback);
+  }
+}
+
+function makeFallbackMaterial(sourceMat, tintHex, doubleSide = true) {
+  const mat = new THREE.MeshStandardMaterial({
+    color: getSafeColor(tintHex ?? sourceMat?.color, 0x808080),
+    roughness: typeof sourceMat?.roughness === 'number' ? sourceMat.roughness : 0.72,
+    metalness: typeof sourceMat?.metalness === 'number' ? sourceMat.metalness : 0.14,
+    transparent: true,
+    opacity: 1,
+    side: doubleSide ? THREE.DoubleSide : THREE.FrontSide,
+  });
+  return mat;
+}
+
+export class DestroyVfxSystem {
+  /**
+   * @param {object} opts
+   * @param {THREE.Scene} opts.scene
+   * @param {(worldPos: THREE.Vector3) => THREE.Vector3} [opts.getGravityDir]
+   * @param {() => string} [opts.getPerfTier]
+   * @param {THREE.Object3D} [opts.parentGroup]
+   */
+  constructor({ scene, getGravityDir, getPerfTier, parentGroup } = {}) {
+    this.scene = scene || null;
+    this.parent = parentGroup || scene || null;
+    this._getGravityDir = typeof getGravityDir === 'function' ? getGravityDir : () => DEFAULT_DOWN;
+    this._getPerfTier = typeof getPerfTier === 'function' ? getPerfTier : () => 'balanced';
+
+    this._goreMode = 'brutal';
+    this._caps = { ...PERF_CAPS.balanced };
+
+    this.root = new THREE.Group();
+    this.root.name = 'destroy-vfx-root';
+    if (this.parent && typeof this.parent.add === 'function') {
+      this.parent.add(this.root);
+    }
+
+    // Shared procedural textures
+    this._textures = {
+      blood: createSplatterCanvasTexture('blood'),
+      pool: createSplatterCanvasTexture('pool'),
+      scorch: createSplatterCanvasTexture('scorch'),
+      bullet: createSplatterCanvasTexture('bullet'),
+      energy: createSplatterCanvasTexture('energy'),
+    };
+
+    // Shared geometries (disposed on dispose())
+    this._geoms = {
+      gibChunk: new THREE.DodecahedronGeometry(0.14, 0),
+      shard: new THREE.OctahedronGeometry(0.28, 0),
+      sphere: new THREE.SphereGeometry(1, 16, 12),
+      sphereLow: new THREE.SphereGeometry(1, 10, 8),
+      ring: new THREE.RingGeometry(0.76, 1.0, 28),
+      torus: new THREE.TorusGeometry(1.0, 0.085, 10, 32),
+      cylinder: new THREE.CylinderGeometry(1, 1, 1, 10, 1, false),
+      plane: new THREE.PlaneGeometry(1, 1),
+      flame: new THREE.ConeGeometry(0.32, 1.0, 6),
+    };
+
+    // Active dynamic lists
+    this._fragments = [];
+    this._decals = [];
+    this._explosions = [];
+    this._smoke = [];
+    this._tracers = [];
+    this._beams = [];
+    this._singularities = [];
+    this._fires = [];
+
+    // Pooled instanced gibs
+    this._gibs = [];
+    this._gibMesh = null;
+    this._gibCursor = 0;
+
+    // Initial perf setup
+    this.setPerfConfig(this._getPerfTier());
+  }
+
+  _buildGibPool() {
+    if (this._gibMesh) {
+      this.root.remove(this._gibMesh);
+      this._gibMesh.material.dispose();
+      this._gibMesh = null;
+    }
+
+    const cap = this._caps.gibs;
+    const mat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.65,
+      metalness: 0.12,
+    });
+    const inst = new THREE.InstancedMesh(this._geoms.gibChunk, mat, cap);
+    inst.name = 'destroy-gib-pool';
+    inst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    inst.frustumCulled = false;
+
+    this._gibs = new Array(cap);
+    for (let i = 0; i < cap; i++) {
+      inst.setMatrixAt(i, _tmpHideMat);
+      inst.setColorAt(i, _tmpColor.setHex(0xffffff));
+      this._gibs[i] = {
+        active: false,
+        pos: new THREE.Vector3(),
+        vel: new THREE.Vector3(),
+        rot: new THREE.Euler(),
+        angVel: new THREE.Vector3(),
+        baseScale: 1,
+        scaleVec: new THREE.Vector3(1, 1, 1),
+        age: 0,
+        life: 1,
+        gravityScale: 1,
+        glow: false,
+      };
+    }
+    inst.instanceMatrix.needsUpdate = true;
+    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+    this._gibMesh = inst;
+    this._gibCursor = 0;
+    this.root.add(inst);
+  }
+
+  _gravityAt(pos, out) {
+    try {
+      const g = this._getGravityDir(pos);
+      if (g && Number.isFinite(g.x) && Number.isFinite(g.y) && Number.isFinite(g.z)) {
+        out.set(g.x, g.y, g.z);
+        if (out.lengthSq() > 1e-6) return out.normalize();
+      }
+    } catch {
+      // Fallback
+    }
+    return out.copy(DEFAULT_DOWN);
+  }
+
+  setGoreMode(mode) {
+    if (mode === 'brutal' || mode === 'stylized' || mode === 'off') {
+      this._goreMode = mode;
+    }
+  }
+
+  getGoreMode() {
+    return this._goreMode;
+  }
+
+  setPerfConfig(cfg) {
+    const tierId = typeof cfg === 'string' ? cfg : cfg?.id || 'balanced';
+    const next = PERF_CAPS[tierId] || PERF_CAPS.balanced;
+    const prevGibs = this._gibMesh ? this._gibs.length : 0;
+    this._caps = { ...next };
+    if (prevGibs !== this._caps.gibs) {
+      this._buildGibPool();
+    }
+    this._trimList(this._fragments, this._caps.fragments, (it) => this._disposeFragment(it));
+    this._trimList(this._decals, this._caps.decals, (it) => this._disposeDecal(it));
+    this._trimList(this._smoke, this._caps.smoke, (it) => this._removeAndDispose(it.mesh));
+    this._trimList(this._fires, this._caps.fires, (it) => this._removeAndDispose(it.group));
+  }
+
+  _trimList(list, maxLen, disposeFn) {
+    while (list.length > maxLen) {
+      const item = list.shift();
+      if (item) disposeFn(item);
+    }
+  }
+
+  _removeAndDispose(obj) {
+    if (!obj) return;
+    if (obj.parent) obj.parent.remove(obj);
+    if (obj.isMesh) {
+      if (obj.geometry && !this._isSharedGeom(obj.geometry)) obj.geometry.dispose();
+      if (obj.material) {
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (const m of mats) {
+          if (m && typeof m.dispose === 'function') m.dispose();
+        }
+      }
+    } else if (obj.traverse) {
+      obj.traverse((child) => {
+        if (child.isMesh) {
+          if (child.geometry && !this._isSharedGeom(child.geometry)) child.geometry.dispose();
+          if (child.material) {
+            const mats = Array.isArray(child.material) ? child.material : [child.material];
+            for (const m of mats) {
+              if (m && typeof m.dispose === 'function') m.dispose();
+            }
+          }
+        }
+      });
+    }
+  }
+
+  _isSharedGeom(geom) {
+    return Object.values(this._geoms).includes(geom);
+  }
+
+  _disposeFragment(item) {
+    if (!item?.mesh) return;
+    if (item.mesh.parent) item.mesh.parent.remove(item.mesh);
+    if (item.mesh.geometry && !this._isSharedGeom(item.mesh.geometry)) {
+      item.mesh.geometry.dispose();
+    }
+    if (item.materials) {
+      for (const m of item.materials) {
+        if (m && typeof m.dispose === 'function') m.dispose();
+      }
+    }
+  }
+
+  _disposeDecal(item) {
+    if (!item?.mesh) return;
+    if (item.mesh.parent) item.mesh.parent.remove(item.mesh);
+    if (item.mesh.geometry && !this._isSharedGeom(item.mesh.geometry)) {
+      item.mesh.geometry.dispose();
+    }
+    if (item.mesh.material && typeof item.mesh.material.dispose === 'function') {
+      item.mesh.material.dispose();
+    }
+  }
+
+  /**
+   * Real-time Voronoi fracture or planar slice using `@dgreenheck/three-pinata`
+   * with safe jagged shard fallback for non-manifold or instanced geometries.
+   */
+  fractureOrSliceObject(
+    mesh,
+    {
+      mode = 'fracture',
+      fragmentCount = 6,
+      impactWorldPoint = null,
+      sliceNormal = null,
+      innerColor = 0xc96f3a,
+      outerColor = null,
+      impulse = 8,
+      maxFragments = 12,
+    } = {},
+  ) {
+    if (!mesh || !mesh.geometry) return [];
+
+    mesh.updateWorldMatrix?.(true, false);
+    const worldPos = new THREE.Vector3();
+    const worldQuat = new THREE.Quaternion();
+    const worldScale = new THREE.Vector3(1, 1, 1);
+    if (mesh.matrixWorld) {
+      mesh.matrixWorld.decompose(worldPos, worldQuat, worldScale);
+    }
+
+    const srcMat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+    const outerMat = makeFallbackMaterial(srcMat, outerColor ?? srcMat?.color ?? 0x8f8a82, true);
+    const innerMat = makeFallbackMaterial(null, innerColor, true);
+
+    const cappedCount = Math.max(
+      2,
+      Math.min(Math.round(fragmentCount), Math.round(maxFragments), this._caps.maxFragPerObj),
+    );
+
+    const impactCenter = impactWorldPoint
+      ? _tmpCenter.copy(impactWorldPoint).clone()
+      : worldPos.clone();
+
+    let created = [];
+    let usedPinata = false;
+
+    const _posCount = mesh.geometry?.attributes?.position?.count ?? 0;
+    if (_posCount > 0 && _posCount <= 2500) try {
+      const geomClone = mesh.geometry.clone();
+      const destMesh = new DestructibleMesh(geomClone, outerMat, innerMat);
+      destMesh.position.copy(worldPos);
+      destMesh.quaternion.copy(worldQuat);
+      destMesh.scale.copy(worldScale);
+      destMesh.updateMatrixWorld(true);
+
+      if (mode === 'slice') {
+        const normal = (sliceNormal ? new THREE.Vector3().copy(sliceNormal) : new THREE.Vector3(0, 1, 0)).normalize();
+        const pieces = destMesh.sliceWorld(normal, impactCenter, new SliceOptions());
+        if (Array.isArray(pieces) && pieces.length > 0) {
+          created = pieces.filter((p) => p?.geometry?.attributes?.position?.count > 0);
+        }
+      } else {
+        let localImpact = undefined;
+        if (impactWorldPoint) {
+          _tmpInvMat.copy(destMesh.matrixWorld).invert();
+          localImpact = new THREE.Vector3().copy(impactWorldPoint).applyMatrix4(_tmpInvMat);
+        }
+        const opts = new FractureOptions({
+          fractureMethod: 'voronoi',
+          fragmentCount: cappedCount,
+          voronoiOptions: {
+            mode: '3D',
+            impactPoint: localImpact,
+            impactRadius: 2.2,
+          },
+        });
+        const pieces = destMesh.fracture(opts);
+        if (Array.isArray(pieces) && pieces.length > 0) {
+          created = pieces.filter((p) => p?.geometry?.attributes?.position?.count > 0);
+        }
+      }
+
+      if (created.length > 0) {
+        usedPinata = true;
+      }
+      geomClone.dispose();
+    } catch {
+      created = [];
+      usedPinata = false;
+    }
+
+    // Dispose temporary template materials used during DestructibleMesh construction
+    outerMat.dispose();
+    innerMat.dispose();
+
+    // Fallback: jagged octahedral shards fitted to mesh bounding box
+    if (!usedPinata || created.length === 0) {
+      created = this._createShardFallback(mesh, worldPos, worldQuat, worldScale, {
+        count: cappedCount,
+        outerColor: outerColor ?? srcMat?.color ?? 0x8a8279,
+        innerColor,
+      });
+    }
+
+    const spawned = [];
+    for (let i = 0; i < created.length; i++) {
+      const piece = created[i];
+      if (!piece) continue;
+
+      const matOuter = makeFallbackMaterial(srcMat, outerColor ?? srcMat?.color ?? 0x8c877f, true);
+      const matInner = makeFallbackMaterial(null, innerColor, true);
+      const pieceMats = usedPinata ? [matOuter, matInner] : [matOuter];
+      piece.material = usedPinata ? [matOuter, matInner] : matOuter;
+
+      piece.castShadow = false;
+      piece.receiveShadow = false;
+
+      // Compute fragment center in world space (sliced halves share origin until centered)
+      piece.updateMatrixWorld?.(true);
+      let pieceWorld = piece.position.clone();
+      if (mode === 'slice' && usedPinata && piece.geometry) {
+        try {
+          if (!piece.geometry.boundingBox) piece.geometry.computeBoundingBox();
+          if (piece.geometry.boundingBox) {
+            piece.geometry.boundingBox.getCenter(_tmpCenter);
+            pieceWorld.copy(_tmpCenter).applyMatrix4(piece.matrixWorld);
+          }
+        } catch {
+          // Keep piece.position
+        }
+      }
+      const dir = pieceWorld.sub(impactCenter);
+      if (dir.lengthSq() < 1e-4) {
+        dir.set(Math.random() - 0.5, Math.random() * 0.7 + 0.3, Math.random() - 0.5);
+      }
+      dir.normalize();
+      const up = this._gravityAt(piece.position, _tmpV1).clone().negate();
+
+      const vel = dir.multiplyScalar(impulse * (0.55 + Math.random() * 0.75))
+        .addScaledVector(up, impulse * (0.28 + Math.random() * 0.45));
+
+      this.root.add(piece);
+      const entry = {
+        mesh: piece,
+        materials: pieceMats,
+        vel,
+        angVel: new THREE.Vector3(
+          (Math.random() - 0.5) * 9,
+          (Math.random() - 0.5) * 9,
+          (Math.random() - 0.5) * 9,
+        ),
+        age: 0,
+        life: 3.6 + Math.random() * 2.4,
+        bounces: 0,
+      };
+      this._fragments.push(entry);
+      spawned.push(piece);
+    }
+
+    this._trimList(this._fragments, this._caps.fragments, (it) => this._disposeFragment(it));
+    return spawned;
+  }
+
+  _createShardFallback(mesh, worldPos, worldQuat, worldScale, { count, outerColor, innerColor }) {
+    try {
+      if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+      _tmpBox.copy(mesh.geometry.boundingBox || new THREE.Box3(new THREE.Vector3(-0.5, -0.5, -0.5), new THREE.Vector3(0.5, 0.5, 0.5)));
+      _tmpBox.getSize(_tmpSize).multiply(worldScale);
+      _tmpBox.getCenter(_tmpCenter).applyQuaternion(worldQuat).multiply(worldScale).add(worldPos);
+    } catch {
+      _tmpSize.set(1, 1, 1);
+      _tmpCenter.copy(worldPos);
+    }
+
+    const minDim = Math.max(0.22, Math.min(2.6, Math.cbrt(Math.max(0.05, _tmpSize.x * _tmpSize.y * _tmpSize.z))));
+    const out = [];
+    for (let i = 0; i < count; i++) {
+      const useBox = i % 3 === 0;
+      const geom = useBox
+        ? new THREE.BoxGeometry(
+            minDim * (0.28 + Math.random() * 0.35),
+            minDim * (0.22 + Math.random() * 0.42),
+            minDim * (0.24 + Math.random() * 0.36),
+          )
+        : new THREE.OctahedronGeometry(minDim * (0.25 + Math.random() * 0.28), 0);
+
+      const shard = new THREE.Mesh(geom, makeFallbackMaterial(null, i % 2 === 0 ? outerColor : innerColor, true));
+      shard.position.set(
+        _tmpCenter.x + (Math.random() - 0.5) * _tmpSize.x * 0.55,
+        _tmpCenter.y + (Math.random() - 0.5) * _tmpSize.y * 0.55,
+        _tmpCenter.z + (Math.random() - 0.5) * _tmpSize.z * 0.55,
+      );
+      shard.rotation.set(Math.random() * Math.PI, Math.random() * Math.PI, Math.random() * Math.PI);
+      out.push(shard);
+    }
+    return out;
+  }
+
+  /**
+   * Spawns a hit burst honoring current goreMode (`brutal` | `stylized` | `off`).
+   */
+  spawnBloodBurst(pos, normal, { count = 14, power = 10, targetMesh = null, color = 0x8f0d18 } = {}) {
+    if (!pos) return;
+    const n = normal ? _tmpV2.copy(normal).normalize() : UP_REF;
+
+    if (this._goreMode === 'off') {
+      this._spawnSmokePuff(pos, n, { radius: 0.45, color: 0x9aa4ad, opacity: 0.32, life: 0.55, speed: 1.6 });
+      this._spawnSmokePuff(pos, n, { radius: 0.32, color: 0x7b8690, opacity: 0.24, life: 0.45, speed: 2.2 });
+      return;
+    }
+
+    if (this._goreMode === 'stylized') {
+      this.spawnGibs(pos, n, { kind: 'spark', count: Math.max(6, Math.round(count * 0.8)), speed: power * 1.1 });
+      this._spawnSmokePuff(pos, n, { radius: 0.65, color: 0x38e8ff, opacity: 0.42, life: 0.42, speed: 2.8, additive: true });
+      this.spawnDecal('scorch', pos, n, { scale: 0.55, targetMesh, color: 0x2de8ff });
+      return;
+    }
+
+    // brutal
+    this.spawnGibs(pos, n, { kind: 'flesh', count, speed: power });
+    this.spawnGibs(pos, n, { kind: 'bone', count: Math.max(2, Math.floor(count * 0.25)), speed: power * 0.9 });
+    this._spawnSmokePuff(pos, n, { radius: 0.65, color, opacity: 0.55, life: 0.65, speed: 2.1 });
+    this._spawnSmokePuff(pos, n, { radius: 0.9, color: 0x5c070f, opacity: 0.4, life: 0.95, speed: 1.2 });
+    this.spawnDecal('blood', pos, n, { scale: 0.72 + Math.random() * 0.55, targetMesh, color });
+    if (Math.random() < 0.55) {
+      this.spawnDecal('pool', pos, n, { scale: 0.95 + Math.random() * 0.7, targetMesh, color: 0x62050d });
+    }
+  }
+
+  /**
+   * Pooled InstancedMesh gibs / debris chunks.
+   */
+  spawnGibs(pos, normal, { kind = 'flesh', count = 10, speed = 11 } = {}) {
+    if (!pos || !this._gibMesh || this._gibs.length === 0) return;
+    const palette = GIB_PALETTES[kind] || GIB_PALETTES.stone;
+    const n = normal ? _tmpV2.copy(normal).normalize() : UP_REF;
+    const cap = this._gibs.length;
+    const isLight = kind === 'spark' || kind === 'molten';
+
+    for (let i = 0; i < count; i++) {
+      const idx = this._gibCursor;
+      this._gibCursor = (this._gibCursor + 1) % cap;
+      const g = this._gibs[idx];
+
+      g.active = true;
+      g.age = 0;
+      g.life = isLight ? 0.45 + Math.random() * 0.55 : 1.6 + Math.random() * 2.2;
+      g.gravityScale = kind === 'spark' ? 0.35 : kind === 'molten' ? 0.75 : 1.0;
+      g.glow = isLight;
+
+      g.pos.set(
+        pos.x + (Math.random() - 0.5) * 0.28,
+        pos.y + (Math.random() - 0.5) * 0.28,
+        pos.z + (Math.random() - 0.5) * 0.28,
+      );
+
+      const spread = 0.75 + Math.random() * 0.85;
+      g.vel.set(
+        n.x * speed * (0.45 + Math.random() * 0.85) + (Math.random() - 0.5) * speed * spread,
+        n.y * speed * (0.45 + Math.random() * 0.85) + (Math.random() - 0.5) * speed * spread,
+        n.z * speed * (0.45 + Math.random() * 0.85) + (Math.random() - 0.5) * speed * spread,
+      );
+      g.rot.set(Math.random() * Math.PI, Math.random() * Math.PI, Math.random() * Math.PI);
+      g.angVel.set((Math.random() - 0.5) * 14, (Math.random() - 0.5) * 14, (Math.random() - 0.5) * 14);
+
+      const base = kind === 'spark' ? 0.28 + Math.random() * 0.28 : 0.6 + Math.random() * 0.95;
+      g.baseScale = base;
+      if (kind === 'wood') {
+        g.scaleVec.set(base * 0.45, base * 1.9, base * 0.32);
+      } else if (kind === 'bone') {
+        g.scaleVec.set(base * 0.35, base * 1.65, base * 0.35);
+      } else if (kind === 'metal') {
+        g.scaleVec.set(base * 1.3, base * 0.35, base * 0.95);
+      } else {
+        g.scaleVec.set(base, base * (0.7 + Math.random() * 0.6), base * (0.7 + Math.random() * 0.6));
+      }
+
+      const hex = palette[Math.floor(Math.random() * palette.length)];
+      this._gibMesh.setColorAt(idx, _tmpColor.setHex(hex));
+    }
+
+    if (this._gibMesh.instanceColor) this._gibMesh.instanceColor.needsUpdate = true;
+  }
+
+  /**
+   * Projects a blood/pool/scorch/bullet decal using DecalGeometry when targetMesh
+   * is provided, with safe oriented quad fallback.
+   */
+  spawnDecal(kind = 'blood', worldPos, worldNormal, { scale = 0.6, targetMesh = null, color } = {}) {
+    if (!worldPos || this._caps.decals <= 0) return null;
+    if (this._goreMode === 'off' && (kind === 'blood' || kind === 'pool')) return null;
+
+    const n = (worldNormal ? _tmpV2.copy(worldNormal) : UP_REF.clone()).normalize();
+    let texKey = kind;
+    let tint = color;
+    if (kind === 'blood' || kind === 'pool') {
+      if (this._goreMode === 'stylized') {
+        texKey = 'energy';
+        tint = tint ?? 0x3ef0ff;
+      } else {
+        tint = tint ?? (kind === 'pool' ? 0x62050d : 0x990c18);
+      }
+    } else if (kind === 'scorch') {
+      tint = tint ?? 0xffffff;
+    } else {
+      tint = tint ?? 0xffffff;
+    }
+
+    const tex = this._textures[texKey] || this._textures.scorch;
+    const mat = new THREE.MeshBasicMaterial({
+      color: getSafeColor(tint, 0xffffff),
+      map: tex || null,
+      transparent: true,
+      opacity: kind === 'bullet' ? 0.9 : 0.86,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+      side: THREE.DoubleSide,
+    });
+
+    const pos = new THREE.Vector3().copy(worldPos);
+    let geom = null;
+    let usedDecalGeo = false;
+
+    if (
+      targetMesh &&
+      targetMesh.isMesh &&
+      targetMesh.geometry?.attributes?.position?.count > 0 &&
+      targetMesh.geometry.attributes.position.count <= 4500
+    ) {
+      try {
+        _tmpQuat.setFromUnitVectors(FWD_REF, n);
+        _tmpEuler.setFromQuaternion(_tmpQuat);
+        _tmpEuler.z += Math.random() * Math.PI * 2;
+        const sizeVec = new THREE.Vector3(scale, scale, Math.max(0.35, scale * 0.7));
+        const proj = new DecalGeometry(targetMesh, pos, _tmpEuler, sizeVec);
+        if (proj.attributes?.position?.count >= 3) {
+          geom = proj;
+          usedDecalGeo = true;
+        } else {
+          proj.dispose();
+        }
+      } catch {
+        geom = null;
+        usedDecalGeo = false;
+      }
+    }
+
+    const mesh = new THREE.Mesh(geom || this._geoms.plane, mat);
+    mesh.renderOrder = 2;
+
+    if (!usedDecalGeo) {
+      mesh.position.copy(pos).addScaledVector(n, 0.025 + Math.random() * 0.015);
+      _tmpQuat.setFromUnitVectors(FWD_REF, n);
+      mesh.quaternion.copy(_tmpQuat);
+      mesh.rotateZ(Math.random() * Math.PI * 2);
+      mesh.scale.set(scale, scale, 1);
+    }
+
+    this.root.add(mesh);
+    const entry = {
+      mesh,
+      age: 0,
+      life: kind === 'scorch' ? 22 : kind === 'bullet' ? 14 : 18,
+      baseOpacity: mat.opacity,
+    };
+    this._decals.push(entry);
+    this._trimList(this._decals, this._caps.decals, (it) => this._disposeDecal(it));
+    return mesh;
+  }
+
+  _spawnSmokePuff(pos, normal, { radius = 1.2, color = 0x262626, opacity = 0.6, life = 1.4, speed = 2.4, additive = false } = {}) {
+    if (this._caps.smoke <= 0) return;
+    const mat = new THREE.MeshBasicMaterial({
+      color: getSafeColor(color, 0x262626),
+      transparent: true,
+      opacity,
+      depthWrite: false,
+      blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
+    });
+    const mesh = new THREE.Mesh(this._geoms.sphereLow, mat);
+    mesh.position.copy(pos);
+    mesh.scale.setScalar(radius * 0.45);
+    this.root.add(mesh);
+
+    const n = normal || UP_REF;
+    const vel = new THREE.Vector3(
+      n.x * speed + (Math.random() - 0.5) * speed * 1.1,
+      n.y * speed + (Math.random() - 0.5) * speed * 1.1,
+      n.z * speed + (Math.random() - 0.5) * speed * 1.1,
+    );
+
+    this._smoke.push({
+      mesh,
+      vel,
+      age: 0,
+      life,
+      startScale: radius * 0.45,
+      endScale: radius * 1.85,
+      baseOpacity: opacity,
+    });
+    this._trimList(this._smoke, this._caps.smoke, (it) => this._removeAndDispose(it.mesh));
+  }
+
+  /**
+   * Fireball + shockwave ring + rising smoke puffs (or towering mushroom cloud for nuke).
+   */
+  spawnExplosion(pos, normal, { radius = 5, color = 0xff6a1a, smoke = true, shockwave = true, isNuke = false } = {}) {
+    if (!pos) return;
+    const n = (normal ? _tmpV2.copy(normal).clone() : this._gravityAt(pos, _tmpV2).clone().negate()).normalize();
+    const r = Math.max(0.8, radius);
+
+    // Core fireball
+    const coreMat = new THREE.MeshBasicMaterial({
+      color: isNuke ? 0xfff6d1 : 0xffdf7a,
+      transparent: true,
+      opacity: 0.96,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const core = new THREE.Mesh(this._geoms.sphere, coreMat);
+    core.position.copy(pos);
+    core.scale.setScalar(r * 0.18);
+    this.root.add(core);
+
+    const shellMat = new THREE.MeshBasicMaterial({
+      color: getSafeColor(color, 0xff6a1a),
+      transparent: true,
+      opacity: 0.85,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const shell = new THREE.Mesh(this._geoms.sphere, shellMat);
+    shell.position.copy(pos);
+    shell.scale.setScalar(r * 0.25);
+    this.root.add(shell);
+
+    let ring = null;
+    if (shockwave) {
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: isNuke ? 0xffe6a8 : getSafeColor(color, 0xffae52),
+        transparent: true,
+        opacity: 0.88,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      });
+      ring = new THREE.Mesh(this._geoms.torus, ringMat);
+      ring.position.copy(pos).addScaledVector(n, 0.25);
+      _tmpQuat.setFromUnitVectors(FWD_REF, n);
+      ring.quaternion.copy(_tmpQuat);
+      ring.scale.setScalar(r * 0.22);
+      this.root.add(ring);
+    }
+
+    let mushroomStem = null;
+    let mushroomCap = null;
+    if (isNuke) {
+      const stemMat = new THREE.MeshBasicMaterial({
+        color: 0xff7b29,
+        transparent: true,
+        opacity: 0.82,
+        depthWrite: false,
+      });
+      mushroomStem = new THREE.Mesh(this._geoms.cylinder, stemMat);
+      mushroomStem.position.copy(pos).addScaledVector(n, r * 0.35);
+      _tmpQuat.setFromUnitVectors(UP_REF, n);
+      mushroomStem.quaternion.copy(_tmpQuat);
+      mushroomStem.scale.set(r * 0.18, r * 0.7, r * 0.18);
+      this.root.add(mushroomStem);
+
+      const capMat = new THREE.MeshBasicMaterial({
+        color: 0xff5a1a,
+        transparent: true,
+        opacity: 0.9,
+        depthWrite: false,
+      });
+      mushroomCap = new THREE.Mesh(this._geoms.torus, capMat);
+      mushroomCap.position.copy(pos).addScaledVector(n, r * 0.8);
+      _tmpQuat.setFromUnitVectors(FWD_REF, n);
+      mushroomCap.quaternion.copy(_tmpQuat);
+      mushroomCap.scale.set(r * 0.42, r * 0.42, r * 0.7);
+      this.root.add(mushroomCap);
+    }
+
+    this._explosions.push({
+      core,
+      shell,
+      ring,
+      mushroomStem,
+      mushroomCap,
+      origin: new THREE.Vector3().copy(pos),
+      normal: n.clone(),
+      radius: r,
+      age: 0,
+      life: isNuke ? 2.6 : 0.72 + Math.min(0.6, r * 0.045),
+      isNuke,
+    });
+    this._trimList(this._explosions, this._caps.explosions, (it) => {
+      this._removeAndDispose(it.core);
+      this._removeAndDispose(it.shell);
+      this._removeAndDispose(it.ring);
+      this._removeAndDispose(it.mushroomStem);
+      this._removeAndDispose(it.mushroomCap);
+    });
+
+    if (smoke) {
+      const puffs = isNuke ? 10 : Math.min(6, Math.max(2, Math.round(r * 0.7)));
+      for (let i = 0; i < puffs; i++) {
+        this._spawnSmokePuff(
+          _tmpV3.copy(pos).addScaledVector(n, isNuke ? r * (0.2 + i * 0.1) : 0.2),
+          n,
+          {
+            radius: r * (isNuke ? 0.55 : 0.34),
+            color: i % 2 === 0 ? 0x1e1d1c : 0x3b3530,
+            opacity: 0.62,
+            life: isNuke ? 2.8 + Math.random() * 1.4 : 1.0 + Math.random() * 0.9,
+            speed: isNuke ? 4.2 : 2.2 + r * 0.2,
+          },
+        );
+      }
+    }
+
+    this.spawnGibs(pos, n, { kind: 'molten', count: isNuke ? 18 : 8, speed: Math.min(24, 7 + r * 1.4) });
+  }
+
+  /**
+   * Fast luminous projectile tracer line segment (uses thin cylinder for WebGPU consistency).
+   */
+  spawnTracer(from, to, { color = 0xffdf7a, width = 0.04, life = 0.09 } = {}) {
+    if (!from || !to) return;
+    _tmpV1.subVectors(to, from);
+    const len = _tmpV1.length();
+    if (len < 0.05) return;
+
+    const mat = new THREE.MeshBasicMaterial({
+      color: getSafeColor(color, 0xffdf7a),
+      transparent: true,
+      opacity: 0.96,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const mesh = new THREE.Mesh(this._geoms.cylinder, mat);
+    mesh.position.copy(from).addScaledVector(_tmpV1, 0.5);
+    _tmpV1.normalize();
+    _tmpQuat.setFromUnitVectors(UP_REF, _tmpV1);
+    mesh.quaternion.copy(_tmpQuat);
+    mesh.scale.set(width, len, width);
+    this.root.add(mesh);
+
+    this._tracers.push({ mesh, age: 0, life: Math.max(0.03, life) });
+    this._trimList(this._tracers, this._caps.tracers, (it) => this._removeAndDispose(it.mesh));
+  }
+
+  /**
+   * Core + additive glow beam cylinder (Railgun, Plasma, Orbital Ion-Beam).
+   */
+  spawnBeam(from, to, { color = 0x4ef6ff, radius = 0.14, life = 0.25 } = {}) {
+    if (!from || !to) return;
+    _tmpV1.subVectors(to, from);
+    const len = _tmpV1.length();
+    if (len < 0.05) return;
+    const mid = new THREE.Vector3().copy(from).addScaledVector(_tmpV1, 0.5);
+    const dir = _tmpV1.normalize();
+    _tmpQuat.setFromUnitVectors(UP_REF, dir);
+
+    const group = new THREE.Group();
+    group.position.copy(mid);
+    group.quaternion.copy(_tmpQuat);
+
+    const coreMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.98,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const core = new THREE.Mesh(this._geoms.cylinder, coreMat);
+    core.scale.set(radius * 0.48, len, radius * 0.48);
+
+    const glowMat = new THREE.MeshBasicMaterial({
+      color: getSafeColor(color, 0x4ef6ff),
+      transparent: true,
+      opacity: 0.68,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const glow = new THREE.Mesh(this._geoms.cylinder, glowMat);
+    glow.scale.set(radius * 1.45, len, radius * 1.45);
+
+    group.add(glow, core);
+    this.root.add(group);
+
+    this._beams.push({
+      group,
+      core,
+      glow,
+      radius,
+      len,
+      age: 0,
+      life: Math.max(0.05, life),
+    });
+    this._trimList(this._beams, this._caps.beams, (it) => this._removeAndDispose(it.group));
+  }
+
+  /**
+   * Gravitational singularity sphere + spinning accretion rings.
+   * Invokes `onTick(center, radius, dt)` each frame and `onImplode(center, radius)` on collapse.
+   */
+  spawnSingularity(pos, { radius = 14, duration = 3.2, onTick = null, onImplode = null } = {}) {
+    if (!pos) return null;
+    const group = new THREE.Group();
+    group.position.copy(pos);
+
+    const horizonMat = new THREE.MeshBasicMaterial({ color: 0x050308 });
+    const horizon = new THREE.Mesh(this._geoms.sphere, horizonMat);
+    horizon.scale.setScalar(0.15);
+
+    const ringAMat = new THREE.MeshBasicMaterial({
+      color: 0xa855f7,
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const ringA = new THREE.Mesh(this._geoms.torus, ringAMat);
+    ringA.scale.setScalar(0.5);
+
+    const ringBMat = new THREE.MeshBasicMaterial({
+      color: 0x38e8ff,
+      transparent: true,
+      opacity: 0.82,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const ringB = new THREE.Mesh(this._geoms.torus, ringBMat);
+    ringB.rotation.x = Math.PI * 0.45;
+    ringB.scale.setScalar(0.4);
+
+    group.add(horizon, ringA, ringB);
+    this.root.add(group);
+
+    const entry = {
+      group,
+      horizon,
+      ringA,
+      ringB,
+      center: new THREE.Vector3().copy(pos),
+      radius,
+      duration: Math.max(0.5, duration),
+      age: 0,
+      onTick: typeof onTick === 'function' ? onTick : null,
+      onImplode: typeof onImplode === 'function' ? onImplode : null,
+    };
+    this._singularities.push(entry);
+    return entry;
+  }
+
+  /**
+   * Flickering napalm fire cluster anchored along surface normal.
+   */
+  spawnFireCluster(pos, normal, { radius = 2.5, duration = 5 } = {}) {
+    if (!pos || this._caps.fires <= 0) return;
+    const n = (normal ? _tmpV2.copy(normal).clone() : this._gravityAt(pos, _tmpV2).clone().negate()).normalize();
+    const group = new THREE.Group();
+    group.position.copy(pos);
+    _tmpQuat.setFromUnitVectors(UP_REF, n);
+    group.quaternion.copy(_tmpQuat);
+
+    const tongues = [];
+    const count = 4;
+    for (let i = 0; i < count; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: i % 2 === 0 ? 0xff7b1a : 0xffd147,
+        transparent: true,
+        opacity: 0.86,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      });
+      const cone = new THREE.Mesh(this._geoms.flame, mat);
+      const a = (i / count) * Math.PI * 2 + Math.random() * 0.6;
+      const dist = Math.random() * radius * 0.42;
+      const h = 0.8 + Math.random() * 1.1;
+      cone.position.set(Math.cos(a) * dist, h * 0.45, Math.sin(a) * dist);
+      cone.scale.set(0.55 + Math.random() * 0.45, h, 0.55 + Math.random() * 0.45);
+      group.add(cone);
+      tongues.push({ mesh: cone, baseH: h, phase: Math.random() * Math.PI * 2 });
+    }
+
+    this.root.add(group);
+    this._fires.push({
+      group,
+      tongues,
+      age: 0,
+      duration: Math.max(0.5, duration),
+      emberTimer: 0,
+      normal: n.clone(),
+    });
+    this._trimList(this._fires, this._caps.fires, (it) => this._removeAndDispose(it.group));
+  }
+
+  /**
+   * Advances all active VFX simulations.
+   * @param {number} dt
+   */
+  update(dt) {
+    const step = Math.min(Math.max(Number(dt) || 0, 0), 0.1);
+    if (step <= 0) return;
+
+    // 1. Pooled instanced gibs
+    if (this._gibMesh) {
+      let dirty = false;
+      for (let i = 0; i < this._gibs.length; i++) {
+        const g = this._gibs[i];
+        if (!g.active) continue;
+        dirty = true;
+        g.age += step;
+        if (g.age >= g.life) {
+          g.active = false;
+          this._gibMesh.setMatrixAt(i, _tmpHideMat);
+          continue;
+        }
+        const grav = this._gravityAt(g.pos, _tmpV1);
+        g.vel.addScaledVector(grav, 18.5 * g.gravityScale * step);
+        g.vel.multiplyScalar(Math.max(0, 1 - step * 0.45));
+        g.pos.addScaledVector(g.vel, step);
+        g.rot.x += g.angVel.x * step;
+        g.rot.y += g.angVel.y * step;
+        g.rot.z += g.angVel.z * step;
+
+        const t = g.age / g.life;
+        const fade = t > 0.7 ? Math.max(0.01, (1 - t) / 0.3) : 1;
+        _tmpQuat.setFromEuler(g.rot);
+        _tmpScale.copy(g.scaleVec).multiplyScalar(fade);
+        _tmpMat4.compose(g.pos, _tmpQuat, _tmpScale);
+        this._gibMesh.setMatrixAt(i, _tmpMat4);
+      }
+      if (dirty) this._gibMesh.instanceMatrix.needsUpdate = true;
+    }
+
+    // 2. Fractured mesh pieces
+    for (let i = this._fragments.length - 1; i >= 0; i--) {
+      const f = this._fragments[i];
+      f.age += step;
+      if (f.age >= f.life) {
+        this._disposeFragment(f);
+        this._fragments.splice(i, 1);
+        continue;
+      }
+      const grav = this._gravityAt(f.mesh.position, _tmpV1);
+      f.vel.addScaledVector(grav, 16.5 * step);
+      f.vel.multiplyScalar(Math.max(0, 1 - step * 0.32));
+      f.mesh.position.addScaledVector(f.vel, step);
+      f.mesh.rotation.x += f.angVel.x * step;
+      f.mesh.rotation.y += f.angVel.y * step;
+      f.mesh.rotation.z += f.angVel.z * step;
+
+      const t = f.age / f.life;
+      if (t > 0.65) {
+        const op = Math.max(0, (1 - t) / 0.35);
+        for (const m of f.materials) {
+          if (m) m.opacity = op;
+        }
+      }
+    }
+
+    // 3. Explosions
+    for (let i = this._explosions.length - 1; i >= 0; i--) {
+      const ex = this._explosions[i];
+      ex.age += step;
+      const t = ex.age / ex.life;
+      if (t >= 1) {
+        this._removeAndDispose(ex.core);
+        this._removeAndDispose(ex.shell);
+        this._removeAndDispose(ex.ring);
+        this._removeAndDispose(ex.mushroomStem);
+        this._removeAndDispose(ex.mushroomCap);
+        this._explosions.splice(i, 1);
+        continue;
+      }
+      const easeOut = 1 - Math.pow(1 - t, 3);
+      const fade = Math.max(0, 1 - Math.pow(t, 1.35));
+
+      ex.core.scale.setScalar(ex.radius * (0.2 + easeOut * 0.72));
+      ex.core.material.opacity = fade * 0.96;
+
+      ex.shell.scale.setScalar(ex.radius * (0.3 + easeOut * 1.15));
+      ex.shell.material.opacity = fade * 0.76;
+
+      if (ex.ring) {
+        ex.ring.scale.setScalar(ex.radius * (0.28 + easeOut * (ex.isNuke ? 2.4 : 1.7)));
+        ex.ring.material.opacity = Math.max(0, 1 - t) * 0.85;
+      }
+
+      if (ex.isNuke && ex.mushroomStem && ex.mushroomCap) {
+        const h = ex.radius * (0.45 + easeOut * 2.2);
+        ex.mushroomStem.scale.set(ex.radius * (0.16 + easeOut * 0.22), h, ex.radius * (0.16 + easeOut * 0.22));
+        ex.mushroomStem.position.copy(ex.origin).addScaledVector(ex.normal, h * 0.5);
+        ex.mushroomStem.material.opacity = fade * 0.82;
+
+        ex.mushroomCap.position.copy(ex.origin).addScaledVector(ex.normal, h);
+        ex.mushroomCap.scale.set(ex.radius * (0.42 + easeOut * 0.95), ex.radius * (0.42 + easeOut * 0.95), ex.radius * (0.55 + easeOut * 0.8));
+        ex.mushroomCap.material.opacity = fade * 0.9;
+      }
+    }
+
+    // 4. Smoke puffs
+    for (let i = this._smoke.length - 1; i >= 0; i--) {
+      const s = this._smoke[i];
+      s.age += step;
+      const t = s.age / s.life;
+      if (t >= 1) {
+        this._removeAndDispose(s.mesh);
+        this._smoke.splice(i, 1);
+        continue;
+      }
+      s.vel.multiplyScalar(Math.max(0, 1 - step * 1.6));
+      s.mesh.position.addScaledVector(s.vel, step);
+      const sc = s.startScale + (s.endScale - s.startScale) * t;
+      s.mesh.scale.setScalar(sc);
+      s.mesh.material.opacity = s.baseOpacity * (1 - t);
+    }
+
+    // 5. Tracers
+    for (let i = this._tracers.length - 1; i >= 0; i--) {
+      const tr = this._tracers[i];
+      tr.age += step;
+      const t = tr.age / tr.life;
+      if (t >= 1) {
+        this._removeAndDispose(tr.mesh);
+        this._tracers.splice(i, 1);
+        continue;
+      }
+      tr.mesh.material.opacity = Math.max(0, 1 - t);
+    }
+
+    // 6. Beams
+    for (let i = this._beams.length - 1; i >= 0; i--) {
+      const b = this._beams[i];
+      b.age += step;
+      const t = b.age / b.life;
+      if (t >= 1) {
+        this._removeAndDispose(b.group);
+        this._beams.splice(i, 1);
+        continue;
+      }
+      const shrink = Math.max(0.08, 1 - t * 0.85);
+      b.core.scale.set(b.radius * 0.48 * shrink, b.len, b.radius * 0.48 * shrink);
+      b.glow.scale.set(b.radius * 1.45 * shrink, b.len, b.radius * 1.45 * shrink);
+      b.core.material.opacity = Math.max(0, 1 - t);
+      b.glow.material.opacity = Math.max(0, (1 - t) * 0.72);
+    }
+
+    // 7. Singularities
+    for (let i = this._singularities.length - 1; i >= 0; i--) {
+      const sg = this._singularities[i];
+      sg.age += step;
+      const t = sg.age / sg.duration;
+      if (t >= 1) {
+        if (sg.onImplode) {
+          try {
+            sg.onImplode(sg.center, sg.radius);
+          } catch {
+            // Keep VFX loop resilient
+          }
+        }
+        this.spawnExplosion(sg.center, UP_REF, {
+          radius: Math.max(4, sg.radius * 0.65),
+          color: 0xa855f7,
+          smoke: true,
+          shockwave: true,
+        });
+        this._removeAndDispose(sg.group);
+        this._singularities.splice(i, 1);
+        continue;
+      }
+
+      const pulse = Math.sin(sg.age * 16) * 0.12;
+      const growth = Math.sin(Math.min(1, t) * Math.PI * 0.85);
+      sg.horizon.scale.setScalar(Math.max(0.25, growth * 2.1 + pulse));
+      sg.ringA.scale.setScalar(Math.max(0.5, growth * 3.8 + pulse * 2));
+      sg.ringB.scale.setScalar(Math.max(0.45, growth * 3.0 - pulse * 1.5));
+      sg.ringA.rotation.z += step * 5.2;
+      sg.ringB.rotation.y += step * 6.8;
+
+      if (sg.onTick) {
+        try {
+          sg.onTick(sg.center, sg.radius, step);
+        } catch {
+          // Keep VFX loop resilient
+        }
+      }
+    }
+
+    // 8. Napalm fire clusters
+    for (let i = this._fires.length - 1; i >= 0; i--) {
+      const fc = this._fires[i];
+      fc.age += step;
+      const t = fc.age / fc.duration;
+      if (t >= 1) {
+        this._removeAndDispose(fc.group);
+        this._fires.splice(i, 1);
+        continue;
+      }
+      const fade = t > 0.72 ? Math.max(0, (1 - t) / 0.28) : 1;
+      for (const tg of fc.tongues) {
+        const flick = 0.75 + Math.sin(fc.age * 19 + tg.phase) * 0.35;
+        tg.mesh.scale.y = tg.baseH * flick * (0.45 + 0.55 * fade);
+        tg.mesh.position.y = tg.mesh.scale.y * 0.45;
+        tg.mesh.material.opacity = 0.86 * fade;
+      }
+      fc.emberTimer += step;
+      if (fc.emberTimer > 0.28) {
+        fc.emberTimer = 0;
+        this.spawnGibs(fc.group.position, fc.normal, { kind: 'spark', count: 2, speed: 4.5 });
+      }
+    }
+
+    // 9. Decals fade
+    for (let i = this._decals.length - 1; i >= 0; i--) {
+      const d = this._decals[i];
+      d.age += step;
+      if (d.age >= d.life) {
+        this._disposeDecal(d);
+        this._decals.splice(i, 1);
+        continue;
+      }
+      const t = d.age / d.life;
+      if (t > 0.75) {
+        d.mesh.material.opacity = d.baseOpacity * Math.max(0, (1 - t) / 0.25);
+      }
+    }
+  }
+
+  resetAll() {
+    if (this._gibMesh) {
+      for (let i = 0; i < this._gibs.length; i++) {
+        this._gibs[i].active = false;
+        this._gibMesh.setMatrixAt(i, _tmpHideMat);
+      }
+      this._gibMesh.instanceMatrix.needsUpdate = true;
+    }
+
+    for (const f of this._fragments) this._disposeFragment(f);
+    this._fragments.length = 0;
+
+    for (const d of this._decals) this._disposeDecal(d);
+    this._decals.length = 0;
+
+    for (const ex of this._explosions) {
+      this._removeAndDispose(ex.core);
+      this._removeAndDispose(ex.shell);
+      this._removeAndDispose(ex.ring);
+      this._removeAndDispose(ex.mushroomStem);
+      this._removeAndDispose(ex.mushroomCap);
+    }
+    this._explosions.length = 0;
+
+    for (const s of this._smoke) this._removeAndDispose(s.mesh);
+    this._smoke.length = 0;
+
+    for (const tr of this._tracers) this._removeAndDispose(tr.mesh);
+    this._tracers.length = 0;
+
+    for (const b of this._beams) this._removeAndDispose(b.group);
+    this._beams.length = 0;
+
+    for (const sg of this._singularities) this._removeAndDispose(sg.group);
+    this._singularities.length = 0;
+
+    for (const fc of this._fires) this._removeAndDispose(fc.group);
+    this._fires.length = 0;
+  }
+
+  dispose() {
+    this.resetAll();
+    if (this._gibMesh) {
+      this.root.remove(this._gibMesh);
+      this._gibMesh.material.dispose();
+      this._gibMesh = null;
+    }
+    for (const geom of Object.values(this._geoms)) {
+      if (geom && typeof geom.dispose === 'function') geom.dispose();
+    }
+    for (const tex of Object.values(this._textures)) {
+      if (tex && typeof tex.dispose === 'function') tex.dispose();
+    }
+    if (this.root.parent) this.root.parent.remove(this.root);
+  }
+}

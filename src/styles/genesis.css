@@ -975,4 +975,122 @@ body.genesis-mode-active #vj-dock {
   .genesis-tribe-actions {
     grid-template-columns: repeat(2, 1fr);
   }
+
+  .genesis-crack-btn,
+  .genesis-restore-btn {
+    min-height: 44px;
+  }
 }
+
+/* Apocalypse / Destroy Section (inside God-Powers tab) */
+.genesis-apocalypse-section {
+  border-color: rgba(255, 76, 46, 0.34);
+  background: linear-gradient(180deg, rgba(255, 58, 32, 0.08), rgba(14, 6, 8, 0.56));
+  box-shadow: inset 0 1px 0 rgba(255, 130, 82, 0.12), 0 8px 24px rgba(120, 12, 8, 0.22);
+}
+
+.genesis-apoc-heading {
+  color: #ff9c80;
+}
+
+.genesis-apoc-badge {
+  padding: 2px 6px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 92, 56, 0.45);
+  background: rgba(255, 64, 32, 0.18);
+  color: #ffbfa8;
+  font: 700 8.5px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  letter-spacing: 0.12em;
+}
+
+.genesis-apocalypse-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+}
+
+.genesis-apoc-card {
+  border-color: rgba(255, 96, 56, 0.28);
+  background: rgba(255, 56, 28, 0.06);
+}
+
+.genesis-apoc-card:hover {
+  border-color: rgba(255, 118, 64, 0.62);
+  background: rgba(255, 68, 32, 0.14);
+}
+
+.genesis-apoc-card.is-active {
+  border-color: #ff5c26;
+  background: rgba(255, 72, 28, 0.24);
+  box-shadow: inset 0 0 0 1px rgba(255, 140, 80, 0.35), 0 0 16px rgba(255, 76, 28, 0.26);
+}
+
+.genesis-crack-btn {
+  width: 100%;
+  min-height: 40px;
+  border-color: #ff5a1f;
+  background: linear-gradient(135deg, rgba(255, 58, 22, 0.34), rgba(168, 20, 42, 0.38));
+  color: #ffeae0;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  box-shadow: 0 6px 20px rgba(255, 58, 22, 0.24);
+}
+
+.genesis-crack-btn:hover {
+  border-color: #ff9a52;
+  background: linear-gradient(135deg, rgba(255, 82, 32, 0.48), rgba(204, 28, 48, 0.48));
+  color: #ffffff;
+  box-shadow: 0 8px 24px rgba(255, 74, 26, 0.38);
+}
+
+.genesis-restore-btn {
+  width: 100%;
+  min-height: 38px;
+  border-color: rgba(56, 217, 192, 0.5);
+  background: linear-gradient(135deg, rgba(56, 217, 192, 0.16), rgba(34, 197, 94, 0.14));
+  color: #d6fff7;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.genesis-restore-btn:hover {
+  border-color: var(--gen-accent);
+  background: linear-gradient(135deg, rgba(56, 217, 192, 0.28), rgba(34, 197, 94, 0.24));
+  color: #ffffff;
+}
+
+/* Quickbar Apocalypse & Restore accents */
+.genesis-power-chip.is-apoc {
+  color: #ffab92;
+  border-color: rgba(255, 86, 48, 0.26);
+  background: rgba(255, 56, 28, 0.08);
+}
+
+.genesis-power-chip.is-apoc:hover {
+  color: #ffe3d8;
+  border-color: rgba(255, 112, 66, 0.62);
+  background: rgba(255, 68, 32, 0.2);
+}
+
+.genesis-power-chip.is-apoc.is-active {
+  color: #1c0503;
+  background: #ff6230;
+  border-color: #ff8e5c;
+  box-shadow: 0 0 18px rgba(255, 82, 36, 0.5);
+}
+
+.genesis-power-chip.is-restore {
+  color: #a7f3d0;
+  border-color: rgba(56, 217, 192, 0.34);
+  background: rgba(56, 217, 192, 0.1);
+}
+
+.genesis-power-chip.is-restore:hover {
+  color: #ffffff;
+  border-color: var(--gen-accent);
+  background: rgba(56, 217, 192, 0.24);
+}
+

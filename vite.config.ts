@@ -23,6 +23,7 @@ export default defineConfig({
         manualChunks(id) {
           const norm = id.replace(/\\/g, '/');
           if (norm.includes('/node_modules/three/')) return 'three-webgpu';
+          if (norm.includes('/node_modules/@dgreenheck/three-pinata/') || norm.includes('/node_modules/plinkfx/')) return 'destroy-vendor';
           if (norm.includes('/src/shaders/')) return 'eden-shaders';
           if (norm.includes('/src/vendor/')) return 'hydra-vendor';
           if (norm.includes('/src/modules/')) return 'eden-modules';
