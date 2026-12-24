@@ -166,6 +166,7 @@ export class VisualEffects {
     this.underwaterAmt = 0;
     this.surfaceBlend = 0;
     this.acesStrength = 0.72;
+    this.fastPath = false;
   }
 
   get bloomEnabled() {
@@ -222,6 +223,7 @@ export class VisualEffects {
     const uShakeOffsetX = uniform(0);
     const uShakeOffsetY = uniform(0);
     const uShakeIntensity = uniform(0);
+    const uFastPath = uniform(this.fastPath ? 1 : 0);
 
     this._nodes = {
       brightness: uBrightness,
@@ -247,6 +249,7 @@ export class VisualEffects {
       shakeOffsetX: uShakeOffsetX,
       shakeOffsetY: uShakeOffsetY,
       shakeIntensity: uShakeIntensity,
+      fastPath: uFastPath,
     };
 
     const scenePass = pass(this.scene, this.camera);
@@ -262,6 +265,7 @@ export class VisualEffects {
 
     const outputNode = Fn(() => {
       const baseUv = uv().toVar();
+      const fullPath = uFastPath.lessThan(0.5);
 
       // Screen-shake UV offset
       const shakeUv = clamp(
@@ -273,7 +277,7 @@ export class VisualEffects {
       // Underwater refraction ripple warp
       const sampleUv = shakeUv.toVar();
       const notCutout = uPreserveAlpha.lessThanEqual(0.5);
-      If(uUnderwaterAmt.greaterThan(0.01).and(notCutout), () => {
+      If(fullPath.and(uUnderwaterAmt.greaterThan(0.01)).and(notCutout), () => {
         const wOff = vec2(
           sin(baseUv.y.mul(26.0).add(uTime.mul(3.1))).mul(0.0038),
           cos(baseUv.x.mul(22.0).add(uTime.mul(2.5))).mul(0.0032),
@@ -291,7 +295,7 @@ export class VisualEffects {
       ).toVar();
 
       // Lightweight single-pass 4-tap diagonal soft highlight bloom
-      If(uBloomStrength.greaterThan(0.02), () => {
+      If(fullPath.and(uBloomStrength.greaterThan(0.02)), () => {
         const o = uTexelSize.mul(3.5);
         const b = softBloomSample(shakeUv.add(vec2(o.x, o.y)))
           .add(softBloomSample(shakeUv.add(vec2(o.x.negate(), o.y))))
@@ -336,8 +340,8 @@ export class VisualEffects {
       // Screen-space radial crepuscular sun god-rays (convert bottom-up NDC uvY to top-down screen UV)
       const sunUv = vec2(uSunScreenPos.x, float(1.0).sub(uSunScreenPos.y)).toVar();
       If(
-        uGodRayStrength
-          .greaterThan(0.01)
+        fullPath
+          .and(uGodRayStrength.greaterThan(0.01))
           .and(notCutout)
           .and(uVisorMode.lessThan(0.5)),
         () => {
@@ -366,7 +370,7 @@ export class VisualEffects {
       );
 
       // Underwater caustics & turquoise depth scatter
-      If(uUnderwaterAmt.greaterThan(0.01).and(notCutout), () => {
+      If(fullPath.and(uUnderwaterAmt.greaterThan(0.01)).and(notCutout), () => {
         const uwY = float(1.0).sub(sampleUv.y);
         const c1 = sin(
           sampleUv.x.mul(34.0).add(uTime.mul(2.3)).add(sin(uwY.mul(19.0).sub(uTime.mul(1.4)))),
@@ -546,6 +550,7 @@ export class VisualEffects {
         underwaterAmt: makeUniformShim(uUnderwaterAmt),
         surfaceBlend: makeUniformShim(uSurfaceBlend),
         acesStrength: makeUniformShim(uAcesStrength),
+        fastPath: makeUniformShim(uFastPath),
       },
     };
 
@@ -582,6 +587,14 @@ export class VisualEffects {
     if (this._nodes) {
       this._nodes.preserveAlpha.value = this.preserveAlpha ? 1 : 0;
     }
+  }
+
+  setFastPath(enabled) {
+    this.fastPath = !!enabled;
+    if (this._nodes) {
+      this._nodes.fastPath.value = this.fastPath ? 1 : 0;
+    }
+    return this.fastPath;
   }
 
   triggerScreenShake(intensity = 1, duration = 0.5) {

@@ -2,12 +2,20 @@
 <html lang="en" data-theme="eden-teal">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#05070b" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>EDEN // HYDRA — Live-Coding Planet Synth &amp; FPS Explorer</title>
-  <meta name="description" content="Browser-based VJ, generative audio synth, Cinema 3D, FPS Explorer, 477 AI Portals, WebXR VR and live-coding planet synthesizer combining Planet Eden (Zig/WASM + Three.js) with Hydra WebGL shader chains." />
+  <meta name="description" content="Browser-based VJ, generative audio synth, Cinema 3D, FPS Explorer, Eden Genesis, 477 AI Portals, WebXR VR and live-coding planet synthesizer on Three.js r187 WebGPU." />
   <link rel="manifest" href="./manifest.webmanifest" />
-  <script type="module" crossorigin src="./assets/index-j-Q7tNKo.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-DByGlMcX.css">
+  <link rel="apple-touch-icon" href="./icon-192.png" />
+  <script type="module" crossorigin src="./assets/index-9FS6Yydv.js"></script>
+  <link rel="modulepreload" crossorigin href="./assets/eden-modules-C7q4hKAF.js">
+  <link rel="modulepreload" crossorigin href="./assets/three-webgpu-oVM30oHe.js">
+  <link rel="modulepreload" crossorigin href="./assets/hydra-vendor-DQPMc9gJ.js">
+  <link rel="modulepreload" crossorigin href="./assets/eden-shaders-DJog7F4O.js">
+  <link rel="stylesheet" crossorigin href="./assets/index-BH40dQ39.css">
 </head>
 <body>
   <div id="app">
@@ -908,15 +916,17 @@
             Select your workspace. Only required GPU, audio, and shader modules are booted — switch live anytime via <strong>Menu</strong> or <strong>⌘K</strong>.
           </p>
         </header>
-        <div id="launcher-grid" class="launcher-grid" role="group" aria-label="Workspace Modes"></div>
+        <div id="launcher-perf-bar" class="launcher-perf-bar" aria-label="Quality Profile"></div>
+        <div id="launcher-hero-row" class="launcher-hero-row" role="group" aria-label="Featured Modes"></div>
+        <div id="launcher-grid" class="launcher-grid" role="group" aria-label="Studio Workspace Modes"></div>
         <footer class="launcher-footer mono-num">
-          <span>PLANET EDEN (ZIG/WASM + THREE.JS)</span>
+          <span>PLANET EDEN (ZIG/WASM + THREE.JS r187 WEBGPU)</span>
           <span class="dot-sep"></span>
           <span>AI PORTALS (477 3D WORLDS · 6DoF)</span>
           <span class="dot-sep"></span>
           <span>HYDRA WEBGL SYNTH</span>
           <span class="dot-sep"></span>
-          <span>OFFLINE ENGINE</span>
+          <span>ADAPTIVE MOBILE ENGINE</span>
         </footer>
       </div>
     </section>

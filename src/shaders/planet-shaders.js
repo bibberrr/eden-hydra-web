@@ -34,6 +34,7 @@ import {
   attribute,
   instancedBufferAttribute,
   varying,
+  property,
   texture,
   uv,
   positionGeometry,
@@ -442,6 +443,7 @@ export function createPlanetTerrainMaterial(terrainUniforms = {}) {
     'vec4',
   );
   const uCraterCount = toUniformNode(terrainUniforms, 'uCraterCount', 0, 'int');
+  const uFastPath = toUniformNode(terrainUniforms, 'uFastPath', 0.0, 'float');
 
   const aHeight = attribute('aHeight', 'float');
   const aLat = attribute('aLat', 'float');
@@ -449,6 +451,21 @@ export function createPlanetTerrainMaterial(terrainUniforms = {}) {
   const aMoist = attribute('aMoist', 'float');
   const aRiver = attribute('aRiver', 'float');
   const aVolcanic = attribute('aVolcanic', 'float');
+
+  // Shared fragment-stage properties written once in colorNode and reused in normalNode & emissiveNode
+  const pLdir = property('vec3', 'edenT_ldir');
+  const pRelH = property('float', 'edenT_relH');
+  const pCloseFade = property('float', 'edenT_closeFade');
+  const pTemp = property('float', 'edenT_temp');
+  const pMoist = property('float', 'edenT_moist');
+  const pMicroF = property('float', 'edenT_microF');
+  const pFineF = property('float', 'edenT_fineF');
+  const pVolcMask = property('float', 'edenT_volcMask');
+  const pIsDry = property('float', 'edenT_isDry');
+  const pRiverMask = property('float', 'edenT_riverMask');
+  const pBankMask = property('float', 'edenT_bankMask');
+  const pIceFinal = property('float', 'edenT_iceFinal');
+  const pCraterGlow = property('float', 'edenT_craterGlow');
 
   const mat = new MeshPhongNodeMaterial({
     color: 0xffffff,
@@ -562,9 +579,13 @@ export function createPlanetTerrainMaterial(terrainUniforms = {}) {
   };
 
   // Biome albedo + crater cutouts + cloud shadows + eclipse umbra
+  // Computes shared terrain factors, 32-step voxel crater loop, and 8-step meteor crater loop ONCE per fragment
+  // and stores results in module-scoped WGSL `var<private>` properties for normalNode & emissiveNode.
   mat.colorNode = Fn(() => {
     const ldir = safeNormalize(vEdenLocalDir).toVar();
+    pLdir.assign(ldir);
     const voxCraterRim = float(0.0).toVar();
+    const craterGlow = float(0.0).toVar();
 
     If(uCraterCount.greaterThan(int(0)), () => {
       Loop({ start: 0, end: 32, type: 'int' }, ({ i }) => {
@@ -580,14 +601,27 @@ export function createPlanetTerrainMaterial(terrainUniforms = {}) {
           If(vAng.lessThan(vc.w.mul(1.24)), () => {
             const vRim = float(1.0).sub(smoothstep(vc.w.mul(0.9), vc.w.mul(1.24), vAng));
             voxCraterRim.assign(max(voxCraterRim, vRim));
+            craterGlow.addAssign(vRim.mul(0.35));
           });
         });
       });
     });
 
     const f = computeTerrainFactors();
-    const strata = sin(f.relH.mul(8.5).add(f.microF.mul(3.4))).mul(0.5).add(0.5);
-    const dunes = sin(ldir.x.mul(86.0).add(ldir.z.mul(64.0)).add(f.microF.mul(4.2)))
+    pRelH.assign(f.relH);
+    pCloseFade.assign(f.closeFade);
+    pTemp.assign(f.temp);
+    pMoist.assign(f.moist);
+    pMicroF.assign(f.microF);
+    pFineF.assign(f.fineF);
+    pVolcMask.assign(f.volcMask);
+    pIsDry.assign(f.isDry);
+    pRiverMask.assign(f.riverMask);
+    pBankMask.assign(f.bankMask);
+    pIceFinal.assign(f.iceFinal);
+
+    const strata = sin(pRelH.mul(8.5).add(pMicroF.mul(3.4))).mul(0.5).add(0.5);
+    const dunes = sin(pLdir.x.mul(86.0).add(pLdir.z.mul(64.0)).add(pMicroF.mul(4.2)))
       .mul(0.5)
       .add(0.5);
 
@@ -596,7 +630,7 @@ export function createPlanetTerrainMaterial(terrainUniforms = {}) {
     const coralBed = mix(
       vec3(0.14, 0.66, 0.62),
       vec3(0.88, 0.44, 0.52),
-      smoothstep(0.45, 0.82, f.fineF),
+      smoothstep(0.45, 0.82, pFineF),
     );
     const wetSand = vec3(0.56, 0.5, 0.36);
     const beach = vec3(0.88, 0.81, 0.6);
@@ -606,101 +640,101 @@ export function createPlanetTerrainMaterial(terrainUniforms = {}) {
     const desert = mix(
       desertSand,
       redMesa,
-      smoothstep(0.65, 2.1, f.relH)
+      smoothstep(0.65, 2.1, pRelH)
         .mul(0.72)
         .add(smoothstep(0.08, 0.24, vEdenSlope).mul(0.55)),
     );
 
-    const savannah = mix(vec3(0.62, 0.62, 0.24), vec3(0.46, 0.54, 0.2), f.microF);
-    const rainforest = mix(vec3(0.055, 0.29, 0.115), vec3(0.125, 0.44, 0.165), f.microF);
-    const temperateBase = mix(vec3(0.18, 0.48, 0.17), vec3(0.28, 0.6, 0.21), f.microF);
+    const savannah = mix(vec3(0.62, 0.62, 0.24), vec3(0.46, 0.54, 0.2), pMicroF);
+    const rainforest = mix(vec3(0.055, 0.29, 0.115), vec3(0.125, 0.44, 0.165), pMicroF);
+    const temperateBase = mix(vec3(0.18, 0.48, 0.17), vec3(0.28, 0.6, 0.21), pMicroF);
     const springTint = mix(
       vec3(0.32, 0.68, 0.24),
       vec3(0.88, 0.66, 0.76),
-      smoothstep(0.68, 0.92, f.fineF).mul(0.45),
+      smoothstep(0.68, 0.92, pFineF).mul(0.45),
     );
     const autumnTint = mix(
       vec3(0.82, 0.48, 0.12),
       vec3(0.76, 0.18, 0.1),
-      smoothstep(0.32, 0.75, f.microF),
+      smoothstep(0.32, 0.75, pMicroF),
     );
     const temperate = mix(temperateBase, springTint, f.spring.mul(0.45)).toVar();
     temperate.assign(mix(temperate, autumnTint, f.autumn.mul(0.78)));
     temperate.assign(mix(temperate, vec3(0.58, 0.63, 0.66), f.winter.mul(0.48)));
 
-    const boreal = mix(vec3(0.11, 0.27, 0.19), vec3(0.18, 0.34, 0.23), f.microF).toVar();
+    const boreal = mix(vec3(0.11, 0.27, 0.19), vec3(0.18, 0.34, 0.23), pMicroF).toVar();
     boreal.assign(mix(boreal, vec3(0.66, 0.74, 0.78), f.winter.mul(0.45)));
-    const tundra = mix(vec3(0.42, 0.45, 0.4), vec3(0.54, 0.52, 0.44), f.microF);
+    const tundra = mix(vec3(0.42, 0.45, 0.4), vec3(0.54, 0.52, 0.44), pMicroF);
     const rock = mix(
       vec3(0.28, 0.27, 0.27),
       vec3(0.45, 0.43, 0.41),
-      strata.mul(0.6).add(f.microF.mul(0.4)),
+      strata.mul(0.6).add(pMicroF.mul(0.4)),
     );
-    const volcanicBasalt = mix(vec3(0.1, 0.09, 0.1), vec3(0.22, 0.16, 0.14), f.microF);
+    const volcanicBasalt = mix(vec3(0.1, 0.09, 0.1), vec3(0.22, 0.16, 0.14), pMicroF);
     const glacier = mix(
       vec3(0.76, 0.91, 0.99),
       vec3(0.95, 0.98, 1.0),
-      smoothstep(0.22, 0.78, f.microF),
+      smoothstep(0.22, 0.78, pMicroF),
     );
 
     // Smooth temperature x moisture biome blending
-    const warmZone = mix(desert, savannah, smoothstep(0.26, 0.44, f.moist)).toVar();
-    warmZone.assign(mix(warmZone, rainforest, smoothstep(0.48, 0.68, f.moist)));
+    const warmZone = mix(desert, savannah, smoothstep(0.26, 0.44, pMoist)).toVar();
+    warmZone.assign(mix(warmZone, rainforest, smoothstep(0.48, 0.68, pMoist)));
 
-    const mildZone = mix(desert, savannah, smoothstep(0.22, 0.38, f.moist)).toVar();
-    mildZone.assign(mix(mildZone, temperate, smoothstep(0.42, 0.6, f.moist)));
+    const mildZone = mix(desert, savannah, smoothstep(0.22, 0.38, pMoist)).toVar();
+    mildZone.assign(mix(mildZone, temperate, smoothstep(0.42, 0.6, pMoist)));
 
-    const coolZone = mix(tundra, boreal, smoothstep(0.32, 0.52, f.moist));
+    const coolZone = mix(tundra, boreal, smoothstep(0.32, 0.52, pMoist));
 
-    const landCol = mix(coolZone, mildZone, smoothstep(0.36, 0.54, f.temp)).toVar();
-    landCol.assign(mix(landCol, warmZone, smoothstep(0.6, 0.78, f.temp)));
-    landCol.assign(mix(tundra, landCol, smoothstep(0.18, 0.34, f.temp)));
+    const landCol = mix(coolZone, mildZone, smoothstep(0.36, 0.54, pTemp)).toVar();
+    landCol.assign(mix(landCol, warmZone, smoothstep(0.6, 0.78, pTemp)));
+    landCol.assign(mix(tundra, landCol, smoothstep(0.18, 0.34, pTemp)));
 
     // Coral shelves -> wet sand -> beaches -> living land
-    const coralMask = smoothstep(-1.15, -0.15, f.relH)
-      .mul(float(1.0).sub(smoothstep(-0.08, 0.16, f.relH)))
-      .mul(smoothstep(0.46, 0.72, f.temp));
+    const coralMask = smoothstep(-1.15, -0.15, pRelH)
+      .mul(float(1.0).sub(smoothstep(-0.08, 0.16, pRelH)))
+      .mul(smoothstep(0.46, 0.72, pTemp));
     const col = mix(seafloor, coralBed, coralMask.mul(0.85)).toVar();
-    col.assign(mix(col, wetSand, smoothstep(-0.55, -0.02, f.relH)));
-    col.assign(mix(col, beach, smoothstep(-0.02, 0.24, f.relH)));
-    col.assign(mix(col, landCol, smoothstep(0.18, 0.68, f.relH)));
+    col.assign(mix(col, wetSand, smoothstep(-0.55, -0.02, pRelH)));
+    col.assign(mix(col, beach, smoothstep(-0.02, 0.24, pRelH)));
+    col.assign(mix(col, landCol, smoothstep(0.18, 0.68, pRelH)));
 
     // Volcanic basalt plateaus & obsidian slopes
-    col.assign(mix(col, volcanicBasalt, f.volcMask.mul(0.86)));
+    col.assign(mix(col, volcanicBasalt, pVolcMask.mul(0.86)));
 
     // Steep rocky cliffs
-    const cliffCol = mix(rock, redMesa, f.isDry.mul(0.78));
-    col.assign(mix(col, cliffCol, max(f.cliffMask.mul(0.82), smoothstep(2.85, 4.4, f.relH).mul(0.85))));
+    const cliffCol = mix(rock, redMesa, pIsDry.mul(0.78));
+    col.assign(mix(col, cliffCol, max(f.cliffMask.mul(0.82), smoothstep(2.85, 4.4, pRelH).mul(0.85))));
 
     // Emerald riverbanks & meandering rivers
-    col.assign(mix(col, vec3(0.14, 0.48, 0.18), f.bankMask.mul(0.62)));
-    const riverCol = mix(vec3(0.07, 0.44, 0.68), vec3(0.14, 0.72, 0.84), f.microF);
-    col.assign(mix(col, riverCol, f.riverMask.mul(0.94)));
+    col.assign(mix(col, vec3(0.14, 0.48, 0.18), pBankMask.mul(0.62)));
+    const riverCol = mix(vec3(0.07, 0.44, 0.68), vec3(0.14, 0.72, 0.84), pMicroF);
+    col.assign(mix(col, riverCol, pRiverMask.mul(0.94)));
 
     // Alpine snow & polar glaciers
-    col.assign(mix(col, glacier, f.iceFinal));
+    col.assign(mix(col, glacier, pIceFinal));
 
     // Close-up organic ground micro-detail
-    If(f.closeFade.greaterThan(0.01).and(f.relH.greaterThan(-0.35)), () => {
-      const cPatA = sin(ldir.x.mul(360.0).add(ldir.z.mul(290.0))).mul(
-        cos(ldir.y.mul(320.0).sub(ldir.x.mul(240.0))),
+    If(pCloseFade.greaterThan(0.01).and(pRelH.greaterThan(-0.35)), () => {
+      const cPatA = sin(pLdir.x.mul(360.0).add(pLdir.z.mul(290.0))).mul(
+        cos(pLdir.y.mul(320.0).sub(pLdir.x.mul(240.0))),
       );
-      const cPatB = sin(ldir.x.mul(740.0).sub(ldir.y.mul(620.0)).add(ldir.z.mul(580.0)));
+      const cPatB = sin(pLdir.x.mul(740.0).sub(pLdir.y.mul(620.0)).add(pLdir.z.mul(580.0)));
       const cBlend = cPatA.mul(0.6).add(cPatB.mul(0.4));
       const mossSoil = mix(
         vec3(0.11, 0.17, 0.08),
         vec3(0.24, 0.44, 0.14),
         smoothstep(-0.35, 0.55, cBlend),
       );
-      const vegGround = smoothstep(0.16, 0.55, f.relH)
-        .mul(float(1.0).sub(f.isDry))
+      const vegGround = smoothstep(0.16, 0.55, pRelH)
+        .mul(float(1.0).sub(pIsDry))
         .mul(float(1.0).sub(f.cliffMask))
-        .mul(float(1.0).sub(f.iceFinal))
-        .mul(float(1.0).sub(f.riverMask));
+        .mul(float(1.0).sub(pIceFinal))
+        .mul(float(1.0).sub(pRiverMask));
       col.assign(
-        mix(col, col.mul(0.72).add(mossSoil.mul(0.38)), vegGround.mul(f.closeFade).mul(0.42)),
+        mix(col, col.mul(0.72).add(mossSoil.mul(0.38)), vegGround.mul(pCloseFade).mul(0.42)),
       );
-      col.mulAssign(float(1.0).add(cBlend.mul(0.095).mul(f.closeFade)));
+      col.mulAssign(float(1.0).add(cBlend.mul(0.095).mul(pCloseFade)));
     });
 
     // Rain wetness darkening
@@ -709,40 +743,44 @@ export function createPlanetTerrainMaterial(terrainUniforms = {}) {
         float(1.0),
         float(0.72),
         uRainWetness
-          .mul(float(1.0).sub(f.iceFinal.mul(0.85)))
-          .mul(smoothstep(-0.05, 0.15, f.relH)),
+          .mul(float(1.0).sub(pIceFinal.mul(0.85)))
+          .mul(smoothstep(-0.05, 0.15, pRelH)),
       );
       col.mulAssign(wetDark);
     });
 
-    // Scorched basalt meteor crater scars
+    // Scorched basalt meteor crater scars + molten glow accumulation (single 8-step loop)
     If(uCraters.element(int(0)).w.greaterThan(0.01), () => {
       Loop({ start: 0, end: 8, type: 'int' }, ({ i }) => {
         const cr = uCraters.element(i);
         If(cr.w.greaterThan(0.01), () => {
-          const cd = length(ldir.sub(cr.xyz));
+          const cd = length(pLdir.sub(cr.xyz));
           const scar = float(1.0).sub(smoothstep(0.035, 0.115, cd));
           col.assign(mix(col, vec3(0.08, 0.07, 0.07), scar.mul(0.88)));
+          const rim = exp(pow(cd.sub(0.068).mul(38.0), 2.0).negate());
+          craterGlow.addAssign(exp(cd.mul(cd).mul(-520.0)).mul(1.45).add(rim.mul(0.65)).mul(cr.w));
         });
       });
     });
+    pCraterGlow.assign(craterGlow);
 
     If(voxCraterRim.greaterThan(0.01), () => {
       col.assign(mix(col, vec3(0.14, 0.12, 0.13), voxCraterRim.mul(0.78)));
     });
 
-    // Synchronized swirling cloud shadows
+    // Synchronized swirling cloud shadows (skipped on uFastPath > 0.5)
     const sunDirN = safeNormalize(uSunDir);
     const sunDotCol = dot(safeNormalize(vEdenWorldNorm), sunDirN);
     If(
-      uCloudShadow
-        .greaterThan(0.01)
+      uFastPath
+        .lessThan(0.5)
+        .and(uCloudShadow.greaterThan(0.01))
         .and(uCloudOpacity.greaterThan(0.01))
         .and(sunDotCol.greaterThan(-0.05))
-        .and(f.relH.greaterThan(-0.3)),
+        .and(pRelH.greaterThan(-0.3)),
       () => {
         const cShade = _bCloudFieldFast(
-          safeNormalize(ldir.add(sunDirN.mul(0.016))),
+          safeNormalize(pLdir.add(sunDirN.mul(0.016))),
           uTime,
           uCloudCover,
         )
@@ -759,38 +797,31 @@ export function createPlanetTerrainMaterial(terrainUniforms = {}) {
       col.mulAssign(float(1.0).sub(umbra.mul(0.68)));
     });
 
-    col.mulAssign(float(0.91).add(f.fineF.mul(0.16)));
+    col.mulAssign(float(0.91).add(pFineF.mul(0.16)));
     return clamp(col, 0.0, 1.0);
   })();
 
-  // Analytical tangent-space micro-normal perturbation (view space)
+  // Analytical tangent-space micro-normal perturbation (view space, skipped on uFastPath > 0.5)
   mat.normalNode = Fn(() => {
     const n = safeNormalize(negateOnBackSide(normalViewGeometry)).toVar();
-    const ldir = safeNormalize(vEdenLocalDir);
-    const relH = vEdenHeight.mul(uRelief).sub(uWaterHeight);
-    If(relH.greaterThan(-0.25), () => {
-      const camDist = length(cameraPosition.sub(vEdenWorldPos));
-      const closeFade = float(1.0).sub(smoothstep(4.5, 28.0, camDist)).mul(uSurfaceBlend);
-      const bIsDry = float(1.0)
-        .sub(smoothstep(0.28, 0.48, clamp(vEdenMoist.add(uMoistOffset), 0.0, 1.0)))
-        .mul(smoothstep(0.44, 0.72, clamp(vEdenTemp.add(uTempOffset), 0.0, 1.0)));
+    If(uFastPath.lessThan(0.5).and(pRelH.greaterThan(-0.25)), () => {
       const bIsRock = clamp(
-        smoothstep(0.06, 0.24, vEdenSlope).add(smoothstep(2.6, 4.2, relH)),
+        smoothstep(0.06, 0.24, vEdenSlope).add(smoothstep(2.6, 4.2, pRelH)),
         0.0,
         1.0,
       );
       const bRiverSmooth = float(1.0).sub(smoothstep(0.18, 0.55, vEdenRiver));
       const lT = safeNormalize(vEdenLocalTan);
       const lB = safeNormalize(vEdenLocalBit);
-      const eps = mix(float(0.0045), float(0.00085), closeFade);
-      const h0 = _edenMicroHeight(ldir, bIsDry, bIsRock, closeFade);
-      const hT = _edenMicroHeight(safeNormalize(ldir.add(lT.mul(eps))), bIsDry, bIsRock, closeFade);
-      const hB = _edenMicroHeight(safeNormalize(ldir.add(lB.mul(eps))), bIsDry, bIsRock, closeFade);
+      const eps = mix(float(0.0045), float(0.00085), pCloseFade);
+      const h0 = _edenMicroHeight(pLdir, pIsDry, bIsRock, pCloseFade);
+      const hT = _edenMicroHeight(safeNormalize(pLdir.add(lT.mul(eps))), pIsDry, bIsRock, pCloseFade);
+      const hB = _edenMicroHeight(safeNormalize(pLdir.add(lB.mul(eps))), pIsDry, bIsRock, pCloseFade);
       const vBump = safeNormalize(vEdenViewTan)
         .mul(hT.sub(h0))
         .add(safeNormalize(vEdenViewBit).mul(hB.sub(h0)));
-      const bumpPower = mix(float(0.2), float(0.46), max(bIsRock, bIsDry.mul(0.8)))
-        .mul(mix(float(1.0), float(1.48), closeFade))
+      const bumpPower = mix(float(0.2), float(0.46), max(bIsRock, pIsDry.mul(0.8)))
+        .mul(mix(float(1.0), float(1.48), pCloseFade))
         .mul(bRiverSmooth);
       n.assign(safeNormalize(n.sub(vBump.mul(bumpPower.mul(4.2)))));
     });
@@ -799,8 +830,6 @@ export function createPlanetTerrainMaterial(terrainUniforms = {}) {
 
   // Emissive: river spec glint, rain wet sheen, magma veins, night settlements/campfires, bioluminescence, craters
   mat.emissiveNode = Fn(() => {
-    const f = computeTerrainFactors();
-    const ldir = f.ldir;
     const wn = safeNormalize(vEdenWorldNorm);
     const sunDirN = safeNormalize(uSunDir);
     const sunDot = dot(wn, sunDirN);
@@ -808,14 +837,14 @@ export function createPlanetTerrainMaterial(terrainUniforms = {}) {
     const em = vec3(0.0).toVar();
 
     // Sparkling specular sunlight reflection on meandering rivers
-    If(f.riverMask.greaterThan(0.05).and(sunDot.greaterThan(-0.05)), () => {
+    If(pRiverMask.greaterThan(0.05).and(sunDot.greaterThan(-0.05)), () => {
       const rView = safeNormalize(cameraPosition.sub(vEdenWorldPos));
       const rHalf = safeNormalize(sunDirN.add(rView));
       const rSpec = safePow(clamp(dot(wn, rHalf), 0.0001, 1.0), 48.0);
       em.addAssign(
         vec3(0.85, 0.96, 1.0)
           .mul(rSpec)
-          .mul(f.riverMask)
+          .mul(pRiverMask)
           .mul(smoothstep(-0.05, 0.3, sunDot))
           .mul(float(1.0).sub(uEclipse.mul(0.8)))
           .mul(0.75),
@@ -826,8 +855,8 @@ export function createPlanetTerrainMaterial(terrainUniforms = {}) {
     If(
       uRainWetness
         .greaterThan(0.02)
-        .and(f.relH.greaterThan(-0.05))
-        .and(f.iceFinal.lessThan(0.65)),
+        .and(pRelH.greaterThan(-0.05))
+        .and(pIceFinal.lessThan(0.65)),
       () => {
         const wView = safeNormalize(cameraPosition.sub(vEdenWorldPos));
         const wFres = safePow(clamp(float(1.0).sub(abs(dot(wn, wView))), 0.0001, 1.0), 3.4);
@@ -835,47 +864,51 @@ export function createPlanetTerrainMaterial(terrainUniforms = {}) {
         const wSpec = safePow(clamp(dot(wn, wHalf), 0.0001, 1.0), 38.0).mul(
           smoothstep(-0.05, 0.25, sunDot),
         );
-        const puddle = smoothstep(0.32, 0.78, f.fineF);
+        const puddle = smoothstep(0.32, 0.78, pFineF);
         em.addAssign(
           uSkyHorizonCol
             .mul(wFres.mul(0.34))
             .add(vec3(0.88, 0.95, 1.0).mul(wSpec.mul(0.42)))
             .mul(uRainWetness)
             .mul(float(0.45).add(puddle.mul(0.55)))
-            .mul(float(1.0).sub(f.iceFinal)),
+            .mul(float(1.0).sub(pIceFinal)),
         );
       },
     );
 
     // Volcanic magma veins along active tectonic ridges
-    If(f.volcMask.greaterThan(0.15), () => {
-      const vein = smoothstep(0.72, 0.92, f.fineF);
+    If(pVolcMask.greaterThan(0.15), () => {
+      const vein = smoothstep(0.72, 0.92, pFineF);
       em.addAssign(
         vec3(1.0, 0.32, 0.05)
-          .mul(f.volcMask)
+          .mul(pVolcMask)
           .mul(vein)
           .mul(float(0.45).add(nightMask.mul(0.85))),
       );
     });
 
     // Night-side terminator & eclipse illumination
-    If(nightMask.greaterThan(0.002).and(f.relH.greaterThan(-0.2)), () => {
+    If(nightMask.greaterThan(0.002).and(pRelH.greaterThan(-0.2)), () => {
       const nightEmit = vec3(0.0).toVar();
 
       If(uNightGlow.greaterThan(0.002), () => {
         const sparkle = float(0.65).add(
           float(0.35)
-            .mul(sin(ldir.x.mul(130.0).add(ldir.y.mul(95.0))))
-            .mul(cos(ldir.z.mul(115.0))),
+            .mul(sin(pLdir.x.mul(130.0).add(pLdir.y.mul(95.0))))
+            .mul(cos(pLdir.z.mul(115.0))),
         );
         const flicker = float(0.88).add(
-          float(0.12).mul(sin(uTime.mul(5.2).add(ldir.x.mul(31.0)).add(ldir.z.mul(27.0)))),
+          float(0.12).mul(sin(uTime.mul(5.2).add(pLdir.x.mul(31.0)).add(pLdir.z.mul(27.0)))),
         );
         If(uHotspots.element(int(0)).w.greaterThan(0.01), () => {
+          const maxHotspots = select(uFastPath.greaterThan(0.5), int(6), int(16));
           Loop({ start: 0, end: 16, type: 'int' }, ({ i }) => {
+            If(i.greaterThanEqual(maxHotspots), () => {
+              Break();
+            });
             const hs = uHotspots.element(i);
             If(hs.w.greaterThan(0.01), () => {
-              const d = length(ldir.sub(hs.xyz));
+              const d = length(pLdir.sub(hs.xyz));
               const core = exp(d.mul(d).mul(-340.0));
               const halo = exp(d.mul(d).mul(-58.0));
               const hsCol = select(
@@ -893,15 +926,15 @@ export function createPlanetTerrainMaterial(terrainUniforms = {}) {
           });
         });
 
-        const habitable = smoothstep(0.08, 0.42, f.relH)
-          .mul(float(1.0).sub(smoothstep(1.8, 3.2, f.relH)))
-          .mul(smoothstep(0.24, 0.55, f.temp));
-        const cluster = smoothstep(0.46, 0.86, f.microF);
-        const dots = smoothstep(0.58, 0.92, f.fineF.mul(sparkle));
+        const habitable = smoothstep(0.08, 0.42, pRelH)
+          .mul(float(1.0).sub(smoothstep(1.8, 3.2, pRelH)))
+          .mul(smoothstep(0.24, 0.55, pTemp));
+        const cluster = smoothstep(0.46, 0.86, pMicroF);
+        const dots = smoothstep(0.58, 0.92, pFineF.mul(sparkle));
         nightEmit.addAssign(
           vec3(1.0, 0.72, 0.32)
             .mul(habitable)
-            .mul(cluster.add(f.bankMask.mul(0.7)))
+            .mul(cluster.add(pBankMask.mul(0.7)))
             .mul(dots)
             .mul(float(0.45).add(uCivGlow.mul(0.95)))
             .mul(uNightGlow),
@@ -910,28 +943,28 @@ export function createPlanetTerrainMaterial(terrainUniforms = {}) {
 
       // Avatar-style living rainforest & river bioluminescence
       If(uBiolum.greaterThan(0.005), () => {
-        const lushBio = smoothstep(0.46, 0.76, f.moist)
-          .mul(smoothstep(0.42, 0.74, f.temp))
-          .mul(smoothstep(0.05, 0.38, f.relH))
-          .mul(float(1.0).sub(smoothstep(2.0, 3.2, f.relH)));
-        const bioVeins = smoothstep(0.5, 0.86, f.fineF);
+        const lushBio = smoothstep(0.46, 0.76, pMoist)
+          .mul(smoothstep(0.42, 0.74, pTemp))
+          .mul(smoothstep(0.05, 0.38, pRelH))
+          .mul(float(1.0).sub(smoothstep(2.0, 3.2, pRelH)));
+        const bioVeins = smoothstep(0.5, 0.86, pFineF);
         const bioPulse = float(0.62).add(
-          float(0.38).mul(sin(uTime.mul(1.85).add(ldir.x.mul(18.0)).add(ldir.z.mul(15.0)))),
+          float(0.38).mul(sin(uTime.mul(1.85).add(pLdir.x.mul(18.0)).add(pLdir.z.mul(15.0)))),
         );
         const bioCol = mix(
           vec3(0.08, 0.96, 0.86),
           vec3(0.46, 0.36, 1.0),
-          smoothstep(0.35, 0.8, f.microF),
+          smoothstep(0.35, 0.8, pMicroF),
         );
-        const groundBioBoost = float(1.0).add(f.closeFade.mul(0.65));
+        const groundBioBoost = float(1.0).add(pCloseFade.mul(0.65));
         nightEmit.addAssign(
           bioCol
             .mul(
               lushBio
                 .mul(bioVeins)
                 .mul(0.48)
-                .add(f.riverMask.mul(0.38))
-                .add(f.bankMask.mul(0.26)),
+                .add(pRiverMask.mul(0.38))
+                .add(pBankMask.mul(0.26)),
             )
             .mul(bioPulse)
             .mul(groundBioBoost)
@@ -942,40 +975,14 @@ export function createPlanetTerrainMaterial(terrainUniforms = {}) {
       em.addAssign(nightEmit.mul(nightMask));
     });
 
-    // Molten meteor impact crater glow (visible day & night)
-    const craterGlow = float(0.0).toVar();
-    If(uCraters.element(int(0)).w.greaterThan(0.01), () => {
-      Loop({ start: 0, end: 8, type: 'int' }, ({ i }) => {
-        const cr = uCraters.element(i);
-        If(cr.w.greaterThan(0.01), () => {
-          const cd = length(ldir.sub(cr.xyz));
-          const rim = exp(pow(cd.sub(0.068).mul(38.0), 2.0).negate());
-          craterGlow.addAssign(exp(cd.mul(cd).mul(-520.0)).mul(1.45).add(rim.mul(0.65)).mul(cr.w));
-        });
-      });
-    });
-    If(uCraterCount.greaterThan(int(0)), () => {
-      Loop({ start: 0, end: 32, type: 'int' }, ({ i }) => {
-        If(i.greaterThanEqual(uCraterCount), () => {
-          Break();
-        });
-        const vc = uCraterCenters.element(i);
-        If(vc.w.greaterThan(0.0001), () => {
-          const vAng = acos(clamp(dot(ldir, vc.xyz), -1.0, 1.0));
-          If(vAng.lessThan(vc.w.mul(1.24)), () => {
-            const vRim = float(1.0).sub(smoothstep(vc.w.mul(0.9), vc.w.mul(1.24), vAng));
-            craterGlow.addAssign(vRim.mul(0.35));
-          });
-        });
-      });
-    });
-    If(craterGlow.greaterThan(0.005), () => {
+    // Molten meteor & voxel crater glow (accumulated once in colorNode loops)
+    If(pCraterGlow.greaterThan(0.005), () => {
       const magmaCol = mix(
         vec3(1.0, 0.24, 0.04),
         vec3(1.0, 0.84, 0.36),
-        clamp(craterGlow.mul(0.75), 0.0, 1.0),
+        clamp(pCraterGlow.mul(0.75), 0.0, 1.0),
       );
-      em.addAssign(magmaCol.mul(craterGlow.mul(1.5)));
+      em.addAssign(magmaCol.mul(pCraterGlow.mul(1.5)));
     });
 
     return em;
@@ -1006,7 +1013,7 @@ export function createPlanetTerrainMaterial(terrainUniforms = {}) {
   })();
 
   mat.uniforms = terrainUniforms;
-  mat.customProgramCacheKey = () => 'eden-living-biomes-v6';
+  mat.customProgramCacheKey = () => 'eden-living-biomes-v7';
   return mat;
 }
 
@@ -1042,8 +1049,19 @@ export function createPlanetWaterMaterial(waterUniforms = {}) {
   toUniformNode(waterUniforms, 'uUnderwater', 0.0, 'float');
   toUniformNode(waterUniforms, 'uSeedOffset', new Vector3(0, 0, 0));
   toUniformNode(waterUniforms, 'uSeedFreq', 1.0, 'float');
+  const uFastPath = toUniformNode(waterUniforms, 'uFastPath', 0.0, 'float');
 
   const aTerrainH = attribute('aTerrainH', 'float');
+
+  // Shared fragment-stage properties written once in colorNode and reused in opacityNode, normalNode & emissiveNode
+  const pDepth = property('float', 'edenW_depth');
+  const pW1 = property('float', 'edenW_w1');
+  const pW2 = property('float', 'edenW_w2');
+  const pW3 = property('float', 'edenW_w3');
+  const pW4 = property('float', 'edenW_w4');
+  const pW5 = property('float', 'edenW_w5');
+  const pRipple = property('float', 'edenW_ripple');
+  const pSeaIce = property('float', 'edenW_seaIce');
 
   const mat = new MeshPhongNodeMaterial({
     color: 0xffffff,
@@ -1072,11 +1090,10 @@ export function createPlanetWaterMaterial(waterUniforms = {}) {
   const vWaterViewBit = varying(safeNormalize(mv3.mul(wBit)), 'vWaterViewBit');
   const vWaterTerrainH = varying(aTerrainH, 'vWaterTerrainH');
 
-  // Plain JS helper returning TSL nodes — called inside each Fn block
-  const computeWaterState = () => {
+  mat.colorNode = Fn(() => {
     const wDir = safeNormalize(vWaterLocalDir);
     const tH = vWaterTerrainH.mul(uRelief);
-    const depth = max(float(0.0), uWaterHeight.sub(tH));
+    const depth = max(float(0.0), uWaterHeight.sub(tH)).toVar();
     const latNorm = abs(asin(clamp(wDir.y, -1.0, 1.0))).div(1.5708);
 
     const wCycle = fract(uSeason);
@@ -1112,23 +1129,28 @@ export function createPlanetWaterMaterial(waterUniforms = {}) {
       );
     });
 
-    return { wDir, depth, latNorm, wTemp, w1, w2, w3, w4, w5, ripple, seaIce, iceNoise };
-  };
+    // Store shared water state once for opacityNode, normalNode, and emissiveNode
+    pDepth.assign(depth);
+    pW1.assign(w1);
+    pW2.assign(w2);
+    pW3.assign(w3);
+    pW4.assign(w4);
+    pW5.assign(w5);
+    pRipple.assign(ripple);
+    pSeaIce.assign(seaIce);
 
-  mat.colorNode = Fn(() => {
-    const s = computeWaterState();
     const abyss = vec3(0.015, 0.11, 0.27);
     const midSea = vec3(0.04, 0.32, 0.56);
     const shallow = vec3(0.08, 0.72, 0.78);
-    const oceanCol = mix(shallow, midSea, smoothstep(0.12, 1.45, s.depth)).toVar();
-    oceanCol.assign(mix(oceanCol, abyss, smoothstep(1.35, 3.8, s.depth)));
+    const oceanCol = mix(shallow, midSea, smoothstep(0.12, 1.45, pDepth)).toVar();
+    oceanCol.assign(mix(oceanCol, abyss, smoothstep(1.35, 3.8, pDepth)));
 
-    // Warm shallow coral reef beds
+    // Warm shallow coral reef beds (skipped on uFastPath > 0.5)
     const reefZone = float(1.0)
-      .sub(smoothstep(0.08, 1.15, s.depth))
-      .mul(smoothstep(0.46, 0.72, s.wTemp));
-    If(reefZone.greaterThan(0.01), () => {
-      const reefPat = _bVnoise3(s.wDir.mul(72.0));
+      .sub(smoothstep(0.08, 1.15, pDepth))
+      .mul(smoothstep(0.46, 0.72, wTemp));
+    If(uFastPath.lessThan(0.5).and(reefZone.greaterThan(0.01)), () => {
+      const reefPat = _bVnoise3(wDir.mul(72.0));
       const coralTint = mix(
         vec3(0.16, 0.8, 0.72),
         vec3(0.92, 0.48, 0.56),
@@ -1140,40 +1162,41 @@ export function createPlanetWaterMaterial(waterUniforms = {}) {
     });
 
     // Animated lacy shoreline foam
-    const shoreBand = float(1.0).sub(smoothstep(0.02, 0.52, s.depth));
+    const shoreBand = float(1.0).sub(smoothstep(0.02, 0.52, pDepth));
     const foamWave = smoothstep(
       0.28,
       0.82,
       float(0.5).add(
-        float(0.5).mul(sin(s.depth.mul(26.0).sub(uTime.mul(2.4)).add(s.ripple.mul(3.4)))),
+        float(0.5).mul(sin(pDepth.mul(26.0).sub(uTime.mul(2.4)).add(pRipple.mul(3.4)))),
       ),
     );
     const foam = shoreBand
       .mul(float(0.42).add(foamWave.mul(0.58)))
-      .mul(smoothstep(0.0, 0.06, s.depth.add(0.04)));
+      .mul(smoothstep(0.0, 0.06, pDepth.add(0.04)));
     oceanCol.assign(mix(oceanCol, vec3(0.88, 0.97, 1.0), foam.mul(0.74)));
 
     // Polar sea-ice floes
-    If(s.seaIce.greaterThan(0.001), () => {
+    If(pSeaIce.greaterThan(0.001), () => {
       const iceCol = mix(
         vec3(0.76, 0.9, 0.98),
         vec3(0.94, 0.98, 1.0),
-        smoothstep(0.3, 0.8, s.iceNoise),
+        smoothstep(0.3, 0.8, iceNoise),
       );
-      oceanCol.assign(mix(oceanCol, iceCol, s.seaIce));
+      oceanCol.assign(mix(oceanCol, iceCol, pSeaIce));
     });
 
-    // Cloud shadows & eclipse umbra
+    // Cloud shadows & eclipse umbra (cloud shadow skipped on uFastPath > 0.5)
     const sunDirN = safeNormalize(uSunDir);
     const wSunDot = dot(safeNormalize(vWaterWorldNorm), sunDirN);
     If(
-      uCloudShadow
-        .greaterThan(0.01)
+      uFastPath
+        .lessThan(0.5)
+        .and(uCloudShadow.greaterThan(0.01))
         .and(uCloudOpacity.greaterThan(0.01))
         .and(wSunDot.greaterThan(-0.05)),
       () => {
         const wc = _bCloudFieldFast(
-          safeNormalize(s.wDir.add(sunDirN.mul(0.016))),
+          safeNormalize(wDir.add(sunDirN.mul(0.016))),
           uTime,
           uCloudCover,
         )
@@ -1188,24 +1211,22 @@ export function createPlanetWaterMaterial(waterUniforms = {}) {
     });
 
     return clamp(
-      oceanCol.mul(float(0.95).add(float(0.06).mul(s.ripple).mul(float(1.0).sub(s.seaIce)))),
+      oceanCol.mul(float(0.95).add(float(0.06).mul(pRipple).mul(float(1.0).sub(pSeaIce)))),
       0.0,
       1.0,
     );
   })();
 
   mat.opacityNode = Fn(() => {
-    const s = computeWaterState();
-    const frontAlpha = mix(mix(float(0.58), float(0.94), smoothstep(0.0, 1.15, s.depth)), float(0.98), s.seaIce);
+    const frontAlpha = mix(mix(float(0.58), float(0.94), smoothstep(0.0, 1.15, pDepth)), float(0.98), pSeaIce);
     return select(frontFacing, frontAlpha, float(0.76));
   })();
 
   mat.normalNode = Fn(() => {
     const n = safeNormalize(negateOnBackSide(normalViewGeometry)).toVar();
-    const s = computeWaterState();
-    If(s.seaIce.lessThan(0.55), () => {
-      const dwA = s.w1.mul(0.55).add(s.w4.mul(0.45).mul(uSurfaceBlend));
-      const dwB = s.w2.mul(0.55).add(s.w5.mul(0.45).mul(uSurfaceBlend));
+    If(pSeaIce.lessThan(0.55), () => {
+      const dwA = pW1.mul(0.55).add(pW4.mul(0.45).mul(uSurfaceBlend));
+      const dwB = pW2.mul(0.55).add(pW5.mul(0.45).mul(uSurfaceBlend));
       const wBump = safeNormalize(vWaterViewTan)
         .mul(dwA)
         .add(safeNormalize(vWaterViewBit).mul(dwB));
@@ -1214,7 +1235,7 @@ export function createPlanetWaterMaterial(waterUniforms = {}) {
           n.add(
             wBump
               .mul(float(0.065).add(uSurfaceBlend.mul(0.125)))
-              .mul(float(1.0).sub(s.seaIce)),
+              .mul(float(1.0).sub(pSeaIce)),
           ),
         ),
       );
@@ -1223,7 +1244,6 @@ export function createPlanetWaterMaterial(waterUniforms = {}) {
   })();
 
   mat.emissiveNode = Fn(() => {
-    const s = computeWaterState();
     const wNorm = safeNormalize(vWaterWorldNorm);
     const wView = safeNormalize(cameraPosition.sub(vWaterWorldPos));
     const wSun = safeNormalize(uSunDir);
@@ -1234,17 +1254,17 @@ export function createPlanetWaterMaterial(waterUniforms = {}) {
     If(frontFacing, () => {
       const halfVec = safeNormalize(wSun.add(wView));
       const ndoth = clamp(
-        dot(wNorm, halfVec).add(s.ripple.mul(float(0.036).add(uSurfaceBlend.mul(0.032)))),
+        dot(wNorm, halfVec).add(pRipple.mul(float(0.036).add(uSurfaceBlend.mul(0.032)))),
         0.0001,
         1.0,
       );
       const glint = safePow(ndoth, 72.0)
         .mul(sunLit)
-        .mul(float(1.0).sub(s.seaIce))
+        .mul(float(1.0).sub(pSeaIce))
         .mul(float(0.68).add(uSurfaceBlend.mul(0.45)));
       const broadSpec = safePow(ndoth, 16.0)
         .mul(sunLit)
-        .mul(float(1.0).sub(s.seaIce))
+        .mul(float(1.0).sub(pSeaIce))
         .mul(0.16);
 
       const fres = safePow(clamp(float(1.0).sub(abs(dot(wNorm, wView))), 0.0001, 1.0), 3.0);
@@ -1253,15 +1273,15 @@ export function createPlanetWaterMaterial(waterUniforms = {}) {
       const fresCol = mix(orbitFres, surfFres, uSurfaceBlend)
         .mul(fres)
         .mul(float(0.3).add(uSurfaceBlend.mul(0.38)))
-        .mul(float(1.0).sub(s.seaIce.mul(0.7)));
+        .mul(float(1.0).sub(pSeaIce.mul(0.7)));
 
       const wNight = max(revSmooth(0.12, -0.25, sunDot), uEclipse.mul(0.74));
       const bioTide = float(1.0)
-        .sub(smoothstep(0.04, 0.85, s.depth))
-        .mul(float(0.52).add(s.ripple.mul(0.48)))
+        .sub(smoothstep(0.04, 0.85, pDepth))
+        .mul(float(0.52).add(pRipple.mul(0.48)))
         .mul(wNight)
         .mul(float(0.5).add(uBiolum.mul(0.65)))
-        .mul(float(1.0).sub(s.seaIce));
+        .mul(float(1.0).sub(pSeaIce));
 
       em.assign(
         vec3(1.0, 0.95, 0.84)
@@ -1274,7 +1294,7 @@ export function createPlanetWaterMaterial(waterUniforms = {}) {
       const upLook = abs(dot(wNorm, wView));
       const snell = smoothstep(0.28, 0.72, upLook);
       const caustic = safePow(
-        clamp(float(0.5).add(float(0.5).mul(s.w3.mul(0.55).add(s.w4.mul(0.45)))), 0.0, 1.0),
+        clamp(float(0.5).add(float(0.5).mul(pW3.mul(0.55).add(pW4.mul(0.45)))), 0.0, 1.0),
         3.0,
       );
       const snellCol = mix(vec3(0.04, 0.36, 0.48), uSkyHorizonCol.mul(1.12), snell);
@@ -1307,7 +1327,7 @@ export function createPlanetWaterMaterial(waterUniforms = {}) {
   })();
 
   mat.uniforms = waterUniforms;
-  mat.customProgramCacheKey = () => 'eden-living-water-v8';
+  mat.customProgramCacheKey = () => 'eden-living-water-v9';
   return mat;
 }
 
@@ -1327,6 +1347,7 @@ export function createSwirlingCloudDeckMaterial(cloudUniforms = {}, layerIndex =
     'uSkyHorizonCol',
     new Color(0.56, 0.8, 0.94),
   );
+  const uFastPath = toUniformNode(cloudUniforms, 'uFastPath', 0.0, 'float');
   // Each cloud layer gets its own uLayer uniform node (0 = cumulus, 1 = high cirrus).
   const uLayer = uniform(float(layerIndex), 'float');
 
@@ -1363,8 +1384,10 @@ export function createSwirlingCloudDeckMaterial(cloudUniforms = {}, layerIndex =
       If(density.lessThan(0.015), () => {
         Discard();
       });
-      const sunSample = _bCloudFieldFast(safeNormalize(d.add(sun.mul(0.022))), uTime, uCover);
-      selfShade.assign(clamp(float(1.0).sub(sunSample.sub(density).mul(0.85)), 0.56, 1.08));
+      If(uFastPath.lessThan(0.5), () => {
+        const sunSample = _bCloudFieldFast(safeNormalize(d.add(sun.mul(0.022))), uTime, uCover);
+        selfShade.assign(clamp(float(1.0).sub(sunSample.sub(density).mul(0.85)), 0.56, 1.08));
+      });
     }).Else(() => {
       const cd = vec3(d.x.mul(1.45), d.y.mul(2.4), d.z.mul(1.45));
       const w = _bVnoise3(cd.mul(2.1).add(vec3(uTime.mul(0.055), 0.0, uTime.mul(-0.04))));
@@ -1405,7 +1428,7 @@ export function createSwirlingCloudDeckMaterial(cloudUniforms = {}, layerIndex =
       col.assign(mix(col, uSkyHorizonCol, elevFade.mul(0.42).mul(uSurfaceBlend)));
     });
 
-    If(uStormFlash.greaterThan(0.01).and(uLayer.lessThan(0.5)), () => {
+    If(uFastPath.lessThan(0.5).and(uStormFlash.greaterThan(0.01)).and(uLayer.lessThan(0.5)), () => {
       const flashCell = smoothstep(0.76, 0.96, _bVnoise3(d.mul(8.0).add(floor(uTime.mul(6.0)))));
       col.addAssign(vec3(0.76, 0.9, 1.0).mul(flashCell).mul(uStormFlash).mul(1.4));
     });

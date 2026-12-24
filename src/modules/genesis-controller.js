@@ -1,0 +1,1607 @@
+// EDEN // GENESIS — Interactive World Architect, God-Powers & Civilization Director
+// Exclusively owns planet genesis controls, raycasted sphere powers, scenarios & world slots.
+import * as THREE from 'three/webgpu';
+import { Fs } from '../wasm-eden.js';
+
+const STORAGE_KEY = 'eden_genesis_world_slots_v1';
+const SLOT_COUNT = 6;
+const INVALID_ID = 4294967295;
+const CLICK_DELTA_PX = 8;
+
+const SEASONS = ['auto', 'spring', 'summer', 'autumn', 'winter'];
+const SEASON_LABELS = {
+  auto: 'Auto',
+  spring: 'Lente',
+  summer: 'Zomer',
+  autumn: 'Herfst',
+  winter: 'Winter',
+};
+
+const WEATHER_OPTIONS = ['clear', 'cloudy', 'rain', 'storm'];
+const WEATHER_LABELS = {
+  clear: 'Helder',
+  cloudy: 'Bewolkt',
+  rain: 'Regen',
+  storm: 'Storm',
+};
+
+const GOD_POWERS = [
+  { id: 'inspect', icon: '🛰', label: 'Inspect', short: 'Inspect', desc: 'Orbit & inspect (blokkeert camera nooit)', color: '#38d9c0' },
+  { id: 'dive', icon: '✦', label: 'FPS Duik', short: 'Duik', desc: 'Klik op de planeet om exact daar te landen', color: '#38bdf8' },
+  { id: 'tribe', icon: '🏕', label: 'Plaats Stam', short: 'Stam', desc: 'Sticht nieuwe stam + 6 kolonisten', color: '#f2a93b' },
+  { id: 'flora', icon: '🌿', label: 'Zaai Leven', short: 'Leven', desc: 'Zaai 12 planten + 4 herbivoren', color: '#4ade80' },
+  { id: 'storm', icon: '⛈', label: 'Storm', short: 'Storm', desc: 'Activeer stormfront en regen op wereld', color: '#60a5fa' },
+  { id: 'lightning', icon: '⚡', label: 'Bliksem', short: 'Bliksem', desc: 'Blikseminslag op aangeklikte locatie', color: '#fde047' },
+  { id: 'meteor', icon: '☄', label: 'Meteoor', short: 'Meteoor', desc: 'Inslaande meteoor & nieuwe krater', color: '#fb923c' },
+  { id: 'volcano', icon: '🌋', label: 'Vulkaan', short: 'Vulkaan', desc: 'Activeer vulkanen en start eruptie', color: '#f87171' },
+  { id: 'fire', icon: '🔥', label: 'Bosbrand', short: 'Brand', desc: 'Ontsteek terreinbrand op het oppervlak', color: '#fb7185' },
+  { id: 'blessing', icon: '✧', label: 'Zegen', short: 'Zegen', desc: 'Schenk overvloed, flora & grondstoffen', color: '#a78bfa' },
+];
+
+export const GENESIS_SCENARIOS = [
+  {
+    id: 'oer-aarde',
+    name: 'Oer-Aarde',
+    desc: 'Levende blauw-groene oerwereld met milde oceanen en heldere daglichthorizon.',
+    seed: 42071,
+    water: 0.5,
+    temp: 0.0,
+    moist: 0.08,
+    relief: 1.15,
+    season: 'auto',
+    clouds: 0.9,
+    atmosphere: 0.62,
+    volcanoes: false,
+    rings: 0,
+    eclipse: 0,
+    biolum: 0.9,
+    nightLights: 1.0,
+    biodiversity: 1.1,
+    weather: 'clear',
+    hour: 11,
+  },
+  {
+    id: 'ijstijd',
+    name: 'IJstijd',
+    desc: 'Diepgevroren gletsjerwereld met lage zeespiegel, winterse lucht en ijsringen.',
+    seed: 77419,
+    water: 0.44,
+    temp: -0.42,
+    moist: 0.25,
+    relief: 1.35,
+    season: 'winter',
+    clouds: 0.82,
+    atmosphere: 0.72,
+    volcanoes: false,
+    rings: 0.35,
+    eclipse: 0,
+    biolum: 0.6,
+    nightLights: 0.9,
+    biodiversity: 0.75,
+    weather: 'cloudy',
+    hour: 13.5,
+  },
+  {
+    id: 'vulkaanwereld',
+    name: 'Vulkaanwereld',
+    desc: 'Droge, ruige lavawereld met actieve vulkanen, diep reliëf en gedeeltelijke eclips.',
+    seed: 90137,
+    water: 0.34,
+    temp: 0.36,
+    moist: -0.22,
+    relief: 1.95,
+    season: 'summer',
+    clouds: 0.65,
+    atmosphere: 0.88,
+    volcanoes: true,
+    rings: 0,
+    eclipse: 0.25,
+    biolum: 0.8,
+    nightLights: 1.35,
+    biodiversity: 0.65,
+    weather: 'clear',
+    hour: 18.5,
+  },
+  {
+    id: 'biolum-paradijs',
+    name: 'Biolum-Paradijs',
+    desc: 'Nachtelijke tropische wereld vol bioluminescentie, stadslichten en subtiele ringen.',
+    seed: 61803,
+    water: 0.56,
+    temp: 0.18,
+    moist: 0.42,
+    relief: 1.25,
+    season: 'spring',
+    clouds: 0.72,
+    atmosphere: 0.95,
+    volcanoes: false,
+    rings: 0.45,
+    eclipse: 0,
+    biolum: 2.2,
+    nightLights: 1.8,
+    biodiversity: 1.5,
+    weather: 'clear',
+    hour: 22.5,
+  },
+  {
+    id: 'ring-eclips',
+    name: 'Ring-Eclips',
+    desc: 'Dramatische ringplaneet gevangen in diepe zonsverduistering en gouden schemering.',
+    seed: 31415,
+    water: 0.48,
+    temp: 0.05,
+    moist: 0.1,
+    relief: 1.4,
+    season: 'autumn',
+    clouds: 0.78,
+    atmosphere: 1.05,
+    volcanoes: false,
+    rings: 0.95,
+    eclipse: 0.78,
+    biolum: 1.5,
+    nightLights: 1.45,
+    biodiversity: 1.05,
+    weather: 'clear',
+    hour: 16.8,
+  },
+];
+
+function clamp(v, lo, hi) {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function rgbToHex(c) {
+  if (!c) return '#38d9c0';
+  const r = clamp(Math.round((c.r ?? 0.3) * 255), 0, 255);
+  const g = clamp(Math.round((c.g ?? 0.8) * 255), 0, 255);
+  const b = clamp(Math.round((c.b ?? 0.75) * 255), 0, 255);
+  return `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${b.toString(16).padStart(2, '0')}`;
+}
+
+function formatHour(h) {
+  const norm = ((Number(h) || 0) % 24 + 24) % 24;
+  const hh = Math.floor(norm);
+  const mm = Math.floor((norm - hh) * 60);
+  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+}
+
+function formatTimestamp(ts) {
+  if (!ts) return '';
+  try {
+    const d = new Date(ts);
+    return d.toLocaleString('nl-BE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  } catch {
+    return '';
+  }
+}
+
+export class EdenGenesisController {
+  constructor({ pipeline, toasts, onEnterFps, onReturnFromFps, onSyncHud } = {}) {
+    this._pipeline = pipeline ?? null;
+    this._toasts = toasts ?? null;
+    this._onEnterFps = typeof onEnterFps === 'function' ? onEnterFps : null;
+    this._onReturnFromFps = typeof onReturnFromFps === 'function' ? onReturnFromFps : null;
+    this._onSyncHud = typeof onSyncHud === 'function' ? onSyncHud : null;
+
+    this._open = false;
+    this._tab = 'architect';
+    this._power = 'inspect';
+    this._inFpsDive = false;
+    this._scenarioId = 'oer-aarde';
+    this._season = 'auto';
+    this._weather = 'clear';
+    this._mounted = false;
+    this._disposed = false;
+
+    this._abort = null;
+    this._telemetryTimer = null;
+    this._pointerDown = null;
+    this._raycaster = new THREE.Raycaster();
+    this._ndc = new THREE.Vector2();
+    this._tmpLocal = new THREE.Vector3();
+    this._tmpDir = new THREE.Vector3();
+    this._tmpWorldDir = new THREE.Vector3();
+    this._tmpInvQuat = new THREE.Quaternion();
+
+    this._root = null;
+    this._togglePill = null;
+    this._panel = null;
+    this._quickbar = null;
+    this._returnPill = null;
+    this._refs = {};
+  }
+
+  get _planet() {
+    return this._pipeline?.planet ?? null;
+  }
+
+  get _renderer() {
+    return this._planet?.renderer ?? null;
+  }
+
+  get _wasm() {
+    return this._planet?.wasm ?? null;
+  }
+
+  _toast(msg, kind = 'info', ms = 1800) {
+    try {
+      this._toasts?.show?.(msg, kind, ms);
+    } catch {
+      // Ignore missing toast UI
+    }
+  }
+
+  _syncHud() {
+    try {
+      this._onSyncHud?.(this.getState());
+    } catch {
+      // Keep controller resilient
+    }
+  }
+
+  // ---------- Public Lifecycle ----------
+
+  mount() {
+    if (this._mounted || this._disposed || typeof document === 'undefined') return this;
+    this._mounted = true;
+    this._abort = new AbortController();
+    const { signal } = this._abort;
+
+    this._buildDom();
+    this._bindEvents(signal);
+    this._syncControlsFromPlanet();
+    this._renderScenarios();
+    this._renderSlots();
+    this._renderTribes();
+    this._syncVisibility();
+
+    this._telemetryTimer = window.setInterval(() => {
+      if (this._disposed || !this._open || this._inFpsDive) return;
+      if (this._tab === 'beschaving') {
+        this._renderTelemetry();
+        this._renderTribes();
+      } else if (this._tab === 'architect') {
+        this._syncLiveReadouts();
+      }
+    }, 550);
+
+    return this;
+  }
+
+  dispose() {
+    if (this._disposed) return;
+    this._disposed = true;
+    this._mounted = false;
+
+    if (this._telemetryTimer !== null) {
+      window.clearInterval(this._telemetryTimer);
+      this._telemetryTimer = null;
+    }
+
+    if (this._abort) {
+      this._abort.abort();
+      this._abort = null;
+    }
+
+    if (typeof document !== 'undefined') {
+      document.body?.classList.remove('eden-genesis-mode', 'genesis-power-active', 'genesis-power-dive');
+    }
+
+    this._root?.remove?.();
+    this._root = null;
+    this._togglePill = null;
+    this._panel = null;
+    this._quickbar = null;
+    this._returnPill = null;
+    this._refs = {};
+  }
+
+  // ---------- Public API ----------
+
+  getState() {
+    const p = this._planet;
+    const s = p?.state ?? {};
+    const vp = p?.getVisualParams?.() ?? {};
+    return {
+      open: this._open,
+      tab: this._tab,
+      power: this._power,
+      inFpsDive: this._inFpsDive,
+      scenarioId: this._scenarioId,
+      seed: Number(s.seed ?? p?.currentSeed ?? 42071),
+      speed: Number(p?.timeScale ?? 1),
+      paused: !!p?.paused,
+      hour: Number(s.hour ?? 11),
+      season: this._season,
+      weather: this._weather,
+      water: Number(vp.water ?? s.waterLevel ?? 0.5),
+      relief: Number(vp.terrain ?? 1.15),
+      temp: Number(vp.temperature ?? s.temperature ?? 0),
+      moist: Number(vp.moisture ?? s.moisture ?? 0),
+      clouds: Number(vp.cloudOpacity ?? s.cloudOpacity ?? 0.9),
+      atmosphere: Number(vp.atmosphere ?? 0.58),
+      rings: Number(vp.rings ?? s.rings ?? 0),
+      eclipse: Number(vp.eclipse ?? s.eclipse ?? 0),
+      volcanoes: !!(vp.volcanoes ?? s.volcanoes),
+      biolum: Number(vp.bioluminescence ?? s.bioluminescence ?? 1),
+      nightLights: Number(vp.nightLights ?? s.nightLights ?? 1),
+      biodiversity: Number(vp.biodiversity ?? s.biodiversity ?? 1),
+      tribes: Number(s.tribes ?? this._wasm?.getAllTribes?.()?.length ?? 0),
+      epoch: Number(s.epoch ?? 0),
+      eraName: String(s.eraName ?? 'Stone'),
+      alive: Number(s.alive ?? 0),
+    };
+  }
+
+  setOpen(bool) {
+    const next = !!bool;
+    this._open = next;
+    if (next) {
+      this._syncControlsFromPlanet();
+      this._renderTelemetry();
+      this._renderTribes();
+      this._renderSlots();
+    }
+    this._syncVisibility();
+    this._syncHud();
+    return this._open;
+  }
+
+  toggleOpen() {
+    return this.setOpen(!this._open);
+  }
+
+  setTab(tabId) {
+    const valid = ['architect', 'powers', 'beschaving', 'werelden'];
+    if (!valid.includes(tabId)) return this._tab;
+    this._tab = tabId;
+    if (this._panel) {
+      this._panel.querySelectorAll('[data-gen-tab]').forEach((btn) => {
+        const active = btn.dataset.genTab === tabId;
+        btn.classList.toggle('is-active', active);
+        btn.setAttribute('aria-selected', active ? 'true' : 'false');
+      });
+      this._panel.querySelectorAll('[data-gen-tabpanel]').forEach((pane) => {
+        pane.classList.toggle('is-hidden', pane.dataset.genTabpanel !== tabId);
+      });
+    }
+    if (tabId === 'beschaving') {
+      this._renderTelemetry();
+      this._renderTribes();
+    } else if (tabId === 'werelden') {
+      this._renderScenarios();
+      this._renderSlots();
+    } else if (tabId === 'architect') {
+      this._syncControlsFromPlanet();
+    }
+    this._syncHud();
+    return this._tab;
+  }
+
+  setPower(powerId) {
+    const found = GOD_POWERS.find((p) => p.id === powerId);
+    const next = found ? found.id : 'inspect';
+    this._power = next;
+    this._syncPowerUi();
+    if (next !== 'inspect' && found) {
+      this._toast(`${found.icon} ${found.label}: ${found.desc}`, 'info', 2000);
+    }
+    this._syncHud();
+    return this._power;
+  }
+
+  setInFpsDive(bool) {
+    this._inFpsDive = !!bool;
+    if (this._inFpsDive) {
+      // Drop armed God-Power cursor when diving into FPS so camera look stays clean
+      if (this._power !== 'inspect') {
+        this._power = 'inspect';
+        this._syncPowerUi();
+      }
+    }
+    this._syncVisibility();
+    this._syncHud();
+    return this._inFpsDive;
+  }
+
+  applyScenario(id) {
+    const sc = GENESIS_SCENARIOS.find((s) => s.id === id);
+    if (!sc) {
+      this._toast(`Onbekend scenario: ${id}`, 'warn', 2000);
+      return false;
+    }
+    const p = this._planet;
+    if (!p) return false;
+
+    this._scenarioId = sc.id;
+    this._season = sc.season ?? 'auto';
+    this._weather = sc.weather ?? 'clear';
+
+    if (sc.seed !== undefined && Number(p.state?.seed ?? p.currentSeed) !== sc.seed) {
+      p.setSeed?.(sc.seed);
+    }
+    p.setWaterOverride?.(sc.water);
+    p.setClimate?.(sc.temp, sc.moist);
+    p.setTerrain?.(sc.relief);
+    p.setSeason?.(this._season);
+    p.setCloudOpacity?.(sc.clouds ?? 0.9);
+    p.setAtmosphere?.(sc.atmosphere ?? 0.62);
+    p.setVolcanoes?.(!!sc.volcanoes);
+    p.setRings?.(sc.rings ?? 0);
+    p.setEclipse?.(sc.eclipse ?? 0);
+    p.setBioluminescence?.(sc.biolum ?? 1);
+    p.setNightLights?.(sc.nightLights ?? 1);
+    p.setBiodiversity?.(sc.biodiversity ?? 1);
+    p.setWeather?.(this._weather);
+    p.setHour?.(sc.hour ?? 11);
+
+    this._syncControlsFromPlanet();
+    this._renderScenarios();
+    this._renderTelemetry();
+    this._renderTribes();
+    this._toast(`✦ Scenario: ${sc.name} (seed ${sc.seed})`, 'ok', 2200);
+    this._syncHud();
+    return true;
+  }
+
+  // ---------- World Save / Load Slots ----------
+
+  _readSlots() {
+    try {
+      const raw = window.localStorage?.getItem(STORAGE_KEY);
+      if (!raw) return new Array(SLOT_COUNT).fill(null);
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return new Array(SLOT_COUNT).fill(null);
+      const out = new Array(SLOT_COUNT).fill(null);
+      for (let i = 0; i < SLOT_COUNT; i++) out[i] = parsed[i] || null;
+      return out;
+    } catch {
+      return new Array(SLOT_COUNT).fill(null);
+    }
+  }
+
+  _writeSlots(slots) {
+    try {
+      window.localStorage?.setItem(STORAGE_KEY, JSON.stringify(slots));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  saveWorldSlot(slotIdx) {
+    const idx = Math.floor(Number(slotIdx));
+    if (!Number.isFinite(idx) || idx < 0 || idx >= SLOT_COUNT) return null;
+    const st = this.getState();
+    const sc = GENESIS_SCENARIOS.find((s) => s.id === this._scenarioId);
+    const snapshot = {
+      slot: idx,
+      name: sc ? `${sc.name} #${st.seed % 1000}` : `Wereld #${st.seed}`,
+      seed: st.seed,
+      scenarioId: this._scenarioId,
+      scenarioName: sc?.name ?? 'Aangepast',
+      hour: st.hour,
+      weather: this._weather,
+      season: this._season,
+      speed: st.speed,
+      paused: st.paused,
+      sliders: {
+        water: st.water,
+        relief: st.relief,
+        temp: st.temp,
+        moist: st.moist,
+        clouds: st.clouds,
+        atmosphere: st.atmosphere,
+        rings: st.rings,
+        eclipse: st.eclipse,
+        volcanoes: st.volcanoes,
+        biolum: st.biolum,
+        nightLights: st.nightLights,
+        biodiversity: st.biodiversity,
+      },
+      tribeCount: st.tribes,
+      epoch: st.epoch,
+      eraName: st.eraName,
+      alive: st.alive,
+      timestamp: Date.now(),
+    };
+    const slots = this._readSlots();
+    slots[idx] = snapshot;
+    const ok = this._writeSlots(slots);
+    this._renderSlots();
+    if (ok) {
+      this._toast(`💾 Opgeslagen in Slot ${idx + 1} (${snapshot.scenarioName})`, 'ok', 2000);
+    } else {
+      this._toast('Opslaan mislukt (localStorage vol of geblokkeerd)', 'warn', 2400);
+    }
+    return ok ? snapshot : null;
+  }
+
+  loadWorldSlot(slotIdx) {
+    const idx = Math.floor(Number(slotIdx));
+    if (!Number.isFinite(idx) || idx < 0 || idx >= SLOT_COUNT) return false;
+    const slots = this._readSlots();
+    const snap = slots[idx];
+    if (!snap) {
+      this._toast(`Slot ${idx + 1} is leeg`, 'info', 1600);
+      return false;
+    }
+    const p = this._planet;
+    if (!p) return false;
+
+    const sl = snap.sliders ?? {};
+    this._scenarioId = snap.scenarioId ?? 'oer-aarde';
+    this._season = snap.season ?? 'auto';
+    this._weather = snap.weather ?? 'clear';
+
+    if (Number.isFinite(snap.seed)) p.setSeed?.(snap.seed);
+    if (Number.isFinite(sl.water)) p.setWaterOverride?.(sl.water);
+    if (Number.isFinite(sl.relief)) p.setTerrain?.(sl.relief);
+    if (Number.isFinite(sl.temp) || Number.isFinite(sl.moist)) {
+      p.setClimate?.(sl.temp ?? 0, sl.moist ?? 0);
+    }
+    p.setSeason?.(this._season);
+    if (Number.isFinite(sl.clouds)) p.setCloudOpacity?.(sl.clouds);
+    if (Number.isFinite(sl.atmosphere)) p.setAtmosphere?.(sl.atmosphere);
+    if (Number.isFinite(sl.rings)) p.setRings?.(sl.rings);
+    if (Number.isFinite(sl.eclipse)) p.setEclipse?.(sl.eclipse);
+    p.setVolcanoes?.(!!sl.volcanoes);
+    if (Number.isFinite(sl.biolum)) p.setBioluminescence?.(sl.biolum);
+    if (Number.isFinite(sl.nightLights)) p.setNightLights?.(sl.nightLights);
+    if (Number.isFinite(sl.biodiversity)) p.setBiodiversity?.(sl.biodiversity);
+    p.setWeather?.(this._weather);
+    if (Number.isFinite(snap.hour)) p.setHour?.(snap.hour);
+    if (Number.isFinite(snap.speed)) p.setSpeed?.(snap.speed);
+    if (typeof snap.paused === 'boolean') p.setPaused?.(snap.paused);
+
+    this._syncControlsFromPlanet();
+    this._renderScenarios();
+    this._renderTelemetry();
+    this._renderTribes();
+    this._toast(`📂 Slot ${idx + 1} geladen: ${snap.name}`, 'ok', 2200);
+    this._syncHud();
+    return true;
+  }
+
+  deleteWorldSlot(slotIdx) {
+    const idx = Math.floor(Number(slotIdx));
+    if (!Number.isFinite(idx) || idx < 0 || idx >= SLOT_COUNT) return false;
+    const slots = this._readSlots();
+    if (!slots[idx]) return false;
+    slots[idx] = null;
+    this._writeSlots(slots);
+    this._renderSlots();
+    this._toast(`🗑 Slot ${idx + 1} verwijderd`, 'info', 1600);
+    return true;
+  }
+
+  // ---------- DOM Construction ----------
+
+  _buildDom() {
+    const root = document.createElement('div');
+    root.id = 'eden-genesis-root';
+    root.innerHTML = `
+      <button type="button" class="genesis-toggle-pill" id="genesis-toggle-pill" aria-label="Open Genesis Wereld-Architect" aria-expanded="false">
+        <span class="gen-dot" aria-hidden="true"></span>
+        <span>Genesis</span>
+      </button>
+
+      <aside class="genesis-panel is-closed" id="genesis-panel" role="dialog" aria-label="Eden Genesis Wereld-Architect">
+        <div class="genesis-sheet-handle" aria-hidden="true"></div>
+        <div class="genesis-header">
+          <div class="genesis-title-wrap">
+            <div class="genesis-title"><span class="genesis-title-mark" aria-hidden="true">✦</span><span>Eden Genesis</span></div>
+            <div class="genesis-subtitle" id="gen-subtitle">Seed 42071 · Oer-Aarde</div>
+          </div>
+          <div class="genesis-header-actions">
+            <button type="button" class="genesis-icon-btn" id="gen-btn-close" title="Sluit paneel" aria-label="Sluit Genesis paneel">×</button>
+          </div>
+        </div>
+
+        <nav class="genesis-tabs" role="tablist" aria-label="Genesis secties">
+          <button type="button" class="genesis-tab is-active" role="tab" aria-selected="true" data-gen-tab="architect">Architect</button>
+          <button type="button" class="genesis-tab" role="tab" aria-selected="false" data-gen-tab="powers">God-Powers</button>
+          <button type="button" class="genesis-tab" role="tab" aria-selected="false" data-gen-tab="beschaving">Beschaving</button>
+          <button type="button" class="genesis-tab" role="tab" aria-selected="false" data-gen-tab="werelden">Werelden</button>
+        </nav>
+
+        <div class="genesis-body">
+          <!-- TAB 1: ARCHITECT -->
+          <section class="genesis-tabpanel" role="tabpanel" data-gen-tabpanel="architect">
+            <button type="button" class="genesis-fps-cta" id="gen-btn-dive-fps">✦ Duik in FPS</button>
+
+            <div class="genesis-section">
+              <div class="genesis-section-title"><span>Wereldzaad &amp; Tijd</span><span id="gen-live-clock">11:00</span></div>
+              <div class="genesis-row">
+                <input type="number" class="genesis-input" id="gen-seed-input" min="1" step="1" aria-label="Wereld seed" />
+                <button type="button" class="genesis-btn" id="gen-seed-apply">Toepas</button>
+                <button type="button" class="genesis-btn" id="gen-seed-rnd" title="Willekeurige seed">Rnd</button>
+              </div>
+              <div class="genesis-row">
+                <button type="button" class="genesis-btn" id="gen-btn-pause" style="min-width:86px;">⏸ Pauze</button>
+                <div class="genesis-slider-row" style="flex:1 1 auto;">
+                  <div class="genesis-slider-label"><strong>Snelheid</strong><span class="genesis-slider-val" id="gen-val-speed">1.0×</span></div>
+                  <input type="range" class="genesis-range" id="gen-sl-speed" min="0" max="6" step="0.1" value="1" aria-label="Simulatiesnelheid" />
+                </div>
+              </div>
+              ${this._sliderHtml('hour', 'Tijdstip (Uur)', 0, 24, 0.1, 11, '11:00')}
+            </div>
+
+            <div class="genesis-section">
+              <div class="genesis-section-title"><span>Terrein &amp; Klimaat</span></div>
+              ${this._sliderHtml('water', 'Zeespiegel', 0.25, 0.9, 0.01, 0.5, '0.50')}
+              ${this._sliderHtml('relief', 'Reliëf', 0.1, 4.0, 0.05, 1.15, '1.15')}
+              ${this._sliderHtml('temp', 'Temperatuur', -0.85, 0.85, 0.02, 0, '+0.00')}
+              ${this._sliderHtml('moist', 'Vochtigheid', -0.85, 0.85, 0.02, 0.08, '+0.08')}
+              <div class="genesis-row" style="margin-top:2px;">
+                <select class="genesis-select" id="gen-sel-season" aria-label="Seizoen">
+                  ${SEASONS.map((s) => `<option value="${s}">${SEASON_LABELS[s]}</option>`).join('')}
+                </select>
+                <select class="genesis-select" id="gen-sel-weather" aria-label="Weer">
+                  ${WEATHER_OPTIONS.map((w) => `<option value="${w}">${WEATHER_LABELS[w]}</option>`).join('')}
+                </select>
+              </div>
+            </div>
+
+            <div class="genesis-section">
+              <div class="genesis-section-title"><span>Atmosfeer &amp; Kosmos</span></div>
+              ${this._sliderHtml('clouds', 'Wolken', 0, 1.6, 0.02, 0.9, '0.90')}
+              ${this._sliderHtml('atmosphere', 'Atmosfeer', 0, 2.5, 0.02, 0.58, '0.58')}
+              ${this._sliderHtml('rings', 'Ringen', 0, 1, 0.01, 0, '0.00')}
+              ${this._sliderHtml('eclipse', 'Eclips', 0, 1, 0.01, 0, '0.00')}
+              <label class="genesis-switch-row">
+                <span>🌋 Actieve Vulkanen</span>
+                <input type="checkbox" id="gen-chk-volcanoes" />
+              </label>
+            </div>
+
+            <div class="genesis-section">
+              <div class="genesis-section-title"><span>Biosfeer &amp; Licht</span></div>
+              ${this._sliderHtml('biolum', 'Bioluminescentie', 0, 2.2, 0.05, 0.9, '0.90')}
+              ${this._sliderHtml('nightLights', 'Nachtlichten', 0, 3.0, 0.05, 1.0, '1.00')}
+              ${this._sliderHtml('biodiversity', 'Biodiversiteit', 0, 2.0, 0.05, 1.0, '1.00')}
+            </div>
+          </section>
+
+          <!-- TAB 2: GOD-POWERS -->
+          <section class="genesis-tabpanel is-hidden" role="tabpanel" data-gen-tabpanel="powers">
+            <div class="genesis-hint-box" id="gen-power-hint">
+              Selecteer een kracht en klik/tap kort op de planeet (&lt;8px). In <strong>Inspect</strong> blijft camera-orbit altijd vrij.
+            </div>
+            <div class="genesis-powers-grid" id="gen-powers-grid">
+              ${GOD_POWERS.map((pw) => `
+                <button type="button" class="genesis-power-card ${pw.id === 'inspect' ? 'is-active' : ''}" data-gen-power="${pw.id}" aria-pressed="${pw.id === 'inspect' ? 'true' : 'false'}">
+                  <span class="gp-head"><span class="gp-icon" aria-hidden="true">${pw.icon}</span><span>${escapeHtml(pw.label)}</span></span>
+                  <span class="gp-desc">${escapeHtml(pw.desc)}</span>
+                </button>
+              `).join('')}
+            </div>
+          </section>
+
+          <!-- TAB 3: BESCHAVING -->
+          <section class="genesis-tabpanel is-hidden" role="tabpanel" data-gen-tabpanel="beschaving">
+            <div class="genesis-section">
+              <div class="genesis-section-title"><span>Beschaving Telemetrie</span><span id="gen-stat-era-badge">Stone</span></div>
+              <div class="genesis-stats-grid" id="gen-stats-grid">
+                <div class="genesis-stat"><span class="genesis-stat-label">Epoch</span><span class="genesis-stat-value is-accent" id="gen-st-epoch">0%</span></div>
+                <div class="genesis-stat"><span class="genesis-stat-label">Era</span><span class="genesis-stat-value" id="gen-st-era">Stone</span></div>
+                <div class="genesis-stat"><span class="genesis-stat-label">Dag / Jaar</span><span class="genesis-stat-value" id="gen-st-day">1 / 1</span></div>
+                <div class="genesis-stat"><span class="genesis-stat-label">Levend</span><span class="genesis-stat-value" id="gen-st-alive">0</span></div>
+                <div class="genesis-stat"><span class="genesis-stat-label">Stammen</span><span class="genesis-stat-value is-accent" id="gen-st-tribes">0</span></div>
+                <div class="genesis-stat"><span class="genesis-stat-label">Gebouwen</span><span class="genesis-stat-value" id="gen-st-buildings">0</span></div>
+                <div class="genesis-stat"><span class="genesis-stat-label">Oorlogen</span><span class="genesis-stat-value" id="gen-st-wars">0</span></div>
+                <div class="genesis-stat"><span class="genesis-stat-label">Geboorten</span><span class="genesis-stat-value" id="gen-st-births">0</span></div>
+                <div class="genesis-stat"><span class="genesis-stat-label">Sterfte</span><span class="genesis-stat-value" id="gen-st-deaths">0</span></div>
+              </div>
+            </div>
+
+            <div class="genesis-section">
+              <div class="genesis-section-title"><span>Globale Acties</span></div>
+              <div class="genesis-btn-grid-3">
+                <button type="button" class="genesis-btn" data-gen-civ="new-tribe">+ Stam</button>
+                <button type="button" class="genesis-btn" data-gen-civ="peace">☮ Vrede</button>
+                <button type="button" class="genesis-btn is-danger" data-gen-civ="war">⚔ Oorlog</button>
+                <button type="button" class="genesis-btn" data-gen-civ="tech">⚡ Tech+</button>
+                <button type="button" class="genesis-btn is-amber" data-gen-civ="plague">☣ Plaag</button>
+                <button type="button" class="genesis-btn is-active" data-gen-civ="bless">✧ Zegen</button>
+              </div>
+            </div>
+
+            <div class="genesis-section">
+              <div class="genesis-section-title"><span>Actieve Stammen</span><button type="button" class="genesis-btn is-compact" id="gen-btn-refresh-tribes">↻</button></div>
+              <div class="genesis-tribes-list" id="gen-tribes-list">
+                <div class="genesis-empty">Nog geen stammen actief.</div>
+              </div>
+            </div>
+          </section>
+
+          <!-- TAB 4: WERELDEN -->
+          <section class="genesis-tabpanel is-hidden" role="tabpanel" data-gen-tabpanel="werelden">
+            <div class="genesis-section">
+              <div class="genesis-section-title"><span>5 Genesis Scenario's</span></div>
+              <div class="genesis-scenarios-list" id="gen-scenarios-list"></div>
+            </div>
+            <div class="genesis-section">
+              <div class="genesis-section-title"><span>6 Opslagslots (lokaal)</span></div>
+              <div class="genesis-slots-list" id="gen-slots-list"></div>
+            </div>
+          </section>
+        </div>
+      </aside>
+
+      <!-- Quick God-Powers Palette Bar -->
+      <div class="genesis-quickbar is-hidden" id="genesis-quickbar" role="toolbar" aria-label="Snelle God-Powers balk">
+        ${GOD_POWERS.map((pw) => `
+          <button type="button" class="genesis-power-chip ${pw.id === 'inspect' ? 'is-active' : ''}" data-gen-power="${pw.id}" title="${escapeHtml(pw.desc)}" aria-pressed="${pw.id === 'inspect' ? 'true' : 'false'}">
+            <span class="gpc-icon" aria-hidden="true">${pw.icon}</span>
+            <span>${escapeHtml(pw.short)}</span>
+          </button>
+        `).join('')}
+      </div>
+
+      <!-- Floating Return-to-Genesis Pill (visible when in FPS Dive) -->
+      <button type="button" class="genesis-return-pill is-hidden" id="genesis-return-pill" aria-label="Terug naar Genesis overzicht">
+        <span aria-hidden="true">←</span>
+        <span>Terug naar Genesis</span>
+      </button>
+    `;
+
+    document.body.appendChild(root);
+    this._root = root;
+    this._togglePill = root.querySelector('#genesis-toggle-pill');
+    this._panel = root.querySelector('#genesis-panel');
+    this._quickbar = root.querySelector('#genesis-quickbar');
+    this._returnPill = root.querySelector('#genesis-return-pill');
+
+    this._refs = {
+      subtitle: root.querySelector('#gen-subtitle'),
+      liveClock: root.querySelector('#gen-live-clock'),
+      seedInput: root.querySelector('#gen-seed-input'),
+      pauseBtn: root.querySelector('#gen-btn-pause'),
+      seasonSel: root.querySelector('#gen-sel-season'),
+      weatherSel: root.querySelector('#gen-sel-weather'),
+      volcanoChk: root.querySelector('#gen-chk-volcanoes'),
+      powerHint: root.querySelector('#gen-power-hint'),
+      tribesList: root.querySelector('#gen-tribes-list'),
+      scenariosList: root.querySelector('#gen-scenarios-list'),
+      slotsList: root.querySelector('#gen-slots-list'),
+      eraBadge: root.querySelector('#gen-stat-era-badge'),
+      stats: {
+        epoch: root.querySelector('#gen-st-epoch'),
+        era: root.querySelector('#gen-st-era'),
+        day: root.querySelector('#gen-st-day'),
+        alive: root.querySelector('#gen-st-alive'),
+        tribes: root.querySelector('#gen-st-tribes'),
+        buildings: root.querySelector('#gen-st-buildings'),
+        wars: root.querySelector('#gen-st-wars'),
+        births: root.querySelector('#gen-st-births'),
+        deaths: root.querySelector('#gen-st-deaths'),
+      },
+      sliders: {},
+      vals: {},
+    };
+
+    for (const key of ['speed', 'hour', 'water', 'relief', 'temp', 'moist', 'clouds', 'atmosphere', 'rings', 'eclipse', 'biolum', 'nightLights', 'biodiversity']) {
+      this._refs.sliders[key] = root.querySelector(`#gen-sl-${key}`);
+      this._refs.vals[key] = root.querySelector(`#gen-val-${key}`);
+    }
+  }
+
+  _sliderHtml(key, label, min, max, step, value, initialText) {
+    return `
+      <div class="genesis-slider-row">
+        <div class="genesis-slider-label">
+          <strong>${escapeHtml(label)}</strong>
+          <span class="genesis-slider-val" id="gen-val-${key}">${escapeHtml(initialText)}</span>
+        </div>
+        <input type="range" class="genesis-range" id="gen-sl-${key}" min="${min}" max="${max}" step="${step}" value="${value}" aria-label="${escapeHtml(label)}" />
+      </div>
+    `;
+  }
+
+  // ---------- Event Wiring ----------
+
+  _bindEvents(signal) {
+    const root = this._root;
+    if (!root) return;
+
+    // Toggle & close
+    this._togglePill?.addEventListener('click', () => this.toggleOpen(), { signal });
+    root.querySelector('#gen-btn-close')?.addEventListener('click', () => this.setOpen(false), { signal });
+
+    // Return from FPS dive pill
+    this._returnPill?.addEventListener('click', () => {
+      this.setInFpsDive(false);
+      this._onReturnFromFps?.();
+    }, { signal });
+
+    // Tabs
+    root.querySelectorAll('[data-gen-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => this.setTab(btn.dataset.genTab), { signal });
+    });
+
+    // Power selectors (both panel cards & quickbar chips)
+    root.querySelectorAll('[data-gen-power]').forEach((btn) => {
+      btn.addEventListener('click', () => this.setPower(btn.dataset.genPower), { signal });
+    });
+
+    // Prominent FPS Dive button
+    root.querySelector('#gen-btn-dive-fps')?.addEventListener('click', () => this._enterFpsDefault(), { signal });
+
+    // Seed controls
+    const applySeed = () => {
+      const raw = Number(this._refs.seedInput?.value);
+      const next = Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : Math.floor(Math.random() * 899999) + 10000;
+      this._planet?.setSeed?.(next);
+      this._syncControlsFromPlanet();
+      this._renderTelemetry();
+      this._renderTribes();
+      this._toast(`✦ Nieuwe wereld seed: ${next}`, 'ok', 1800);
+      this._syncHud();
+    };
+    root.querySelector('#gen-seed-apply')?.addEventListener('click', applySeed, { signal });
+    this._refs.seedInput?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        applySeed();
+      }
+    }, { signal });
+    root.querySelector('#gen-seed-rnd')?.addEventListener('click', () => {
+      const rnd = Math.floor(Math.random() * 899999) + 10000;
+      if (this._refs.seedInput) this._refs.seedInput.value = String(rnd);
+      applySeed();
+    }, { signal });
+
+    // Pause
+    this._refs.pauseBtn?.addEventListener('click', () => {
+      const p = this._planet;
+      if (!p) return;
+      const next = !p.paused;
+      p.setPaused?.(next);
+      this._syncPauseBtn();
+      this._syncHud();
+    }, { signal });
+
+    // Sliders
+    const bindSlider = (key, handler) => {
+      const el = this._refs.sliders[key];
+      if (!el) return;
+      el.addEventListener('input', () => {
+        const val = parseFloat(el.value);
+        if (!Number.isFinite(val)) return;
+        handler(val);
+        this._updateSliderLabel(key, val);
+      }, { signal });
+    };
+
+    bindSlider('speed', (v) => {
+      this._planet?.setSpeed?.(v);
+      if (v > 0 && this._planet?.paused) {
+        this._planet.setPaused?.(false);
+        this._syncPauseBtn();
+      }
+    });
+    bindSlider('hour', (v) => this._planet?.setHour?.(v));
+    bindSlider('water', (v) => this._planet?.setWaterOverride?.(v));
+    bindSlider('relief', (v) => this._planet?.setTerrain?.(v));
+    bindSlider('temp', (v) => {
+      const moist = parseFloat(this._refs.sliders.moist?.value ?? '0');
+      this._planet?.setClimate?.(v, Number.isFinite(moist) ? moist : 0);
+    });
+    bindSlider('moist', (v) => {
+      const temp = parseFloat(this._refs.sliders.temp?.value ?? '0');
+      this._planet?.setClimate?.(Number.isFinite(temp) ? temp : 0, v);
+    });
+    bindSlider('clouds', (v) => this._planet?.setCloudOpacity?.(v));
+    bindSlider('atmosphere', (v) => this._planet?.setAtmosphere?.(v));
+    bindSlider('rings', (v) => this._planet?.setRings?.(v));
+    bindSlider('eclipse', (v) => this._planet?.setEclipse?.(v));
+    bindSlider('biolum', (v) => this._planet?.setBioluminescence?.(v));
+    bindSlider('nightLights', (v) => this._planet?.setNightLights?.(v));
+    bindSlider('biodiversity', (v) => this._planet?.setBiodiversity?.(v));
+
+    // Season & Weather selects
+    this._refs.seasonSel?.addEventListener('change', () => {
+      this._season = this._refs.seasonSel.value || 'auto';
+      this._planet?.setSeason?.(this._season);
+      this._syncHud();
+    }, { signal });
+
+    this._refs.weatherSel?.addEventListener('change', () => {
+      this._weather = this._refs.weatherSel.value || 'clear';
+      this._planet?.setWeather?.(this._weather);
+      this._syncHud();
+    }, { signal });
+
+    // Volcanoes toggle
+    this._refs.volcanoChk?.addEventListener('change', () => {
+      this._planet?.setVolcanoes?.(!!this._refs.volcanoChk.checked);
+      this._syncHud();
+    }, { signal });
+
+    // Global Civ actions
+    root.querySelectorAll('[data-gen-civ]').forEach((btn) => {
+      btn.addEventListener('click', () => this._handleGlobalCivAction(btn.dataset.genCiv), { signal });
+    });
+    root.querySelector('#gen-btn-refresh-tribes')?.addEventListener('click', () => {
+      this._renderTelemetry();
+      this._renderTribes();
+    }, { signal });
+
+    // Delegated clicks for tribes, scenarios, slots
+    this._refs.tribesList?.addEventListener('click', (e) => {
+      const btn = e.target.closest?.('[data-gen-tribe-action]');
+      if (!btn) return;
+      const tid = Number(btn.dataset.tribeId);
+      const act = btn.dataset.genTribeAction;
+      if (Number.isFinite(tid)) this._handleTribeAction(tid, act);
+    }, { signal });
+
+    this._refs.scenariosList?.addEventListener('click', (e) => {
+      const card = e.target.closest?.('[data-gen-scenario]');
+      if (!card) return;
+      this.applyScenario(card.dataset.genScenario);
+    }, { signal });
+
+    this._refs.slotsList?.addEventListener('click', (e) => {
+      const btn = e.target.closest?.('[data-gen-slot-action]');
+      if (!btn) return;
+      const idx = Number(btn.dataset.slotIdx);
+      const act = btn.dataset.genSlotAction;
+      if (act === 'save') this.saveWorldSlot(idx);
+      else if (act === 'load') this.loadWorldSlot(idx);
+      else if (act === 'delete') this.deleteWorldSlot(idx);
+    }, { signal });
+
+    // Canvas raycasting listeners (delegated on document so canvas swaps stay safe)
+    document.addEventListener('pointerdown', (e) => this._onPointerDown(e), { signal, passive: true });
+    document.addEventListener('pointerup', (e) => this._onPointerUp(e), { signal, passive: true });
+    document.addEventListener('pointercancel', () => { this._pointerDown = null; }, { signal, passive: true });
+
+    // Escape closes armed power first (never breaks OrbitControls)
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && this._power !== 'inspect' && !this._inFpsDive) {
+        this.setPower('inspect');
+      }
+    }, { signal });
+  }
+
+  // ---------- UI Sync ----------
+
+  _syncVisibility() {
+    if (!this._root) return;
+    if (typeof document !== 'undefined') {
+      document.body?.classList.toggle('eden-genesis-mode', !this._inFpsDive && this._open);
+    }
+    if (this._inFpsDive) {
+      this._togglePill?.classList.add('is-hidden');
+      this._panel?.classList.add('is-closed', 'is-hidden');
+      this._quickbar?.classList.add('is-hidden');
+      this._returnPill?.classList.remove('is-hidden');
+      return;
+    }
+
+    this._returnPill?.classList.add('is-hidden');
+    this._togglePill?.classList.remove('is-hidden');
+    this._togglePill?.setAttribute('aria-expanded', this._open ? 'true' : 'false');
+    this._panel?.classList.remove('is-hidden');
+    this._panel?.classList.toggle('is-closed', !this._open);
+    this._quickbar?.classList.toggle('is-hidden', !this._open);
+  }
+
+  _syncPowerUi() {
+    if (this._root) {
+      this._root.querySelectorAll('[data-gen-power]').forEach((el) => {
+        const active = el.dataset.genPower === this._power;
+        el.classList.toggle('is-active', active);
+        el.setAttribute('aria-pressed', active ? 'true' : 'false');
+      });
+    }
+    if (typeof document !== 'undefined') {
+      document.body?.classList.toggle('genesis-power-active', this._power !== 'inspect');
+      document.body?.classList.toggle('genesis-power-dive', this._power === 'dive');
+    }
+    if (this._refs.powerHint) {
+      const pw = GOD_POWERS.find((p) => p.id === this._power);
+      this._refs.powerHint.innerHTML = pw && pw.id !== 'inspect'
+        ? `<strong>${escapeHtml(pw.icon)} ${escapeHtml(pw.label)} actief:</strong> ${escapeHtml(pw.desc)}. Klik kort op de planeet (&lt;8px) of druk <code>Esc</code> voor Inspect.`
+        : 'Selecteer een kracht en klik/tap kort op de planeet (&lt;8px). In <strong>Inspect</strong> blijft camera-orbit altijd vrij.';
+    }
+  }
+
+  _syncPauseBtn() {
+    if (!this._refs.pauseBtn) return;
+    const paused = !!this._planet?.paused;
+    this._refs.pauseBtn.textContent = paused ? '▶ Hervat' : '⏸ Pauze';
+    this._refs.pauseBtn.classList.toggle('is-active', paused);
+  }
+
+  _updateSliderLabel(key, val) {
+    const out = this._refs?.vals?.[key];
+    if (!out) return;
+    const v = Number(val);
+    if (key === 'speed') out.textContent = `${v.toFixed(1)}×`;
+    else if (key === 'hour') {
+      const txt = formatHour(v);
+      out.textContent = txt;
+      if (this._refs.liveClock) this._refs.liveClock.textContent = txt;
+    } else if (key === 'temp' || key === 'moist') {
+      out.textContent = `${v >= 0 ? '+' : ''}${v.toFixed(2)}`;
+    } else {
+      out.textContent = v.toFixed(2);
+    }
+  }
+
+  _syncControlsFromPlanet() {
+    if (!this._refs?.sliders) return;
+    const st = this.getState();
+    const sc = GENESIS_SCENARIOS.find((s) => s.id === this._scenarioId);
+    if (this._refs.subtitle) {
+      this._refs.subtitle.textContent = `Seed ${st.seed} · ${sc?.name ?? 'Aangepast'}`;
+    }
+    if (this._refs.seedInput) this._refs.seedInput.value = String(st.seed);
+    this._syncPauseBtn();
+
+    const setSlider = (key, val) => {
+      const el = this._refs.sliders[key];
+      if (!el || !Number.isFinite(val)) return;
+      el.value = String(val);
+      this._updateSliderLabel(key, val);
+    };
+
+    setSlider('speed', st.speed);
+    setSlider('hour', st.hour);
+    setSlider('water', st.water);
+    setSlider('relief', st.relief);
+    setSlider('temp', st.temp);
+    setSlider('moist', st.moist);
+    setSlider('clouds', st.clouds);
+    setSlider('atmosphere', st.atmosphere);
+    setSlider('rings', st.rings);
+    setSlider('eclipse', st.eclipse);
+    setSlider('biolum', st.biolum);
+    setSlider('nightLights', st.nightLights);
+    setSlider('biodiversity', st.biodiversity);
+
+    if (this._refs.seasonSel) this._refs.seasonSel.value = this._season;
+    if (this._refs.weatherSel) this._refs.weatherSel.value = this._weather;
+    if (this._refs.volcanoChk) this._refs.volcanoChk.checked = !!st.volcanoes;
+    this._syncPowerUi();
+  }
+
+  _syncLiveReadouts() {
+    const s = this._planet?.state;
+    if (!s) return;
+    if (this._refs.liveClock && Number.isFinite(s.hour)) {
+      this._refs.liveClock.textContent = formatHour(s.hour);
+    }
+  }
+
+  _renderTelemetry() {
+    const s = this._planet?.state;
+    const refs = this._refs.stats;
+    if (!refs || !s) return;
+    const epochPct = `${Math.round(clamp(Number(s.epoch ?? 0), 0, 1) * 100)}%`;
+    const era = String(s.eraName ?? 'Stone');
+    if (refs.epoch) refs.epoch.textContent = epochPct;
+    if (refs.era) refs.era.textContent = era;
+    if (this._refs.eraBadge) this._refs.eraBadge.textContent = era;
+    if (refs.day) refs.day.textContent = `${s.day ?? 1} / ${s.year ?? 1}`;
+    if (refs.alive) refs.alive.textContent = String(s.alive ?? 0);
+    if (refs.tribes) refs.tribes.textContent = String(s.tribes ?? 0);
+    if (refs.buildings) refs.buildings.textContent = String(s.buildings ?? 0);
+    if (refs.wars) refs.wars.textContent = String(s.wars ?? 0);
+    if (refs.births) refs.births.textContent = String(s.births ?? 0);
+    if (refs.deaths) refs.deaths.textContent = String(s.deaths ?? 0);
+  }
+
+  _renderTribes() {
+    const host = this._refs.tribesList;
+    if (!host) return;
+    const tribes = this._wasm?.getAllTribes?.(false) ?? [];
+    if (!tribes.length) {
+      host.innerHTML = '<div class="genesis-empty">Nog geen stammen actief. Klik <strong>+ Stam</strong> of gebruik de <strong>Plaats Stam</strong> God-Power.</div>';
+      return;
+    }
+
+    host.innerHTML = tribes.map((t) => {
+      const hex = rgbToHex(t.color);
+      return `
+        <div class="genesis-tribe-card">
+          <div class="genesis-tribe-head">
+            <span class="genesis-tribe-name">
+              <span class="genesis-tribe-swatch" style="background:${hex};color:${hex};"></span>
+              <span>Stam #${t.id + 1}</span>
+            </span>
+            <span class="genesis-tribe-members">${t.memberCount ?? 0} leden</span>
+          </div>
+          <div class="genesis-tribe-res">
+            <span title="Voedsel">🌾 ${Math.floor(t.food ?? 0)}</span>
+            <span title="Hout">🪵 ${Math.floor(t.wood ?? 0)}</span>
+            <span title="Steen">🪨 ${Math.floor(t.stone ?? 0)}</span>
+            <span title="Metaal">⚙ ${Math.floor(t.metal ?? 0)}</span>
+          </div>
+          <div class="genesis-tribe-actions">
+            <button type="button" class="genesis-btn is-compact" data-gen-tribe-action="follow" data-tribe-id="${t.id}">Volg</button>
+            <button type="button" class="genesis-btn is-compact" data-gen-tribe-action="resources" data-tribe-id="${t.id}">+Res</button>
+            <button type="button" class="genesis-btn is-compact" data-gen-tribe-action="tech" data-tribe-id="${t.id}">Tech+</button>
+            <button type="button" class="genesis-btn is-compact is-active" data-gen-tribe-action="dive" data-tribe-id="${t.id}">Land FPS</button>
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  _renderScenarios() {
+    const host = this._refs.scenariosList;
+    if (!host) return;
+    host.innerHTML = GENESIS_SCENARIOS.map((sc) => `
+      <button type="button" class="genesis-scenario-card ${sc.id === this._scenarioId ? 'is-active' : ''}" data-gen-scenario="${sc.id}">
+        <div class="genesis-scenario-head">
+          <span>${escapeHtml(sc.name)}</span>
+          <span class="genesis-scenario-seed">SEED ${sc.seed}</span>
+        </div>
+        <div class="genesis-scenario-desc">${escapeHtml(sc.desc)}</div>
+      </button>
+    `).join('');
+  }
+
+  _renderSlots() {
+    const host = this._refs.slotsList;
+    if (!host) return;
+    const slots = this._readSlots();
+    host.innerHTML = slots.map((snap, idx) => {
+      if (!snap) {
+        return `
+          <div class="genesis-slot-card">
+            <div class="genesis-slot-meta">
+              <span class="genesis-slot-title">Slot ${idx + 1} — Leeg</span>
+              <span class="genesis-slot-sub">Klaar voor snapshot</span>
+            </div>
+            <div class="genesis-slot-actions">
+              <button type="button" class="genesis-btn is-compact is-active" data-gen-slot-action="save" data-slot-idx="${idx}">Opslaan</button>
+            </div>
+          </div>
+        `;
+      }
+      return `
+        <div class="genesis-slot-card is-filled">
+          <div class="genesis-slot-meta">
+            <span class="genesis-slot-title">Slot ${idx + 1}: ${escapeHtml(snap.name)}</span>
+            <span class="genesis-slot-sub">${escapeHtml(formatTimestamp(snap.timestamp))}</span>
+          </div>
+          <div class="genesis-slot-sub">
+            Seed ${snap.seed} · ${snap.tribeCount ?? 0} stammen · ${escapeHtml(snap.eraName ?? 'Stone')} · ${Math.round((snap.epoch ?? 0) * 100)}%
+          </div>
+          <div class="genesis-slot-actions">
+            <button type="button" class="genesis-btn is-compact is-active" data-gen-slot-action="load" data-slot-idx="${idx}">Laad</button>
+            <button type="button" class="genesis-btn is-compact" data-gen-slot-action="save" data-slot-idx="${idx}">Overschrijf</button>
+            <button type="button" class="genesis-btn is-compact is-danger" data-gen-slot-action="delete" data-slot-idx="${idx}">Wis</button>
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  // ---------- Civilization Actions ----------
+
+  _handleGlobalCivAction(action) {
+    const p = this._planet;
+    const w = this._wasm;
+    if (!p) return;
+
+    switch (action) {
+      case 'new-tribe':
+        p.createTribe?.(6);
+        this._toast('🏕 Nieuwe stam gesticht (6 kolonisten)', 'ok', 1800);
+        break;
+      case 'peace':
+        p.forcePeace?.();
+        this._toast('☮ Vrede afgekondigd tussen alle stammen', 'ok', 1800);
+        break;
+      case 'war':
+        p.declareWar?.();
+        this._toast('⚔ Oorlog verklaard!', 'warn', 1800);
+        break;
+      case 'tech': {
+        const tribes = w?.getAllTribes?.(true) ?? [];
+        if (tribes.length > 0 && w?.grantTechnology) {
+          for (const t of tribes) {
+            const cur = Number(w.getTechLevel?.(t.id) ?? 0);
+            w.grantTechnology(t.id, Math.min(23, cur + 1));
+          }
+        } else {
+          p.grantTech?.();
+        }
+        this._toast('⚡ Tech-sprong toegekend aan beschaving', 'ok', 1800);
+        break;
+      }
+      case 'plague':
+        p.startOutbreak?.(3);
+        this._toast('☣ Plaag uitgebroken', 'warn', 1800);
+        break;
+      case 'bless':
+        p.blessing?.();
+        this._toast('✧ Alle stammen gezegend (+grondstoffen & flora)', 'ok', 2000);
+        break;
+      default:
+        return;
+    }
+
+    w?.invalidateTribesCache?.();
+    this._renderTelemetry();
+    this._renderTribes();
+    this._syncHud();
+  }
+
+  _getTribeWorldDirection(tribeId) {
+    const w = this._wasm;
+    const r = this._renderer;
+    const data = w?.getOrganismData?.();
+    if (!data || !r) return null;
+
+    let sx = 0;
+    let sy = 0;
+    let sz = 0;
+    let count = 0;
+    for (let i = 0; i < data.count; i++) {
+      if (!data.alive[i] || data.tribeIds[i] !== tribeId) continue;
+      const org = r.organisms?.get?.(i);
+      if (org?.position) {
+        sx += org.position.x;
+        sy += org.position.y;
+        sz += org.position.z;
+        count++;
+      } else if (typeof r.positionOnPlanetSurface === 'function') {
+        const surf = r.positionOnPlanetSurface(data.positionsX[i], data.positionsZ[i], 0);
+        if (surf?.position) {
+          sx += surf.position.x;
+          sy += surf.position.y;
+          sz += surf.position.z;
+          count++;
+        }
+      }
+    }
+
+    if (count === 0) return null;
+    const local = new THREE.Vector3(sx / count, sy / count, sz / count).normalize();
+    const world = local.clone();
+    if (r.planetGroup?.quaternion) {
+      world.applyQuaternion(r.planetGroup.quaternion).normalize();
+    }
+    return { local, world };
+  }
+
+  _handleTribeAction(tribeId, action) {
+    const w = this._wasm;
+    const p = this._planet;
+    if (!p) return;
+
+    if (action === 'resources') {
+      w?.giveResources?.(tribeId, 120, 80, 50, 25);
+      w?.invalidateTribesCache?.();
+      this._renderTribes();
+      this._toast(`📦 +Grondstoffen gegeven aan Stam #${tribeId + 1}`, 'ok', 1600);
+      return;
+    }
+
+    if (action === 'tech') {
+      const cur = Number(w?.getTechLevel?.(tribeId) ?? 0);
+      w?.grantTechnology?.(tribeId, Math.min(23, cur + 1));
+      this._renderTelemetry();
+      this._toast(`⚡ Tech+ voor Stam #${tribeId + 1}`, 'ok', 1600);
+      return;
+    }
+
+    const pos = this._getTribeWorldDirection(tribeId);
+    if (action === 'follow') {
+      if (pos) {
+        const latDeg = Math.asin(clamp(pos.local.y, -1, 1)) * (180 / Math.PI);
+        const lonDeg = Math.atan2(pos.local.z, pos.local.x) * (180 / Math.PI);
+        p.setCameraMode?.('orbit');
+        p.setFocus?.(latDeg, lonDeg);
+        p.setZoom?.(82);
+        this._toast(`🛰 Camera volgt Stam #${tribeId + 1}`, 'info', 1600);
+      } else {
+        p.setCameraMode?.('tribe');
+        this._toast(`🛰 Camera naar Stam-overzicht`, 'info', 1600);
+      }
+      return;
+    }
+
+    if (action === 'dive') {
+      if (pos) {
+        this._diveToWorldDir(pos.world, `Stam #${tribeId + 1}`);
+      } else {
+        this._enterFpsDefault();
+      }
+    }
+  }
+
+  // ---------- FPS Dive Helpers ----------
+
+  _enterFpsDefault() {
+    const p = this._planet;
+    if (!p) return;
+    const targetBiome = this._scenarioId === 'ijstijd'
+      ? 'glacier'
+      : this._scenarioId === 'vulkaanwereld'
+        ? 'volcanic'
+        : 'rainforest';
+    this.setInFpsDive(true);
+    p.diveToSurface?.(targetBiome, true);
+    this._onEnterFps?.({ biome: targetBiome });
+    this._toast(`✦ Duikt naar ${targetBiome} FPS…`, 'ok', 1800);
+  }
+
+  _diveToWorldDir(worldDir, label = 'Oppervlak') {
+    const p = this._planet;
+    const r = this._renderer;
+    if (!p || !r) return;
+
+    const dir = worldDir.clone().normalize();
+    const probe = dir.clone().multiplyScalar(52);
+    const surf = r.getSurfaceInfoAtWorldPos?.(probe);
+    const surfR = surf?.surfaceRadius ?? 50.8;
+    const eyeH = Number(p.fpsEyeHeight ?? 1.75);
+    const targetPos = dir.clone().multiplyScalar(surfR + eyeH);
+
+    const ref = Math.abs(dir.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
+    const targetFwd = new THREE.Vector3().crossVectors(ref, dir).normalize();
+
+    this.setInFpsDive(true);
+    if (typeof p.setFreeFly === 'function' && p.freeFlyPos) {
+      p.setFreeFly(true, { diveToSurface: false, locomotionMode: 'walk' });
+      p.fpsLocomotionMode = 'walk';
+      p.fpsGrounded = false;
+      p.freeFlyDive = {
+        startPos: p.freeFlyPos.clone(),
+        targetPos,
+        startForward: p.freeFlyForward?.clone?.() ?? targetFwd.clone(),
+        targetForward: targetFwd,
+        startPitch: Number(p.freeFlyPitch ?? 0),
+        targetPitch: -0.04,
+        startMs: performance.now(),
+        t: 0,
+        dur: 1.15,
+        landInWalk: true,
+      };
+    } else {
+      p.diveToSurface?.(surf?.biome || 'rainforest', true);
+    }
+
+    this._onEnterFps?.({ biome: surf?.biome || 'rainforest', worldDir: dir });
+    this._toast(`✦ FPS Duik → ${surf?.biome ? `${surf.biome} (${label})` : label}`, 'ok', 1800);
+  }
+
+  // ---------- Sphere Raycasting & God-Powers ----------
+
+  _isPlanetCanvasTarget(target) {
+    if (!target || this._root?.contains?.(target)) return false;
+    const canvas = this._pipeline?.planetCanvas ?? this._renderer?.canvas;
+    const orbit = this._pipeline?.orbitLayer;
+    return target === canvas || target === orbit || target.id === 'planet-canvas' || target.id === 'orbit-layer';
+  }
+
+  _onPointerDown(e) {
+    if (this._disposed || this._inFpsDive || this._power === 'inspect') return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (!this._isPlanetCanvasTarget(e.target)) return;
+    this._pointerDown = { id: e.pointerId, x: e.clientX, y: e.clientY };
+  }
+
+  _onPointerUp(e) {
+    if (!this._pointerDown || e.pointerId !== this._pointerDown.id) return;
+    const start = this._pointerDown;
+    this._pointerDown = null;
+
+    if (this._disposed || this._inFpsDive || this._power === 'inspect') return;
+    const delta = Math.hypot(e.clientX - start.x, e.clientY - start.y);
+    if (delta >= CLICK_DELTA_PX) return; // User was orbiting, not clicking
+
+    const hit = this._raycastPlanet(e.clientX, e.clientY);
+    if (!hit) return;
+
+    const pw = GOD_POWERS.find((g) => g.id === this._power);
+    this._showClickPulse(e.clientX, e.clientY, pw?.color ?? '#38d9c0');
+    this._applyPowerAtHit(this._power, hit);
+  }
+
+  _raycastPlanet(clientX, clientY) {
+    const r = this._renderer;
+    const mesh = r?.planetMesh || r?.planet;
+    const cam = r?.camera;
+    const canvas = this._pipeline?.planetCanvas ?? r?.canvas;
+    if (!mesh || !cam || !canvas) return null;
+
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+
+    this._ndc.set(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1,
+    );
+    this._raycaster.setFromCamera(this._ndc, cam);
+    const hits = this._raycaster.intersectObject(mesh, false);
+    if (!hits.length) return null;
+
+    const hit = hits[0];
+    const worldPt = hit.point.clone();
+    const localPt = this._tmpLocal.copy(worldPt);
+    const planetGroup = r.planetGroup;
+    if (planetGroup?.worldToLocal) {
+      planetGroup.updateMatrixWorld?.(true);
+      planetGroup.worldToLocal(localPt);
+    } else if (planetGroup?.quaternion) {
+      this._tmpInvQuat.copy(planetGroup.quaternion).invert();
+      localPt.applyQuaternion(this._tmpInvQuat);
+    }
+
+    const localDir = this._tmpDir.copy(localPt).normalize();
+    const worldDir = this._tmpWorldDir.copy(worldPt).normalize();
+
+    // Exact inverse of PlanetRenderer.positionOnPlanetSurface(flatX, flatZ)
+    const lon = Math.atan2(localDir.z, localDir.x);
+    const lat = Math.asin(clamp(localDir.y, -1, 1));
+    const flatX = (lon / (Math.PI * 2)) * 100;
+    const flatZ = ((lat + Math.PI / 2) / Math.PI) * 100;
+
+    return {
+      worldPt,
+      worldDir: worldDir.clone(),
+      localPt: localPt.clone(),
+      localDir: localDir.clone(),
+      flatX,
+      flatZ,
+    };
+  }
+
+  _applyPowerAtHit(powerId, hit) {
+    const p = this._planet;
+    const r = this._renderer;
+    const w = this._wasm;
+    if (!p || !r) return;
+
+    switch (powerId) {
+      case 'dive':
+        this._diveToWorldDir(hit.worldDir, 'Gekozen plek');
+        break;
+
+      case 'tribe': {
+        if (!w?.createTribe || !w?.spawnOrganism) {
+          p.createTribe?.(6);
+          break;
+        }
+        const tid = w.createTribe();
+        if (tid === INVALID_ID) {
+          this._toast('Maximaal aantal stammen bereikt', 'warn', 1800);
+          return;
+        }
+        for (let i = 0; i < 6; i++) {
+          const ox = hit.flatX + (Math.random() - 0.5) * 4.5;
+          const oz = clamp(hit.flatZ + (Math.random() - 0.5) * 4.5, 4, 96);
+          w.spawnOrganism(Fs.HUMANOID, ox, 0, oz, tid);
+        }
+        w.giveResources?.(tid, 80, 60, 30, 15);
+        w.invalidateTribesCache?.();
+        this._renderTelemetry();
+        this._renderTribes();
+        this._toast(`🏕 Stam #${tid + 1} gesticht (6 leden)`, 'ok', 1900);
+        break;
+      }
+
+      case 'flora': {
+        if (!w?.spawnOrganism) {
+          p.spawn?.('plant', 12);
+          p.spawn?.('herbivore', 4);
+          break;
+        }
+        for (let i = 0; i < 12; i++) {
+          const ox = hit.flatX + (Math.random() - 0.5) * 8;
+          const oz = clamp(hit.flatZ + (Math.random() - 0.5) * 8, 3, 97);
+          w.spawnOrganism(Fs.PLANT, ox, 0, oz, INVALID_ID);
+        }
+        for (let i = 0; i < 4; i++) {
+          const ox = hit.flatX + (Math.random() - 0.5) * 6;
+          const oz = clamp(hit.flatZ + (Math.random() - 0.5) * 6, 3, 97);
+          w.spawnOrganism(Fs.HERBIVORE, ox, 0, oz, INVALID_ID);
+        }
+        this._renderTelemetry();
+        this._toast('🌿 12 planten + 4 herbivoren gezaaid', 'ok', 1700);
+        break;
+      }
+
+      case 'storm':
+        this._weather = 'storm';
+        if (this._refs.weatherSel) this._refs.weatherSel.value = 'storm';
+        p.setWeather?.('storm');
+        p.triggerLightning?.(1);
+        this._toast('⛈ Stormfront geactiveerd', 'info', 1800);
+        break;
+
+      case 'lightning':
+        r.handleLightningStrike?.({ position: hit.localPt });
+        r.particleSystem?.emitLightningFlash?.(hit.worldPt.x, hit.worldPt.y, hit.worldPt.z, 1.5);
+        r.visualEffects?.triggerLightningFlash?.();
+        r.visualEffects?.triggerScreenShake?.(0.55, 0.3);
+        p.triggerLightning?.(1);
+        this._toast('⚡ Blikseminslag!', 'warn', 1300);
+        break;
+
+      case 'meteor': {
+        const craters = r.terrainUniforms?.uCraters?.value;
+        if (Array.isArray(craters) && craters.length > 0) {
+          const cursor = Number(r.craterCursor ?? 0) % craters.length;
+          craters[cursor]?.set?.(hit.localDir.x, hit.localDir.y, hit.localDir.z, 1);
+          r.craterCursor = (cursor + 1) % craters.length;
+          r.visualEffects?.triggerScreenShake?.(0.95, 0.48);
+          r.visualEffects?.triggerLightningFlash?.();
+          r.particleSystem?.emitLightningFlash?.(hit.worldPt.x, hit.worldPt.y, hit.worldPt.z, 1.6);
+          r.startFire?.(null, 'terrain', hit.localPt.clone());
+          p.onPlanetEvent?.('meteor');
+        } else {
+          p.triggerMeteor?.();
+        }
+        this._toast('☄ Meteoor ingeslagen!', 'warn', 1700);
+        break;
+      }
+
+      case 'volcano':
+        p.setVolcanoes?.(true);
+        if (this._refs.volcanoChk) this._refs.volcanoChk.checked = true;
+        p.triggerEruption?.(1.15);
+        r.startFire?.(null, 'terrain', hit.localPt.clone());
+        r.visualEffects?.triggerScreenShake?.(0.7, 0.4);
+        this._toast('🌋 Vulkaanuitbarsting!', 'warn', 1800);
+        break;
+
+      case 'fire':
+        if (typeof r.startFire === 'function') {
+          r.startFire(null, 'terrain', hit.localPt.clone());
+        } else {
+          p.startFire?.(1);
+        }
+        this._toast('🔥 Bosbrand ontstoken', 'warn', 1500);
+        break;
+
+      case 'blessing':
+        p.blessing?.();
+        if (w?.spawnOrganism) {
+          for (let i = 0; i < 6; i++) {
+            const ox = hit.flatX + (Math.random() - 0.5) * 6;
+            const oz = clamp(hit.flatZ + (Math.random() - 0.5) * 6, 3, 97);
+            w.spawnOrganism(Fs.PLANT, ox, 0, oz, INVALID_ID);
+          }
+        }
+        this._renderTelemetry();
+        this._renderTribes();
+        this._toast('✧ Wereld gezegend — overvloed & groei!', 'ok', 1900);
+        break;
+
+      default:
+        break;
+    }
+
+    this._syncHud();
+  }
+
+  _showClickPulse(clientX, clientY, color) {
+    if (typeof document === 'undefined') return;
+    const pulse = document.createElement('span');
+    pulse.className = 'genesis-click-pulse';
+    pulse.style.left = `${clientX}px`;
+    pulse.style.top = `${clientY}px`;
+    pulse.style.setProperty('--gen-pulse-col', color);
+    document.body.appendChild(pulse);
+    window.setTimeout(() => pulse.remove(), 600);
+  }
+}

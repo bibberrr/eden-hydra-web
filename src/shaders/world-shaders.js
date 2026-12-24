@@ -262,6 +262,7 @@ export function createSurfaceInstancedMaterial(baseOpts = {}, uniforms = {}) {
   const uSurfaceBlend = toUniformNode(uniforms, 'uSurfaceBlend', 0);
   const uSkyHorizonCol = toUniformNode(uniforms, 'uSkyHorizonCol', new Color(0x88bbee));
   const uFogIntensity = toUniformNode(uniforms, 'uFogIntensity', 1);
+  const uFastPath = toUniformNode(uniforms, 'uFastPath', 0.0);
 
   const aCanopy = attribute('aCanopy', 'float');
   const aBaseH = attribute('aBaseH', 'float');
@@ -403,7 +404,7 @@ export function createSurfaceInstancedMaterial(baseOpts = {}, uniforms = {}) {
     const eView = normalize(cameraPosition.sub(vEcoWorldPos)).toVar();
 
     // Subsurface sunlight translucency through leafy canopies
-    If(vEcoCanopy.greaterThan(0.32).and(dayMask.greaterThan(0.01)), () => {
+    If(uFastPath.lessThan(0.5).and(vEcoCanopy.greaterThan(0.32)).and(dayMask.greaterThan(0.01)), () => {
       const backLit = pow(clamp(dot(eView, sDir.negate()), float(0.0), float(1.0)), float(2.8));
       const topRim = smoothstep(float(0.45), float(1.15), vEcoLocalY);
       outEmissive.addAssign(
@@ -415,7 +416,7 @@ export function createSurfaceInstancedMaterial(baseOpts = {}, uniforms = {}) {
       );
     });
 
-    If(uRainWetness.greaterThan(0.02), () => {
+    If(uFastPath.lessThan(0.5).and(uRainWetness.greaterThan(0.02)), () => {
       const wFres = pow(
         clamp(float(1.0).sub(abs(dot(wNorm, eView))), float(0.0001), float(1.0)),
         float(3.0),
@@ -425,8 +426,9 @@ export function createSurfaceInstancedMaterial(baseOpts = {}, uniforms = {}) {
 
     if (isRain) {
       If(
-        vEcoCanopy
-          .greaterThan(0.55)
+        uFastPath
+          .lessThan(0.5)
+          .and(vEcoCanopy.greaterThan(0.55))
           .and(nightMask.greaterThan(0.02))
           .and(uBiolum.greaterThan(0.02)),
         () => {
@@ -673,6 +675,7 @@ export function createGroundCarpetMaterial(baseOpts = {}, uniforms = {}) {
   const uClashColor = toUniformNode(uniforms, 'uClashColor', new Color(0x39ff14));
   const uClashAccent = toUniformNode(uniforms, 'uClashAccent', new Color(0xa855f7));
   const uClashMix = toUniformNode(uniforms, 'uClashMix', 0);
+  const uFastPath = toUniformNode(uniforms, 'uFastPath', 0.0);
 
   const aTip = attribute('aTip', 'float');
   const aCarpetMeta = attribute('aCarpetMeta', 'vec4');
@@ -786,7 +789,7 @@ export function createGroundCarpetMaterial(baseOpts = {}, uniforms = {}) {
       .toVar();
     const gNight = max(float(1.0).sub(smoothstep(float(-0.22), float(0.16), gSunDot)), uEclipse.mul(0.82)).toVar();
 
-    If(gDay.greaterThan(0.01), () => {
+    If(uFastPath.lessThan(0.5).and(gDay.greaterThan(0.01)), () => {
       const gv = normalize(cameraPosition.sub(vGrassWorldPos));
       const sss = pow(clamp(dot(gv, gs.negate()), float(0.0), float(1.0)), float(2.5));
       outEm.addAssign(
@@ -798,7 +801,7 @@ export function createGroundCarpetMaterial(baseOpts = {}, uniforms = {}) {
       );
     });
 
-    If(gNight.greaterThan(0.02), () => {
+    If(uFastPath.lessThan(0.5).and(gNight.greaterThan(0.02)), () => {
       outEm.addAssign(
         diffuseColor.rgb
           .mul(vec3(0.16, 0.34, 0.4))
@@ -901,11 +904,15 @@ export function createPortalGunFluidMaterial(uniforms = {}) {
     const gid = floor(cell);
     const f = fract(cell).sub(0.5);
     const rnd = pgHash(gid);
-    const bub = smoothstep(
-      float(0.32),
-      float(0.08),
-      length(f.sub(vec2(rnd.sub(0.5)).mul(0.35))),
-    ).mul(step(float(0.45), rnd));
+    const bub = float(1.0)
+      .sub(
+        smoothstep(
+          float(0.08),
+          float(0.32),
+          length(f.sub(vec2(rnd.sub(0.5)).mul(0.35))),
+        ),
+      )
+      .mul(step(float(0.45), rnd));
     const fres = pow(float(1.0).sub(abs(vNorm.z)).max(0.0), float(1.8));
     const baseCol = mix(
       uFluidCol.mul(0.62),
@@ -1019,6 +1026,7 @@ export function createLiquidVortexMaterial(
     uTex: { value: previewTex },
     uHasTex: { value: previewTex ? 1.0 : 0.0 },
     uLiveRt: { value: hasLiveRt ? 1.0 : 0.0 },
+    uFastPath: { value: 0.0 },
   };
 
   const uTime = toUniformNode(uniforms, 'uTime', 0);
@@ -1028,6 +1036,7 @@ export function createLiquidVortexMaterial(
   const uTexNode = createReactiveTextureUniform(uniforms, 'uTex', previewTex, false);
   const uHasTex = toUniformNode(uniforms, 'uHasTex', previewTex ? 1.0 : 0.0);
   const uLiveRt = toUniformNode(uniforms, 'uLiveRt', hasLiveRt ? 1.0 : 0.0);
+  const uFastPath = toUniformNode(uniforms, 'uFastPath', 0.0);
 
   const vUv = uv();
   const vClipPos = varying(modelViewProjection, 'vLvClipPos');
@@ -1050,7 +1059,11 @@ export function createLiquidVortexMaterial(
     const v = float(0.0).toVar();
     const a = float(0.5).toVar();
     const rot = mat2(0.8, 0.6, -0.6, 0.8);
-    Loop(4, () => {
+    const maxOct = select(uFastPath.greaterThan(0.5), int(2), int(4));
+    Loop({ start: 0, end: 4, type: 'int' }, ({ i }) => {
+      If(i.greaterThanEqual(maxOct), () => {
+        Break();
+      });
       v.addAssign(a.mul(lvNoise(p)));
       p.assign(rot.mul(p).mul(2.05));
       a.mulAssign(0.5);
@@ -1363,46 +1376,48 @@ export function createVoxelDdaMaterial(uniforms = {}, tex3d = null, dummyHydraTe
     const L = normalize(uInvModel.mul(vec4(uSunDir, 0.0)).xyz).toVar();
     const V = rd.negate().toVar();
 
-    // Analytic 12-step shadow ray
+    // Analytic 12-step shadow ray + 6-neighbor corner AO (skipped when uMaxSteps < 40)
     const shadow = float(1.0).toVar();
-    const sp = vec3(mapPos).add(0.5).add(N.mul(0.65)).toVar();
-    Loop({ start: 1, end: 13, type: 'int', condition: '<' }, ({ i: s }) => {
-      const q = ivec3(floor(sp.add(L.mul(float(s).mul(0.85))))).toVar();
-      const qOob = q.x
-        .lessThan(0)
-        .or(q.y.lessThan(0))
-        .or(q.z.lessThan(0))
-        .or(q.x.greaterThanEqual(sz))
-        .or(q.y.greaterThanEqual(sz))
-        .or(q.z.greaterThanEqual(sz));
-      If(qOob, () => {
-        Break();
-      });
-      const sm = sampleMat(q, sz, szF).toVar();
-      If(
-        sm
-          .greaterThan(0)
-          .and(sm.notEqual(4))
-          .and(sm.notEqual(6))
-          .and(sm.notEqual(7))
-          .and(sm.notEqual(10)),
-        () => {
-          shadow.assign(0.34);
+    const ao = float(1.0).toVar();
+    If(maxStepsI.greaterThanEqual(40), () => {
+      const sp = vec3(mapPos).add(0.5).add(N.mul(0.65)).toVar();
+      Loop({ start: 1, end: 13, type: 'int', condition: '<' }, ({ i: s }) => {
+        const q = ivec3(floor(sp.add(L.mul(float(s).mul(0.85))))).toVar();
+        const qOob = q.x
+          .lessThan(0)
+          .or(q.y.lessThan(0))
+          .or(q.z.lessThan(0))
+          .or(q.x.greaterThanEqual(sz))
+          .or(q.y.greaterThanEqual(sz))
+          .or(q.z.greaterThanEqual(sz));
+        If(qOob, () => {
           Break();
-        },
-      );
-    });
+        });
+        const sm = sampleMat(q, sz, szF).toVar();
+        If(
+          sm
+            .greaterThan(0)
+            .and(sm.notEqual(4))
+            .and(sm.notEqual(6))
+            .and(sm.notEqual(7))
+            .and(sm.notEqual(10)),
+          () => {
+            shadow.assign(0.34);
+            Break();
+          },
+        );
+      });
 
-    // 6-neighbor corner AO approximation
-    const airCell = mapPos.add(ivec3(round(N))).toVar();
-    const occ = float(0.0).toVar();
-    If(sampleMat(airCell.add(ivec3(1, 0, 0)), sz, szF).greaterThan(0), () => { occ.addAssign(0.14); });
-    If(sampleMat(airCell.add(ivec3(-1, 0, 0)), sz, szF).greaterThan(0), () => { occ.addAssign(0.14); });
-    If(sampleMat(airCell.add(ivec3(0, 1, 0)), sz, szF).greaterThan(0), () => { occ.addAssign(0.14); });
-    If(sampleMat(airCell.add(ivec3(0, -1, 0)), sz, szF).greaterThan(0), () => { occ.addAssign(0.14); });
-    If(sampleMat(airCell.add(ivec3(0, 0, 1)), sz, szF).greaterThan(0), () => { occ.addAssign(0.14); });
-    If(sampleMat(airCell.add(ivec3(0, 0, -1)), sz, szF).greaterThan(0), () => { occ.addAssign(0.14); });
-    const ao = clamp(float(1.0).sub(occ), float(0.38), float(1.0));
+      const airCell = mapPos.add(ivec3(round(N))).toVar();
+      const occ = float(0.0).toVar();
+      If(sampleMat(airCell.add(ivec3(1, 0, 0)), sz, szF).greaterThan(0), () => { occ.addAssign(0.14); });
+      If(sampleMat(airCell.add(ivec3(-1, 0, 0)), sz, szF).greaterThan(0), () => { occ.addAssign(0.14); });
+      If(sampleMat(airCell.add(ivec3(0, 1, 0)), sz, szF).greaterThan(0), () => { occ.addAssign(0.14); });
+      If(sampleMat(airCell.add(ivec3(0, -1, 0)), sz, szF).greaterThan(0), () => { occ.addAssign(0.14); });
+      If(sampleMat(airCell.add(ivec3(0, 0, 1)), sz, szF).greaterThan(0), () => { occ.addAssign(0.14); });
+      If(sampleMat(airCell.add(ivec3(0, 0, -1)), sz, szF).greaterThan(0), () => { occ.addAssign(0.14); });
+      ao.assign(clamp(float(1.0).sub(occ), float(0.38), float(1.0)));
+    });
 
     const props = matProps(hitMat).toVar();
     const base = props.rgb.toVar();

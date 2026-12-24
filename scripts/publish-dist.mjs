@@ -28,7 +28,14 @@ if (fs.existsSync(path.join(dist, 'wasm'))) {
   fs.cpSync(path.join(dist, 'wasm'), rootWasm, { recursive: true });
 }
 fs.copyFileSync(path.join(dist, 'index.html'), path.join(root, 'index.html'));
-for (const file of ['favicon.svg', 'manifest.webmanifest', 'PORTALS-LICENSE', 'PORTALS-THIRD-PARTY-NOTICES.txt']) {
+for (const file of [
+  'favicon.svg',
+  'icon-192.png',
+  'icon-512.png',
+  'manifest.webmanifest',
+  'PORTALS-LICENSE',
+  'PORTALS-THIRD-PARTY-NOTICES.txt',
+]) {
   const src = path.join(dist, file);
   if (fs.existsSync(src)) {
     fs.copyFileSync(src, path.join(root, file));

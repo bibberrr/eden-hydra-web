@@ -1,30 +1,40 @@
 # EDEN // HYDRA — Three.js r187 WebGPU Rebuild
 
-The complete **EDEN // HYDRA v6.3.0** experience faithfully rebuilt on **Three.js r187 (`WebGPURenderer` + TSL)** with zero content removed: all 7 workspace modes, the Zig/WASM living biosphere, Rust/WASM voxel engine, 8-slot Mk-IV Exosuit, Portal Gun, Dimension Clash, WebXR, Hydra/GLSL live-coding, Modular Synth, and all **477 handcrafted AI Portals**.
+The complete **EDEN // HYDRA** experience rebuilt natively on **Three.js r187 (`WebGPURenderer` + TSL)** with zero content removed and upgraded across all modes, **Eden Genesis** god-sim, **FPS AI Portals**, Dual-Touch mobile controls, adaptive performance scaling, and low-spec shader optimization.
 
-## Architecture
+## Start Menu & Modes
 
-- **Flagship Planet Eden (`#planet-canvas`)**: Rebuilt natively on **Three.js r187 `WebGPURenderer` + TSL** (`three/webgpu` + `three/tsl`).
-  - All 14 planetary shaders ([`src/shaders/planet-shaders.js`](src/shaders/planet-shaders.js)), all 11 world/ecosystem/voxel/portal shaders ([`src/shaders/world-shaders.js`](src/shaders/world-shaders.js)), and the full `VisualEffects` `RenderPipeline` post-processing graph ([`src/shaders/post-pipeline.js`](src/shaders/post-pipeline.js)) are native TSL node graphs validated against Chrome Dawn/Tint WGSL (54/54 vertex + fragment modules, 0 errors).
-  - Particle materials (`localAtmoFx`, `fireflies`) use WebGPU-safe `SpriteNodeMaterial` + `instancedBufferAttribute`.
-  - Automatic fallback to Three.js r187's **WebGL 2 backend** when `?webgl=1` is passed, WebGPU is unavailable, initialization fails, or `device.lost` fires unexpectedly at runtime ([`src/three-webgpu.js`](src/three-webgpu.js)).
-- **477 AI Portals (`portals/`)**: Upgraded from Three.js r170 to **Three.js r187 `WebGLRenderer`** (`three.module.js` + `three.core.js` + 14 addons) so every handcrafted world renders faithfully with its original GLSL `ShaderMaterial` / `onBeforeCompile` shaders intact.
-- **Simulation & Audio**:
-  - `public/wasm/planet-eden.wasm` (Zig/WASM biosphere & civilization simulation)
-  - `public/wasm/voxel-core.wasm` (Rust/WASM voxel engine)
-  - `src/vendor/hydra-audio-core.js` (Hydra synth, GLSL live shader compiler, audio FFT, Web MIDI, pads, snapshot storage)
+The launcher opens with a **Quality Tier bar**, **3 prominent Hero cards**, and **5 Studio cards**:
 
-## Workspace Modes
-
+### Hero Modes
 | Mode | Description |
 | --- | --- |
-| **FPS Explorer** | First-person exploration on living Planet Eden with the 8-slot Exosuit (`Hands`, `Orb`, `Grapple`, `Scanner`, `Crystal`, `Visor`, `Portal Gun`, `Voxel Tool`), spherical gravity, and seamless Walk ↔ Fly. |
+| **FPS Planet Eden** | First-person landing on living Planet Eden with the 8-slot Mk-IV Exosuit (`Hands`, `Orb`, `Grapple`, `Scanner`, `Crystal`, `Visor`, `Portal Gun`, `Voxel Tool`), spherical gravity, Walk ↔ 6DoF Fly, and dual-touch mobile HUD. |
+| **FPS AI Portals** | Boots directly into 3D FPS Walk/Free-Fly inside `glass-nave` across **477 handcrafted Three.js r187 shader & voxel worlds**, with a floating quick bar (`Next World`, `Gallery (477)`, `Portal → Eden`, `Rail ↔ FPS`), gallery `▶ Play FPS` buttons, and lazy thumbnails. |
+| **Eden Genesis** | Extended god-sim: live terraforming sliders, **10 raycast God-Powers** directly on the 3D planet sphere (click/tap), **Civilization & Era Director** (live tribes, diplomacy, resources, tech), **5 scenarios** (`Oer-Aarde`, `IJstijd`, `Vulkaanwereld`, `Biolum-Paradijs`, `Ring-Eclips`), **6 `localStorage` save/load slots**, and seamless God-View ↔ FPS dive with floating return pill. |
+
+### Studio Modes
+| Mode | Description |
+| --- | --- |
 | **VJ Rig** | Dual-deck audio-reactive visuals, A/B crossfader, FX pads, auto-pilot, Web MIDI learn, mic/tab audio input. |
 | **Cinema 3D** | Orbit, Free-Fly, Horizon, Tribe, Flyover, Ring Eclipse, and secondary PiP camera feeds. |
 | **Planet Synth** | Live Zig/WASM planet coupled to the generative Web Audio / Modular Synth engine. |
-| **Live Studio** | CodeMirror 6 live-coding editor for Hydra + custom GLSL (`s3`), preset bank, JSON/URL hash sharing. |
-| **AI Portals** | All 477 handcrafted 3D worlds with curated journeys, custom playlists, favorites, and Eden return portal. |
+| **Live Studio** | CodeMirror 6 live-coding editor for Hydra + custom GLSL (`s3`), preset bank, floating mobile Run/Code toolbar, and JSON/URL hash sharing. |
 | **Full Studio** | Complete integrated cockpit combining Planet Eden, Hydra compositing, AI Portals, Modular Synth, and Tracy Profiler (`F3`). |
+
+## Mobile, Low-Spec & Adaptive Optimization
+
+- **Dual-Touch Mobile FPS HUD** ([`src/modules/mobile-touch-hud.js`](src/modules/mobile-touch-hud.js)): left virtual joystick with sprint threshold, independent right-half drag-look, `>=48px` action cluster (`ACT`, `ALT`, `JUMP`, `FLY`, `VISOR`, `Q`, `V`, `MENU`), compact scrollable 8-slot hotbar, and tap-toggle `Q`/`V` radial dials.
+- **Mobile Studio & Gallery UX** ([`src/modules/mobile-studio-ux.js`](src/modules/mobile-studio-ux.js)): floating Run/Code toolbar for Live Studio plus `IntersectionObserver` lazy thumbnails and direct `▶ Play FPS` buttons in the 477-world gallery.
+- **5 Adaptive Quality Tiers + Meta Quest 3 VR** ([`src/modules/adaptive-perf.js`](src/modules/adaptive-perf.js)): hardware auto-detection (`Ultra-Low`, `Low-Spec`, `Balanced`, `High`, `Ultra`, and `Quest 3` VR), persistent selection, and a live rolling-EMA **Auto-DPR / SGSR v1** governor.
+- **TSL Shader Deduplication & Fast-Path**: deduplicated Planet Eden terrain (`−31.9%` fragment size) and water (`−26.2%` fragment size) node graphs with mutable `uFastPath` scaling across terrain, water, cloud decks, instanced flora, ground carpet, liquid vortex, voxel DDA, and post-processing ([`src/shaders/planet-shaders.js`](src/shaders/planet-shaders.js), [`src/shaders/world-shaders.js`](src/shaders/world-shaders.js), [`src/shaders/post-pipeline.js`](src/shaders/post-pipeline.js)).
+- **Settings & Build**: all central Settings bindings wired cleanly (including `Low` detail tier, `Auto-DPR`, and `Mobile Touch HUD` mode), Vite `manualChunks` code-splitting ([`vite.config.ts`](vite.config.ts)), `viewport-fit=cover` safe-area CSS ([`src/styles/mobile-upgrade.css`](src/styles/mobile-upgrade.css), [`src/styles/genesis.css`](src/styles/genesis.css)), and PWA icons + `manifest.webmanifest`.
+
+## Architecture
+
+- **Flagship Planet Eden (`#planet-canvas`)**: Native **Three.js r187 `WebGPURenderer` + TSL** (`three/webgpu` + `three/tsl`), validated against Chrome Dawn/Tint WGSL (54/54 modules, 0 errors), with automatic fallback to Three.js r187's **WebGL 2 backend** when `?webgl=1` is passed, WebGPU is unavailable, initialization fails, or `device.lost` fires ([`src/three-webgpu.js`](src/three-webgpu.js)).
+- **477 AI Portals (`portals/`)**: Three.js r187 `WebGLRenderer` preserving every handcrafted GLSL `ShaderMaterial` / `onBeforeCompile` world intact.
+- **Simulation & Audio**: `public/wasm/planet-eden.wasm` (Zig/WASM biosphere & civilization), `public/wasm/voxel-core.wasm` (Rust/WASM voxel engine), `src/vendor/hydra-audio-core.js` (Hydra synth, GLSL live shader compiler, audio FFT, Web MIDI).
 
 ## Key Controls
 
@@ -49,7 +59,7 @@ npm run build    # Vite build + publish root output for GitHub Pages
 npm run preview  # Preview dist/ locally
 ```
 
-The Vite source root is `src/`. `npm run build` outputs to `dist/` and runs `scripts/publish-dist.mjs` to publish `index.html`, `assets/`, `wasm/`, manifests, licenses, and `.nojekyll` to the repository root for GitHub Pages (`main` `/`).
+The Vite source root is `src/`. `npm run build` outputs to `dist/` and runs `scripts/publish-dist.mjs` to publish `index.html`, `assets/`, `wasm/`, icons, manifests, licenses, and `.nojekyll` to the repository root for GitHub Pages (`main` `/`).
 
 ## Deployment
 

@@ -1,0 +1,893 @@
+/* ═══════════════════════════════════════════════════════════════════════════
+   EDEN // HYDRA — Mobile UX, Safe-Area, 3-Hero Launcher & Touch FPS Controls
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+:root {
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+}
+
+/* ── Safe-area awareness for notched phones & Dynamic Island ─────────────── */
+#top-bar {
+  padding-top: max(0px, var(--safe-top));
+  padding-left: max(8px, var(--safe-left));
+  padding-right: max(8px, var(--safe-right));
+}
+
+#launcher-screen {
+  align-items: flex-start;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding:
+    max(18px, calc(var(--safe-top) + 12px))
+    max(20px, calc(var(--safe-right) + 14px))
+    max(20px, calc(var(--safe-bottom) + 12px))
+    max(20px, calc(var(--safe-left) + 14px));
+}
+
+@media (min-width: 981px) and (min-height: 720px) {
+  #launcher-screen {
+    align-items: safe center;
+  }
+}
+
+/* ── Launcher: Perf Bar + 3-Hero-Cards Row + 5-Card Studio Grid ──────────── */
+.launcher-perf-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin: 0 0 14px;
+  padding: 7px 11px;
+  border-radius: 10px;
+  border: 1px solid rgba(56, 217, 192, 0.22);
+  background: linear-gradient(90deg, rgba(7, 14, 24, 0.92), rgba(10, 18, 28, 0.88));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+.launcher-perf-bar .perf-bar-label,
+.launcher-perf-bar label,
+.launcher-perf-bar .perf-label {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+.launcher-perf-bar button {
+  appearance: none;
+  padding: 5px 10px;
+  min-height: 30px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.045);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.launcher-perf-bar button:hover {
+  border-color: rgba(56, 217, 192, 0.45);
+  color: var(--text-primary);
+  background: rgba(56, 217, 192, 0.09);
+}
+
+.launcher-perf-bar button.active,
+.launcher-perf-bar button.is-active,
+.launcher-perf-bar button[aria-pressed='true'] {
+  border-color: rgba(56, 217, 192, 0.72);
+  background: rgba(56, 217, 192, 0.18);
+  color: #e8fffa;
+  box-shadow: 0 0 14px rgba(56, 217, 192, 0.22);
+}
+
+.launcher-hero-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+/* Override base stylesheet full-span rule so all 3 hero cards sit side-by-side */
+.launcher-hero-row .launcher-card {
+  grid-column: auto !important;
+  min-height: 158px;
+  padding: 14px 16px 13px;
+  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: 6px;
+}
+
+.launcher-hero-row .launcher-card .launcher-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+  margin-top: auto;
+}
+
+.launcher-hero-row .launcher-card.accent-fps {
+  border: 1px solid rgba(36, 242, 218, 0.52);
+  background: linear-gradient(145deg, rgba(6, 26, 36, 0.96) 0%, rgba(8, 14, 24, 0.95) 60%, rgba(9, 28, 30, 0.94) 100%);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.48), 0 0 24px rgba(36, 242, 218, 0.12);
+}
+
+.launcher-hero-row .launcher-card.accent-fps:hover,
+.launcher-hero-row .launcher-card.accent-fps:focus-visible {
+  border-color: #38ffe6;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.62), 0 0 30px rgba(36, 242, 218, 0.28);
+}
+
+.launcher-hero-row .launcher-card.accent-portal {
+  border: 1px solid rgba(56, 189, 248, 0.52);
+  background: linear-gradient(145deg, rgba(8, 22, 42, 0.96) 0%, rgba(9, 13, 24, 0.95) 60%, rgba(16, 20, 44, 0.94) 100%);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.48), 0 0 24px rgba(56, 189, 248, 0.13);
+}
+
+.launcher-hero-row .launcher-card.accent-portal:hover,
+.launcher-hero-row .launcher-card.accent-portal:focus-visible {
+  border-color: #7dd3fc;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.62), 0 0 30px rgba(56, 189, 248, 0.28);
+}
+
+.launcher-hero-row .launcher-card.accent-portal .launcher-badge {
+  background: rgba(56, 189, 248, 0.18);
+  color: #8be0ff;
+  border: 1px solid rgba(56, 189, 248, 0.46);
+  padding: 2px 7px;
+  border-radius: 4px;
+}
+
+.launcher-hero-row .launcher-card.accent-emerald {
+  border: 1px solid rgba(52, 211, 153, 0.5);
+  background: linear-gradient(145deg, rgba(7, 28, 24, 0.96) 0%, rgba(8, 14, 22, 0.95) 60%, rgba(14, 26, 20, 0.94) 100%);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.48), 0 0 24px rgba(52, 211, 153, 0.12);
+}
+
+.launcher-hero-row .launcher-card.accent-emerald:hover,
+.launcher-hero-row .launcher-card.accent-emerald:focus-visible {
+  border-color: #6ee7b7;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.62), 0 0 30px rgba(52, 211, 153, 0.28);
+}
+
+.launcher-hero-row .launcher-card.accent-emerald .launcher-badge {
+  background: rgba(52, 211, 153, 0.18);
+  color: #86f5c9;
+  border: 1px solid rgba(52, 211, 153, 0.45);
+  padding: 2px 7px;
+  border-radius: 4px;
+}
+
+.launcher-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 11px;
+}
+
+/* ── AI Portals FPS Quick Bar (desktop & mobile) ─────────────────────────── */
+.portals-fps-bar {
+  position: fixed;
+  top: max(82px, calc(var(--safe-top) + 80px));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 34;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: calc(100vw - 20px - var(--safe-left) - var(--safe-right));
+  padding: 5px 7px;
+  border-radius: 999px;
+  background: rgba(7, 11, 19, 0.84);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(56, 189, 248, 0.34);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55), 0 0 18px rgba(56, 189, 248, 0.14);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.portals-fps-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.pfb-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 34px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  background: rgba(255, 255, 255, 0.055);
+  color: var(--text-primary);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: transform 0.12s ease, border-color 0.14s ease, background-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.pfb-btn:hover {
+  border-color: rgba(56, 189, 248, 0.58);
+  background: rgba(56, 189, 248, 0.16);
+}
+
+.pfb-btn:active {
+  transform: scale(0.96);
+}
+
+.pfb-btn-eden {
+  border-color: rgba(242, 169, 59, 0.48);
+  background: rgba(242, 169, 59, 0.14);
+  color: #ffe2ad;
+}
+
+.pfb-btn-eden:hover {
+  border-color: rgba(242, 169, 59, 0.8);
+  background: rgba(242, 169, 59, 0.24);
+}
+
+.pfb-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: rgba(148, 163, 184, 0.75);
+  box-shadow: 0 0 0 2px rgba(148, 163, 184, 0.18);
+}
+
+.pfb-btn-mode.is-fps {
+  border-color: rgba(52, 211, 153, 0.68);
+  background: rgba(52, 211, 153, 0.18);
+  color: #b7ffdf;
+  box-shadow: 0 0 14px rgba(52, 211, 153, 0.22);
+}
+
+.pfb-btn-mode.is-fps .pfb-dot {
+  background: #34d399;
+  box-shadow: 0 0 8px #34d399;
+}
+
+/* ── Mobile Touch FPS HUD ────────────────────────────────────────────────── */
+.mobile-fps-hud {
+  position: fixed;
+  inset: 0;
+  z-index: 31;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.mobile-look-zone {
+  position: fixed;
+  top: max(48px, var(--safe-top));
+  right: 0;
+  bottom: max(76px, calc(var(--safe-bottom) + 64px));
+  width: 56vw;
+  pointer-events: auto;
+  touch-action: none;
+  z-index: 1;
+}
+
+.mobile-look-zone.is-looking {
+  background: radial-gradient(circle at 80% 60%, rgba(56, 217, 192, 0.05), transparent 60%);
+}
+
+/* Left Virtual Joystick */
+.mobile-joystick-wrap {
+  position: fixed;
+  left: max(18px, calc(var(--safe-left) + 14px));
+  bottom: max(84px, calc(var(--safe-bottom) + 74px));
+  z-index: 3;
+  pointer-events: auto;
+}
+
+.mobile-joystick {
+  position: relative;
+  width: 126px;
+  height: 126px;
+  border-radius: 50%;
+  touch-action: none;
+  background: radial-gradient(circle, rgba(12, 22, 34, 0.42) 0%, rgba(6, 10, 18, 0.68) 100%);
+  border: 1.5px solid rgba(56, 217, 192, 0.34);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45), inset 0 0 22px rgba(56, 217, 192, 0.08);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.mobile-joystick.is-active {
+  border-color: rgba(56, 217, 192, 0.72);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.52), 0 0 22px rgba(56, 217, 192, 0.22);
+}
+
+.mobile-joystick.is-sprinting {
+  border-color: rgba(242, 169, 59, 0.92);
+  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.56), 0 0 28px rgba(242, 169, 59, 0.36);
+}
+
+.mobile-joystick-ring {
+  position: absolute;
+  inset: 14px;
+  border-radius: 50%;
+  border: 1px dashed rgba(255, 255, 255, 0.14);
+  pointer-events: none;
+}
+
+.mobile-joystick-ticks span {
+  position: absolute;
+  width: 6px;
+  height: 2px;
+  border-radius: 1px;
+  background: rgba(56, 217, 192, 0.45);
+}
+
+.mobile-joystick-ticks span:nth-child(1) { top: 6px; left: 50%; transform: translateX(-50%) rotate(90deg); }
+.mobile-joystick-ticks span:nth-child(2) { bottom: 6px; left: 50%; transform: translateX(-50%) rotate(90deg); }
+.mobile-joystick-ticks span:nth-child(3) { left: 6px; top: 50%; transform: translateY(-50%); }
+.mobile-joystick-ticks span:nth-child(4) { right: 6px; top: 50%; transform: translateY(-50%); }
+
+.mobile-joystick-thumb {
+  width: 50px;
+  height: 50px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 32% 30%, rgba(125, 255, 236, 0.65), rgba(20, 72, 82, 0.85) 68%, rgba(8, 22, 30, 0.95) 100%);
+  border: 1.5px solid rgba(56, 217, 192, 0.8);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.55), 0 0 14px rgba(56, 217, 192, 0.3);
+  will-change: transform;
+  pointer-events: none;
+}
+
+.mobile-joystick.is-sprinting .mobile-joystick-thumb {
+  background: radial-gradient(circle at 32% 30%, rgba(255, 228, 160, 0.85), rgba(180, 108, 20, 0.88) 68%, rgba(44, 24, 6, 0.95) 100%);
+  border-color: rgba(242, 169, 59, 0.95);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55), 0 0 20px rgba(242, 169, 59, 0.45);
+}
+
+.mobile-joystick-sprint {
+  position: absolute;
+  top: -19px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: #ffd788;
+  opacity: 0;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(34, 22, 6, 0.85);
+  border: 1px solid rgba(242, 169, 59, 0.55);
+  pointer-events: none;
+  transition: opacity 0.12s ease;
+}
+
+.mobile-joystick.is-sprinting .mobile-joystick-sprint {
+  opacity: 1;
+}
+
+/* Right Action Cluster (>=48px touch targets) */
+.mobile-action-cluster {
+  position: fixed;
+  right: max(14px, calc(var(--safe-right) + 12px));
+  bottom: max(84px, calc(var(--safe-bottom) + 74px));
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.mobile-action-utility {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  pointer-events: auto;
+}
+
+.mobile-action-primary-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(56px, 64px));
+  gap: 8px;
+  pointer-events: auto;
+}
+
+.m-btn {
+  appearance: none;
+  min-width: 48px;
+  min-height: 48px;
+  padding: 0 10px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(8, 13, 22, 0.78);
+  color: var(--text-primary);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  touch-action: manipulation;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  transition: transform 0.08s ease, background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.m-btn.is-pressed,
+.m-btn:active {
+  transform: scale(0.92);
+  background: rgba(56, 217, 192, 0.28);
+  border-color: rgba(56, 217, 192, 0.85);
+}
+
+.m-btn-util {
+  min-width: 48px;
+  min-height: 48px;
+  font-size: 9.5px;
+  border-radius: 12px;
+  background: rgba(7, 12, 20, 0.72);
+}
+
+.m-btn-q {
+  border-color: rgba(56, 189, 248, 0.48);
+  color: #8ee2ff;
+}
+
+.m-btn-v {
+  border-color: rgba(167, 139, 250, 0.48);
+  color: #d4c4ff;
+}
+
+.m-btn-act {
+  min-width: 62px;
+  min-height: 62px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(56, 217, 192, 0.75);
+  background: radial-gradient(circle at 35% 30%, rgba(56, 217, 192, 0.34), rgba(8, 28, 34, 0.88));
+  color: #e6fffb;
+  font-size: 12px;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.52), 0 0 16px rgba(56, 217, 192, 0.22);
+}
+
+.m-btn-alt {
+  min-width: 56px;
+  min-height: 56px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(242, 169, 59, 0.62);
+  background: radial-gradient(circle at 35% 30%, rgba(242, 169, 59, 0.24), rgba(28, 18, 8, 0.86));
+  color: #ffe3b0;
+}
+
+.m-btn-jump {
+  min-width: 58px;
+  min-height: 58px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(56, 189, 248, 0.62);
+  background: radial-gradient(circle at 35% 30%, rgba(56, 189, 248, 0.24), rgba(10, 22, 38, 0.88));
+  color: #cceeff;
+}
+
+.m-btn-fly.is-active {
+  border-color: rgba(52, 211, 153, 0.8);
+  background: rgba(52, 211, 153, 0.24);
+  color: #c2ffe4;
+}
+
+/* ── Live Studio Mobile Code Toolbar ─────────────────────────────────────── */
+.mobile-code-toolbar {
+  position: fixed;
+  left: 50%;
+  bottom: max(12px, calc(var(--safe-bottom) + 10px));
+  transform: translateX(-50%);
+  z-index: 28;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: calc(100vw - 16px - var(--safe-left) - var(--safe-right));
+  padding: 6px;
+  border-radius: 14px;
+  background: rgba(7, 11, 19, 0.92);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(56, 217, 192, 0.34);
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.65);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.mobile-code-toolbar::-webkit-scrollbar {
+  display: none;
+}
+
+.mct-btn {
+  appearance: none;
+  min-height: 40px;
+  padding: 6px 11px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  background: rgba(255, 255, 255, 0.055);
+  color: var(--text-primary);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.mct-btn:active {
+  transform: scale(0.95);
+}
+
+.mct-btn.mct-run {
+  border-color: rgba(56, 217, 192, 0.68);
+  background: rgba(56, 217, 192, 0.2);
+  color: #e8fffa;
+}
+
+.mct-btn.is-active {
+  border-color: rgba(242, 169, 59, 0.72);
+  background: rgba(242, 169, 59, 0.2);
+  color: #ffe3ad;
+}
+
+.mct-btn.mct-hide {
+  border-color: rgba(239, 91, 91, 0.4);
+  color: #ffb8b8;
+}
+
+.mct-highlight-pulse {
+  outline: 2px solid rgba(56, 217, 192, 0.85);
+  outline-offset: 3px;
+  border-radius: 8px;
+}
+
+/* ── AI Portals Gallery Direct "▶ Play FPS" Button ────────────────────────── */
+.portals-card-play-fps {
+  position: absolute;
+  left: 6px;
+  bottom: 6px;
+  z-index: 2;
+  appearance: none;
+  padding: 3px 8px;
+  min-height: 24px;
+  border-radius: 5px;
+  border: 1px solid rgba(52, 211, 153, 0.72);
+  background: rgba(6, 26, 22, 0.9);
+  color: #86f5c9;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  cursor: pointer;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.55);
+  transition: transform 0.12s ease, background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.portals-card-play-fps:hover,
+.portals-card-play-fps:focus-visible {
+  background: rgba(16, 72, 56, 0.96);
+  border-color: #6ee7b7;
+  color: #ecfff7;
+  transform: translateY(-1px);
+  outline: none;
+}
+
+/* ── Coarse pointer (touch) ergonomic upgrades ───────────────────────────── */
+@media (pointer: coarse) {
+  .portals-card-play-fps {
+    min-height: 32px;
+    padding: 5px 10px;
+    font-size: 10.5px;
+  }
+
+  .portals-card-fly,
+  .portals-card-pl,
+  .portals-card-fav {
+    min-height: 30px;
+    min-width: 30px;
+  }
+
+  #vj-dock input[type='range'] {
+    min-height: 44px;
+    cursor: pointer;
+  }
+
+  #vj-dock input[type='range']::-webkit-slider-thumb {
+    width: 22px;
+    height: 22px;
+  }
+
+  #vj-dock input[type='range']::-moz-range-thumb {
+    width: 22px;
+    height: 22px;
+  }
+
+  .pfb-btn {
+    min-height: 40px;
+    padding: 6px 13px;
+  }
+}
+
+/* ── Tablet & narrow desktop (<= 980px) ──────────────────────────────────── */
+@media (max-width: 980px) {
+  .launcher-hero-row {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  #code-overlay {
+    width: min(94vw, 680px);
+    left: max(8px, var(--safe-left));
+    right: max(8px, var(--safe-right));
+    bottom: max(68px, calc(var(--safe-bottom) + 60px));
+  }
+
+  #dock-mode-tabs {
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    scrollbar-width: none;
+  }
+
+  #dock-mode-tabs::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+/* ── Portrait Mobile (<= 760px) ──────────────────────────────────────────── */
+@media (max-width: 760px) {
+  .launcher-hero-row {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+
+  .launcher-hero-row .launcher-card {
+    min-height: auto;
+    padding: 13px 14px 12px;
+  }
+
+  .launcher-grid {
+    grid-template-columns: 1fr;
+    gap: 9px;
+  }
+
+  .launcher-perf-bar {
+    justify-content: flex-start;
+  }
+
+  /* Compact horizontal scroll FPS hotbar safe-area anchored */
+  #fps-hotbar {
+    max-width: calc(100vw - 12px - var(--safe-left) - var(--safe-right));
+    bottom: max(8px, calc(var(--safe-bottom) + 6px));
+    padding: 4px 5px;
+    gap: 3px;
+    overflow-x: auto;
+    scroll-snap-type: x proximity;
+    scrollbar-width: none;
+    transform: translateX(-50%) scale(0.92);
+  }
+
+  #fps-hotbar::-webkit-scrollbar {
+    display: none;
+  }
+
+  #fps-hotbar .fps-slot-btn {
+    min-width: 46px;
+    padding: 5px 6px;
+    scroll-snap-align: center;
+  }
+
+  #fps-hotbar .fps-slot-name {
+    font-size: 9px;
+  }
+
+  .portals-fps-bar {
+    top: max(76px, calc(var(--safe-top) + 74px));
+    padding: 4px 5px;
+    gap: 4px;
+  }
+
+  .pfb-btn {
+    padding: 5px 9px;
+    font-size: 10px;
+  }
+
+  .mobile-joystick {
+    width: 112px;
+    height: 112px;
+  }
+
+  .mobile-joystick-thumb {
+    width: 44px;
+    height: 44px;
+  }
+
+  .mobile-joystick-wrap {
+    left: max(12px, calc(var(--safe-left) + 8px));
+    bottom: max(76px, calc(var(--safe-bottom) + 68px));
+  }
+
+  .mobile-action-cluster {
+    right: max(10px, calc(var(--safe-right) + 8px));
+    bottom: max(76px, calc(var(--safe-bottom) + 68px));
+  }
+
+  .mobile-action-utility {
+    gap: 4px;
+  }
+
+  /* Responsive full-sheet AI Portals Gallery modal */
+  #portals-gallery-modal {
+    padding:
+      max(6px, var(--safe-top))
+      max(6px, var(--safe-right))
+      max(6px, var(--safe-bottom))
+      max(6px, var(--safe-left));
+  }
+
+  .portals-gallery-dialog {
+    width: 100%;
+    height: 100%;
+    border-radius: 10px;
+  }
+
+  .portals-gallery-header {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    padding: 10px 12px;
+  }
+
+  .portals-gallery-search-wrap {
+    width: 100%;
+    display: flex;
+    gap: 6px;
+  }
+
+  .portals-gallery-search {
+    flex: 1 1 auto;
+    min-height: 40px;
+    font-size: 14px;
+  }
+
+  .portals-gallery-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    padding: 8px 10px;
+  }
+
+  .portals-gallery-categories {
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    scrollbar-width: none;
+    padding-bottom: 2px;
+  }
+
+  .portals-gallery-categories::-webkit-scrollbar {
+    display: none;
+  }
+
+  .portals-gallery-grid {
+    grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
+    gap: 8px;
+    padding: 8px 10px;
+  }
+
+  .portals-card-play-fps {
+    min-height: 26px;
+    padding: 3px 6px;
+    font-size: 9px;
+    left: 4px;
+    bottom: 4px;
+  }
+
+  .portals-card-fly {
+    right: 4px;
+    bottom: 4px;
+    padding: 3px 6px;
+    font-size: 9px;
+  }
+
+  #vj-dock {
+    padding-bottom: var(--safe-bottom);
+  }
+}
+
+/* ── Landscape Phone (max-height: 500px) ─────────────────────────────────── */
+@media (max-height: 500px) {
+  .launcher-hero-row {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .launcher-hero-row .launcher-card {
+    min-height: 120px;
+    padding: 10px 12px;
+  }
+
+  .mobile-joystick-wrap {
+    left: max(12px, calc(var(--safe-left) + 10px));
+    bottom: max(56px, calc(var(--safe-bottom) + 48px));
+  }
+
+  .mobile-joystick {
+    width: 100px;
+    height: 100px;
+  }
+
+  .mobile-joystick-thumb {
+    width: 40px;
+    height: 40px;
+  }
+
+  .mobile-action-cluster {
+    right: max(12px, calc(var(--safe-right) + 10px));
+    bottom: max(56px, calc(var(--safe-bottom) + 48px));
+    gap: 5px;
+  }
+
+  .m-btn-act {
+    min-width: 54px;
+    min-height: 54px;
+  }
+
+  .m-btn-alt,
+  .m-btn-jump {
+    min-width: 48px;
+    min-height: 48px;
+  }
+
+  #fps-hotbar {
+    bottom: max(4px, var(--safe-bottom));
+    transform: translateX(-50%) scale(0.84);
+  }
+
+  .portals-fps-bar {
+    top: max(62px, calc(var(--safe-top) + 60px));
+    padding: 3px 5px;
+  }
+
+  .pfb-btn {
+    min-height: 30px;
+    padding: 3px 8px;
+    font-size: 10px;
+  }
+
+  .mobile-code-toolbar {
+    bottom: max(6px, var(--safe-bottom));
+    padding: 4px;
+  }
+
+  .mct-btn {
+    min-height: 34px;
+    padding: 4px 8px;
+    font-size: 10px;
+  }
+}
+
+/* ── Reduced motion preference ───────────────────────────────────────────── */
+@media (prefers-reduced-motion: reduce) {
+  .m-btn,
+  .pfb-btn,
+  .mobile-joystick,
+  .mobile-joystick-sprint,
+  .portals-card-play-fps,
+  .launcher-perf-bar button {
+    transition: none;
+  }
+}

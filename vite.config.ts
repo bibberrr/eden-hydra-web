@@ -18,6 +18,18 @@ export default defineConfig({
     target: 'esnext',
     chunkSizeWarningLimit: 5000,
     assetsDir: 'assets',
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          const norm = id.replace(/\\/g, '/');
+          if (norm.includes('/node_modules/three/')) return 'three-webgpu';
+          if (norm.includes('/src/shaders/')) return 'eden-shaders';
+          if (norm.includes('/src/vendor/')) return 'hydra-vendor';
+          if (norm.includes('/src/modules/')) return 'eden-modules';
+          return undefined;
+        },
+      },
+    },
   },
   server: {
     host: '127.0.0.1',
