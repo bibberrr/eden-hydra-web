@@ -178,6 +178,7 @@ export class DestroyArsenalController {
 
     this._lastFirePrimary = new Float64Array(ARSENAL_WEAPONS.length).fill(-999);
     this._lastFireAlt = new Float64Array(ARSENAL_WEAPONS.length).fill(-999);
+    this._cooldownEndSec = 0;
 
     this._stats = {
       kills: 0,
@@ -224,8 +225,11 @@ export class DestroyArsenalController {
     const next = mode === 'arsenal' ? 'arsenal' : 'explorer';
     const changed = next !== this.loadout;
     this.loadout = next;
-    if (next !== 'arsenal' && this._radialOpen) {
-      this.closeRadial();
+    if (next !== 'arsenal') {
+      if (this._radialOpen) this.closeRadial();
+      this._stopCooldownLoop();
+    } else if (this._hasActiveCooldown()) {
+      this._startCooldownLoop();
     }
     this._syncUI();
     if (changed && typeof this._callbacks.onLoadoutChange === 'function') {
@@ -244,6 +248,9 @@ export class DestroyArsenalController {
     this.activeWeapon = idx;
     const weapon = ARSENAL_WEAPONS[idx];
     this._syncUI();
+    if (this.loadout === 'arsenal' && this._hasActiveCooldown()) {
+      this._startCooldownLoop();
+    }
     if (changed || this._radialOpen) {
       if (typeof this._callbacks.onWeaponSelect === 'function') {
         this._callbacks.onWeaponSelect(idx, weapon);
@@ -269,6 +276,33 @@ export class DestroyArsenalController {
     return clamp(this.getCooldownRemaining(idx, alt) / cd, 0, 1);
   }
 
+  _hasActiveCooldown(now = nowSec()) {
+    return now < this._cooldownEndSec - 0.0005;
+  }
+
+  _noteCooldown(index, alt, now = nowSec()) {
+    const weapon = ARSENAL_WEAPONS[index];
+    const cd = alt ? weapon.altCooldown : weapon.primaryCooldown;
+    const end = now + Math.max(0, cd);
+    if (end > this._cooldownEndSec) this._cooldownEndSec = end;
+  }
+
+  recordFire(index = this.activeWeapon, alt = false) {
+    const idx = clamp(Math.floor(Number(index) || 0), 0, ARSENAL_WEAPONS.length - 1);
+    const isAlt = Boolean(alt);
+    const t = nowSec();
+    if (isAlt) this._lastFireAlt[idx] = t;
+    else this._lastFirePrimary[idx] = t;
+    this._noteCooldown(idx, isAlt, t);
+    this._recoil = Math.min(1.4, this._recoil + (isAlt ? 1.0 : 0.65));
+    this._muzzleFlash = 1.0;
+    this._syncCooldownBar();
+    if (this.loadout === 'arsenal' && this._hasActiveCooldown(t)) {
+      this._startCooldownLoop();
+    }
+    return this.getCooldownRemaining(idx, isAlt);
+  }
+
   tryFire(alt = false, fireHandler = null) {
     const idx = this.activeWeapon;
     const weapon = ARSENAL_WEAPONS[idx];
@@ -290,6 +324,7 @@ export class DestroyArsenalController {
     const t = nowSec();
     if (isAlt) this._lastFireAlt[idx] = t;
     else this._lastFirePrimary[idx] = t;
+    this._noteCooldown(idx, isAlt, t);
 
     this._recoil = Math.min(1.4, this._recoil + (isAlt ? 1.0 : 0.65));
     this._muzzleFlash = 1.0;
@@ -304,6 +339,9 @@ export class DestroyArsenalController {
     }
 
     this._syncCooldownBar();
+    if (this.loadout === 'arsenal' && this._hasActiveCooldown(t)) {
+      this._startCooldownLoop();
+    }
     return {
       fired: true,
       index: idx,
@@ -454,7 +492,13 @@ export class DestroyArsenalController {
     twinL.position.set(-0.045, 0, -0.18);
     const twinR = new T.Mesh(cylGeo, trimMat);
     twinR.position.set(0.045, 0, -0.18);
-    twinGroup.add(twinL, twinR);
+    const shotgunRib = new T.Mesh(new T.BoxGeometry(0.125, 0.024, 0.24), chassisMat);
+    shotgunRib.position.set(0, 0.036, -0.2);
+    const flamePilot = new T.Mesh(new T.TorusGeometry(0.048, 0.012, 8, 16), coreMat);
+    flamePilot.position.set(0, -0.015, -0.39);
+    const flameTank = new T.Mesh(new T.CylinderGeometry(0.028, 0.028, 0.24, 8).rotateX(Math.PI * 0.5), coreMat);
+    flameTank.position.set(0, -0.068, -0.22);
+    twinGroup.add(twinL, twinR, shotgunRib, flamePilot, flameTank);
     barrelsRoot.add(twinGroup);
 
     // 3. Rotary cluster (Minigun)
@@ -481,7 +525,17 @@ export class DestroyArsenalController {
     railBot.position.set(0, -0.048, -0.26);
     const railCore = new T.Mesh(new T.CylinderGeometry(0.016, 0.016, 0.5, 8).rotateX(Math.PI * 0.5), coreMat);
     railCore.position.set(0, 0, -0.25);
-    forkGroup.add(railTop, railBot, railCore);
+    const railFinGeo = new T.BoxGeometry(0.11, 0.012, 0.14);
+    const railFinA = new T.Mesh(railFinGeo, coreMat);
+    railFinA.position.set(0, 0, -0.2);
+    const railFinB = new T.Mesh(railFinGeo, coreMat);
+    railFinB.position.set(0, 0, -0.42);
+    const plasmaHaloGeo = new T.TorusGeometry(0.072, 0.01, 8, 18);
+    const plasmaHaloA = new T.Mesh(plasmaHaloGeo, coreMat);
+    plasmaHaloA.position.set(0, 0, -0.18);
+    const plasmaHaloB = new T.Mesh(plasmaHaloGeo, coreMat);
+    plasmaHaloB.position.set(0, 0, -0.36);
+    forkGroup.add(railTop, railBot, railCore, railFinA, railFinB, plasmaHaloA, plasmaHaloB);
     barrelsRoot.add(forkGroup);
 
     // 5. Wide mortar tube (Rocket / Mini-Nuke)
@@ -493,7 +547,14 @@ export class DestroyArsenalController {
     tube.position.set(0, 0.01, -0.18);
     const mouthGlow = new T.Mesh(new T.TorusGeometry(0.092, 0.016, 8, 16), coreMat);
     mouthGlow.position.set(0, 0.01, -0.4);
-    mortarGroup.add(tube, mouthGlow);
+    const nukeCollar = new T.Mesh(new T.TorusGeometry(0.112, 0.018, 8, 18), coreMat);
+    nukeCollar.position.set(0, 0.01, -0.14);
+    const nukeShroud = new T.Mesh(
+      new T.CylinderGeometry(0.118, 0.098, 0.14, 14).rotateX(Math.PI * 0.5),
+      chassisMat,
+    );
+    nukeShroud.position.set(0, 0.01, -0.35);
+    mortarGroup.add(tube, mouthGlow, nukeCollar, nukeShroud);
     barrelsRoot.add(mortarGroup);
 
     // Muzzle flash node
@@ -502,24 +563,60 @@ export class DestroyArsenalController {
     muzzleFlash.scale.setScalar(0.001);
     group.add(muzzleFlash);
 
+    const barrelGroups = {
+      blade: bladeGroup,
+      twin: twinGroup,
+      rotary: rotaryGroup,
+      fork: forkGroup,
+      mortar: mortarGroup,
+    };
+    const barrelGroupEntries = [
+      ['blade', bladeGroup],
+      ['twin', twinGroup],
+      ['rotary', rotaryGroup],
+      ['fork', forkGroup],
+      ['mortar', mortarGroup],
+    ];
+    for (let i = 0; i < barrelGroupEntries.length; i++) {
+      const [style, grp] = barrelGroupEntries[i];
+      const active = style === ARSENAL_WEAPONS[0].barrelStyle;
+      grp.scale.setScalar(active ? 1 : 0.001);
+      grp.visible = active;
+    }
+
+    const weaponAccents = [
+      { id: 'shotgun', nodes: [shotgunRib] },
+      { id: 'flamethrower', nodes: [flamePilot, flameTank] },
+      { id: 'railgun', nodes: [railFinA, railFinB] },
+      { id: 'plasma', nodes: [plasmaHaloA, plasmaHaloB] },
+      { id: 'nuke', nodes: [nukeCollar, nukeShroud] },
+    ];
+    for (let i = 0; i < weaponAccents.length; i++) {
+      const nodes = weaponAccents[i].nodes;
+      for (let j = 0; j < nodes.length; j++) nodes[j].visible = false;
+    }
+
     group.userData = {
       chassis,
       coreRing,
       coreMat,
+      chassisMat,
+      trimMat,
       muzzleFlash,
       flashMat,
       barrelsRoot,
       sawDisc,
-      barrelGroups: {
-        blade: bladeGroup,
-        twin: twinGroup,
-        rotary: rotaryGroup,
-        fork: forkGroup,
-        mortar: mortarGroup,
-      },
+      barrelGroups,
+      barrelGroupEntries,
+      weaponAccents,
+      plasmaHalos: [plasmaHaloA, plasmaHaloB],
+      nukeCollar,
+      baseZ: null,
       currentColor: new T.Color(ARSENAL_WEAPONS[0].color),
       targetColor: new T.Color(ARSENAL_WEAPONS[0].color),
       whiteColor: new T.Color(0xffffff),
+      altHex: 0xff4d6d,
+      lastAccentId: '',
     };
 
     this._armCannon = group;
@@ -527,7 +624,43 @@ export class DestroyArsenalController {
   }
 
   /**
+   * Disposes all unique geometries & materials owned by the morphing arm-cannon.
+   */
+  disposeMorphArmCannon(cannon = this._armCannon) {
+    if (!cannon) return;
+    if (cannon.parent && typeof cannon.parent.remove === 'function') {
+      cannon.parent.remove(cannon);
+    }
+    const geoms = new Set();
+    const mats = new Set();
+    if (typeof cannon.traverse === 'function') {
+      cannon.traverse((child) => {
+        if (child.geometry) geoms.add(child.geometry);
+        if (child.material) {
+          if (Array.isArray(child.material)) {
+            for (let i = 0; i < child.material.length; i++) {
+              if (child.material[i]) mats.add(child.material[i]);
+            }
+          } else {
+            mats.add(child.material);
+          }
+        }
+      });
+    }
+    for (const g of geoms) {
+      if (g && typeof g.dispose === 'function') g.dispose();
+    }
+    for (const m of mats) {
+      if (m && typeof m.dispose === 'function') m.dispose();
+    }
+    if (cannon === this._armCannon) {
+      this._armCannon = null;
+    }
+  }
+
+  /**
    * Smoothly morphs the 3D arm-cannon for the active weapon, spin, recoil, and flash.
+   * Zero per-frame heap allocations.
    */
   updateMorphArmCannon(dt, { weaponIndex = this.activeWeapon, firing = false, recoil = null, alt = false } = {}) {
     const cannon = this._armCannon;
@@ -537,32 +670,74 @@ export class DestroyArsenalController {
     const weapon = this.getWeapon(weaponIndex);
     const ud = cannon.userData;
 
+    if (ud.baseZ === null) {
+      ud.baseZ = cannon.position.z || 0;
+    }
+
     // Color lerp
-    ud.targetColor.setHex(alt ? 0xff4d6d : weapon.color);
+    ud.targetColor.setHex(alt ? ud.altHex : weapon.color);
     ud.currentColor.lerp(ud.targetColor, Math.min(1, step * 12));
     ud.coreMat.color.copy(ud.currentColor);
 
-    // Smooth barrel morph by style
-    const targetStyle = weapon.barrelStyle;
-    const lerpRate = Math.min(1, step * 14);
-    for (const [style, grp] of Object.entries(ud.barrelGroups)) {
-      const targetScale = style === targetStyle ? 1 : 0.001;
-      const s = grp.scale.x + (targetScale - grp.scale.x) * lerpRate;
-      grp.scale.setScalar(Math.max(0.001, s));
-      grp.visible = s > 0.03;
+    // Toggle weapon-specific sub-silhouettes only when weapon changes
+    if (ud.lastAccentId !== weapon.id && ud.weaponAccents) {
+      ud.lastAccentId = weapon.id;
+      for (let i = 0; i < ud.weaponAccents.length; i++) {
+        const acc = ud.weaponAccents[i];
+        const show = acc.id === weapon.id;
+        const nodes = acc.nodes;
+        for (let j = 0; j < nodes.length; j++) {
+          nodes[j].visible = show;
+        }
+      }
     }
 
-    // Spin rotary barrel & chainsaw disc
+    // Smooth barrel morph by style (precomputed entry array, zero alloc)
+    const targetStyle = weapon.barrelStyle;
+    const lerpRate = Math.min(1, step * 14);
+    const entries = ud.barrelGroupEntries;
+    if (entries) {
+      for (let i = 0; i < entries.length; i++) {
+        const style = entries[i][0];
+        const grp = entries[i][1];
+        const targetScale = style === targetStyle ? 1 : 0.001;
+        const s = grp.scale.x + (targetScale - grp.scale.x) * lerpRate;
+        const clamped = s < 0.001 ? 0.001 : s;
+        grp.scale.setScalar(clamped);
+        grp.visible = clamped > 0.03;
+      }
+    }
+
+    // Subtle silhouette length/width differentiation across paired weapon styles
+    let targetLen = 1;
+    let targetWid = 1;
+    if (weapon.id === 'railgun') targetLen = 1.16;
+    else if (weapon.id === 'plasma') { targetLen = 0.94; targetWid = 1.08; }
+    else if (weapon.id === 'flamethrower') { targetLen = 0.92; targetWid = 1.06; }
+    else if (weapon.id === 'nuke') { targetLen = 1.06; targetWid = 1.16; }
+    const bs = ud.barrelsRoot.scale;
+    bs.x += (targetWid - bs.x) * lerpRate;
+    bs.y += (targetWid - bs.y) * lerpRate;
+    bs.z += (targetLen - bs.z) * lerpRate;
+
+    // Spin rotary barrel, chainsaw disc & accent coils
     const targetSpin = firing ? (weapon.id === 'chainsaw' ? 28 : 22) : weapon.id === 'chainsaw' ? 3.2 : 0.6;
     this._barrelSpin += (targetSpin - this._barrelSpin) * Math.min(1, step * 10);
     ud.barrelGroups.rotary.rotation.z += this._barrelSpin * step;
     ud.sawDisc.rotation.x += this._barrelSpin * 1.4 * step;
     ud.coreRing.rotation.z += (firing ? 9 : 1.5) * step;
+    if (ud.plasmaHalos && weapon.id === 'plasma') {
+      ud.plasmaHalos[0].rotation.z += (firing ? 11 : 2.6) * step;
+      ud.plasmaHalos[1].rotation.z -= (firing ? 13 : 3.1) * step;
+    }
+    if (ud.nukeCollar && weapon.id === 'nuke') {
+      ud.nukeCollar.rotation.z += (firing ? 8 : 1.8) * step;
+    }
 
-    // Recoil kickback
+    // Recoil kickback (preserves resting baseZ placement)
     this._recoil = Math.max(0, this._recoil - step * 4.5);
     const kick = recoil !== null && Number.isFinite(recoil) ? recoil : this._recoil;
-    cannon.position.z = kick * 0.085;
+    cannon.position.z = ud.baseZ + kick * 0.085;
     cannon.rotation.x = kick * 0.07;
 
     // Muzzle flash
@@ -823,24 +998,39 @@ export class DestroyArsenalController {
     fill.style.background = frac > 0.02 ? '#ff6b1a' : this.getWeapon(this.activeWeapon).cssColor;
   }
 
+  _stopCooldownLoop() {
+    if (this._rafId && typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
+      window.cancelAnimationFrame(this._rafId);
+    }
+    this._rafId = 0;
+  }
+
   _startCooldownLoop() {
+    if (this._rafId) return;
+    if (!this._mounted || this.loadout !== 'arsenal' || !this._hasActiveCooldown()) {
+      this._syncCooldownBar();
+      return;
+    }
     if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') return;
     const tick = () => {
-      if (!this._mounted) return;
-      if (this.loadout === 'arsenal') {
-        this._syncCooldownBar();
+      if (!this._mounted || this.loadout !== 'arsenal') {
+        this._rafId = 0;
+        return;
       }
-      this._rafId = window.requestAnimationFrame(tick);
+      this._syncCooldownBar();
+      if (this._hasActiveCooldown()) {
+        this._rafId = window.requestAnimationFrame(tick);
+      } else {
+        this._rafId = 0;
+      }
     };
     this._rafId = window.requestAnimationFrame(tick);
   }
 
   dispose() {
     this._mounted = false;
-    if (this._rafId && typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
-      window.cancelAnimationFrame(this._rafId);
-      this._rafId = 0;
-    }
+    this._stopCooldownLoop();
+    this.disposeMorphArmCannon();
     if (this._boundKeyDown && typeof window !== 'undefined') {
       window.removeEventListener('keydown', this._boundKeyDown);
       this._boundKeyDown = null;

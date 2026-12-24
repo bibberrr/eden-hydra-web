@@ -38,6 +38,9 @@ export function createFpsExosuitRig() {
     recoilSmooth: 0,
     swayX: 0,
     swayY: 0,
+    arsenalMode: false,
+    arsenalWeapon: 1,
+    arsenalAlt: false,
   };
 
   const visorColors = {
@@ -1007,6 +1010,259 @@ export function createFpsExosuitRig() {
     return null;
   }
 
+  // --- Arsenal Mode: Morphing 3D Exosuit Arm-Cannon (parity with Planet Eden's 8 weapons) ---
+  const ARSENAL_SPECS = [
+    { id: "chainsaw", short: "RIPPER", color: 0xff3b30, style: "blade", recoil: 0.045, spin: 28 },
+    { id: "shotgun", short: "SHOTGUN", color: 0xff9500, style: "twin", recoil: 0.095, spin: 1.5 },
+    { id: "minigun", short: "MINIGUN", color: 0xffcc00, style: "rotary", recoil: 0.032, spin: 24 },
+    { id: "railgun", short: "RAILGUN", color: 0x38e8ff, style: "fork", recoil: 0.09, spin: 2.2 },
+    { id: "rocket", short: "ROCKET", color: 0xff5f2e, style: "mortar", recoil: 0.115, spin: 1.2 },
+    { id: "flamethrower", short: "NAPALM", color: 0xff6b1a, style: "twin", recoil: 0.025, spin: 4.0 },
+    { id: "plasma", short: "PLASMA", color: 0xb066ff, style: "fork", recoil: 0.042, spin: 9.0 },
+    { id: "nuke", short: "NUKE", color: 0xffe066, style: "mortar", recoil: 0.145, spin: 1.8 },
+  ];
+  const ARSENAL_ID_MAP = new Map(ARSENAL_SPECS.map((sp, idx) => [sp.id, idx]));
+
+  function resolveArsenalIdx(indexOrId) {
+    if (indexOrId && typeof indexOrId === "object") {
+      if (indexOrId.id != null) {
+        const byId = String(indexOrId.id).toLowerCase().trim();
+        if (ARSENAL_ID_MAP.has(byId)) return ARSENAL_ID_MAP.get(byId);
+      }
+      if (Number.isFinite(indexOrId.index)) return resolveArsenalIdx(indexOrId.index);
+      if (Number.isFinite(indexOrId.slot)) return resolveArsenalIdx(indexOrId.slot);
+    }
+    if (typeof indexOrId === "number" && Number.isFinite(indexOrId)) {
+      return ((indexOrId | 0) % ARSENAL_SPECS.length + ARSENAL_SPECS.length) % ARSENAL_SPECS.length;
+    }
+    const key = String(indexOrId ?? "").toLowerCase().trim();
+    if (ARSENAL_ID_MAP.has(key)) return ARSENAL_ID_MAP.get(key);
+    const num = Number(key);
+    if (Number.isFinite(num) && key !== "") return resolveArsenalIdx(num);
+    return state.arsenalWeapon;
+  }
+
+  const arsenalGroup = new THREE.Group();
+  arsenalGroup.name = "eden-fps-viewmodel-arm-cannon";
+  arsenalGroup.position.set(0.0, 0.018, -0.042);
+  arsenalGroup.scale.setScalar(0.48);
+  arsenalGroup.visible = false;
+
+  const acChassisMat = new THREE.MeshStandardMaterial({
+    color: 0x1a2029,
+    roughness: 0.36,
+    metalness: 0.78,
+    emissive: 0x0e141c,
+    emissiveIntensity: 0.45,
+  });
+  const acTrimMat = new THREE.MeshStandardMaterial({
+    color: 0x3b4452,
+    roughness: 0.28,
+    metalness: 0.86,
+    emissive: 0x1a222d,
+    emissiveIntensity: 0.38,
+  });
+  const acCoreMat = new THREE.MeshBasicMaterial({
+    color: ARSENAL_SPECS[1].color,
+  });
+  const acFlashMat = new THREE.MeshBasicMaterial({
+    color: 0xfff0b3,
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  const acGlowRingMat = new THREE.MeshBasicMaterial({
+    color: ARSENAL_SPECS[1].color,
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+  });
+
+  // Armored forearm housing
+  const acChassis = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.16, 0.44), acChassisMat);
+  acChassis.position.set(0, -0.01, -0.18);
+  const acGuardTop = new THREE.Mesh(new THREE.BoxGeometry(0.21, 0.04, 0.34), acTrimMat);
+  acGuardTop.position.set(0, 0.085, -0.17);
+  const acFinGeo = new THREE.BoxGeometry(0.025, 0.11, 0.28);
+  const acFinL = new THREE.Mesh(acFinGeo, acTrimMat);
+  acFinL.position.set(-0.105, -0.01, -0.18);
+  const acFinR = new THREE.Mesh(acFinGeo, acTrimMat);
+  acFinR.position.set(0.105, -0.01, -0.18);
+  const acCoreRing = new THREE.Mesh(new THREE.TorusGeometry(0.068, 0.016, 8, 20), acCoreMat);
+  acCoreRing.position.set(0, 0.01, -0.32);
+  arsenalGroup.add(acChassis, acGuardTop, acFinL, acFinR, acCoreRing);
+
+  // Morphing barrel sub-assemblies
+  const acBarrelsRoot = new THREE.Group();
+  acBarrelsRoot.position.set(0, 0.01, -0.38);
+  arsenalGroup.add(acBarrelsRoot);
+
+  // 1. Blade (Chainsaw Ripper)
+  const acBladeGroup = new THREE.Group();
+  const acBladeBar = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.09, 0.48), acTrimMat);
+  acBladeBar.position.set(0, 0, -0.22);
+  const acSawDisc = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.022, 6, 12), acCoreMat);
+  acSawDisc.rotation.y = Math.PI * 0.5;
+  acSawDisc.position.set(0, 0, -0.38);
+  acBladeGroup.add(acBladeBar, acSawDisc);
+  acBarrelsRoot.add(acBladeGroup);
+
+  // 2. Twin barrel (Shotgun / Flamethrower)
+  const acTwinGroup = new THREE.Group();
+  const acTwinCylGeo = new THREE.CylinderGeometry(0.032, 0.036, 0.42, 10);
+  acTwinCylGeo.rotateX(Math.PI * 0.5);
+  const acTwinL = new THREE.Mesh(acTwinCylGeo, acTrimMat);
+  acTwinL.position.set(-0.045, 0, -0.18);
+  const acTwinR = new THREE.Mesh(acTwinCylGeo, acTrimMat);
+  acTwinR.position.set(0.045, 0, -0.18);
+  const acTwinBand = new THREE.Mesh(new THREE.BoxGeometry(0.135, 0.024, 0.06), acCoreMat);
+  acTwinBand.position.set(0, 0, -0.34);
+  acTwinGroup.add(acTwinL, acTwinR, acTwinBand);
+  acBarrelsRoot.add(acTwinGroup);
+
+  // 3. Rotary cluster (Minigun)
+  const acRotaryGroup = new THREE.Group();
+  const acRotGeo = new THREE.CylinderGeometry(0.018, 0.018, 0.5, 8);
+  acRotGeo.rotateX(Math.PI * 0.5);
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2;
+    const b = new THREE.Mesh(acRotGeo, acTrimMat);
+    b.position.set(Math.cos(a) * 0.052, Math.sin(a) * 0.052, -0.22);
+    acRotaryGroup.add(b);
+  }
+  const acRotClamp = new THREE.Mesh(new THREE.TorusGeometry(0.06, 0.012, 8, 16), acCoreMat);
+  acRotClamp.position.set(0, 0, -0.4);
+  acRotaryGroup.add(acRotClamp);
+  acBarrelsRoot.add(acRotaryGroup);
+
+  // 4. Fork rails (Railgun / Plasma)
+  const acForkGroup = new THREE.Group();
+  const acRailGeo = new THREE.BoxGeometry(0.028, 0.032, 0.56);
+  const acRailTop = new THREE.Mesh(acRailGeo, acTrimMat);
+  acRailTop.position.set(0, 0.048, -0.26);
+  const acRailBot = new THREE.Mesh(acRailGeo, acTrimMat);
+  acRailBot.position.set(0, -0.048, -0.26);
+  const acRailCoreGeo = new THREE.CylinderGeometry(0.016, 0.016, 0.5, 8);
+  acRailCoreGeo.rotateX(Math.PI * 0.5);
+  const acRailCore = new THREE.Mesh(acRailCoreGeo, acCoreMat);
+  acRailCore.position.set(0, 0, -0.25);
+  acForkGroup.add(acRailTop, acRailBot, acRailCore);
+  acBarrelsRoot.add(acForkGroup);
+
+  // 5. Wide mortar tube (Rocket / Tactical Mini-Nuke)
+  const acMortarGroup = new THREE.Group();
+  const acTubeGeo = new THREE.CylinderGeometry(0.095, 0.088, 0.44, 14);
+  acTubeGeo.rotateX(Math.PI * 0.5);
+  const acTube = new THREE.Mesh(acTubeGeo, acTrimMat);
+  acTube.position.set(0, 0.01, -0.18);
+  const acMouthGlow = new THREE.Mesh(new THREE.TorusGeometry(0.092, 0.016, 8, 16), acCoreMat);
+  acMouthGlow.position.set(0, 0.01, -0.4);
+  acMortarGroup.add(acTube, acMouthGlow);
+  acBarrelsRoot.add(acMortarGroup);
+
+  // Muzzle flash octahedron + additive shock halo + muzzle anchor node
+  const acMuzzleFlash = new THREE.Mesh(new THREE.OctahedronGeometry(0.11, 0), acFlashMat);
+  acMuzzleFlash.position.set(0, 0.01, -0.92);
+  acMuzzleFlash.scale.setScalar(0.001);
+  const acMuzzleHalo = new THREE.Mesh(new THREE.RingGeometry(0.06, 0.16, 18), acGlowRingMat);
+  acMuzzleHalo.position.set(0, 0.01, -0.9);
+  acMuzzleHalo.scale.setScalar(0.001);
+  const acMuzzleNode = new THREE.Group();
+  acMuzzleNode.position.set(0, 0.01, -0.95);
+  arsenalGroup.add(acMuzzleFlash, acMuzzleHalo, acMuzzleNode);
+
+  tagNoCollide(arsenalGroup);
+  rightArm.handPivot.add(arsenalGroup);
+
+  const _acBarrelList = [
+    { style: "blade", grp: acBladeGroup },
+    { style: "twin", grp: acTwinGroup },
+    { style: "rotary", grp: acRotaryGroup },
+    { style: "fork", grp: acForkGroup },
+    { style: "mortar", grp: acMortarGroup },
+  ];
+  const _acCurCol = new THREE.Color(ARSENAL_SPECS[1].color);
+  const _acTargetCol = new THREE.Color(ARSENAL_SPECS[1].color);
+  const _acWhiteCol = new THREE.Color(0xffffff);
+  let acFireAnim = 0;
+  let acRecoil = 0;
+  let acSpin = 0.6;
+  let acMuzzleGlow = 0;
+  let acLastFireTime = -10;
+  let acAltGlow = false;
+
+  function setArsenalMode(active) {
+    const on = !!active;
+    if (state.arsenalMode !== on) {
+      state.arsenalMode = on;
+      state.equipProgress = 0;
+      if (!on) {
+        arsenalGroup.visible = false;
+        acFireAnim = 0;
+        acRecoil = 0;
+        acSpin = 0.6;
+        acMuzzleGlow = 0;
+        acAltGlow = false;
+        state.arsenalAlt = false;
+        acFlashMat.opacity = 0;
+        acGlowRingMat.opacity = 0;
+      } else {
+        const sp = ARSENAL_SPECS[state.arsenalWeapon] || ARSENAL_SPECS[1];
+        _acTargetCol.setHex(sp.color);
+        _acCurCol.setHex(sp.color);
+        acCoreMat.color.copy(_acCurCol);
+        for (let i = 0; i < _acBarrelList.length; i++) {
+          const item = _acBarrelList[i];
+          const match = item.style === sp.style;
+          item.grp.scale.setScalar(match ? 1 : 0.001);
+          item.grp.visible = match;
+        }
+      }
+      lastWristKey = "";
+    }
+    return state.arsenalMode;
+  }
+
+  function setArsenalWeapon(index) {
+    const next = resolveArsenalIdx(index);
+    if (next !== state.arsenalWeapon) {
+      state.arsenalWeapon = next;
+      state.equipProgress = Math.min(state.equipProgress, 0.35);
+      acAltGlow = false;
+      state.arsenalAlt = false;
+      lastWristKey = "";
+    }
+    return state.arsenalWeapon;
+  }
+
+  function triggerArsenalFire(index, alt = false) {
+    if (index !== undefined && index !== null) {
+      state.arsenalWeapon = resolveArsenalIdx(index);
+    }
+    const sp = ARSENAL_SPECS[state.arsenalWeapon] || ARSENAL_SPECS[1];
+    acAltGlow = !!alt;
+    state.arsenalAlt = acAltGlow;
+    acFireAnim = 1;
+    acRecoil = Math.min(1.4, Math.max(acRecoil + 0.45, alt ? 1.1 : 0.85));
+    acMuzzleGlow = Math.min(1.0, Math.max(acMuzzleGlow, alt ? 1.0 : 0.88));
+    acSpin = Math.max(acSpin, sp.spin * (alt ? 1.15 : 1.0));
+    acLastFireTime = state.time;
+    state.recoilSmooth = Math.max(state.recoilSmooth, sp.recoil * (alt ? 1.2 : 1.0));
+  }
+
+  function getArsenalMuzzleWorldPos(out = new THREE.Vector3()) {
+    if (state.visible && state.arsenalMode && acMuzzleNode) {
+      if (vrHandsActive) rightArm.root.updateMatrixWorld(true);
+      else rigRoot.updateMatrixWorld(true);
+      acMuzzleNode.getWorldPosition(out);
+      return out;
+    }
+    return null;
+  }
+
   // --- Full First-Person Body (torso, hips, articulated legs, armored boots + shadow-only helmet) ---
   const bodyRoot = new THREE.Group();
   bodyRoot.name = "eden-fps-viewmodel-body";
@@ -1214,15 +1470,20 @@ export function createFpsExosuitRig() {
     const altTxt = (st.altitude || 0).toFixed(1);
     const spdTxt = (st.speed || 0).toFixed(1);
     const visorTxt = (st.visor || "off").toUpperCase();
-    const slotTxt = slotNames[state.activeSlot] || "HANDS";
+    const slotTxt = state.arsenalMode
+      ? (ARSENAL_SPECS[state.arsenalWeapon]?.short || "CANNON")
+      : (slotNames[state.activeSlot] || "HANDS");
+    const slotPrefix = state.arsenalMode ? "ARS" : `S${state.activeSlot + 1}`;
     const flTxt = state.flashlightOn ? "L:ON" : "L:OFF";
-    const key = `${modeLabel}|${altTxt}|${spdTxt}|${visorTxt}|${slotTxt}|${flTxt}`;
+    const key = `${modeLabel}|${altTxt}|${spdTxt}|${visorTxt}|${slotPrefix}|${slotTxt}|${flTxt}`;
     if (key === lastWristKey) return;
     if (now - lastWristMs < 110) return;
     lastWristMs = now;
     lastWristKey = key;
 
-    const hex = "#" + accentColor.getHexString();
+    const hex = state.arsenalMode
+      ? "#" + _acCurCol.getHexString()
+      : "#" + accentColor.getHexString();
     wristCtx.clearRect(0, 0, 256, 128);
     wristCtx.fillStyle = "rgba(5, 13, 22, 0.88)";
     wristCtx.fillRect(0, 0, 256, 128);
@@ -1240,7 +1501,7 @@ export function createFpsExosuitRig() {
     wristCtx.fillStyle = hex;
     wristCtx.font = "bold 16px monospace";
     wristCtx.textAlign = "right";
-    wristCtx.fillText(`S${state.activeSlot + 1} ${slotTxt}`, 242, 27);
+    wristCtx.fillText(`${slotPrefix} ${slotTxt}`, 242, 27);
     wristCtx.textAlign = "left";
 
     wristCtx.fillStyle = "#b8d6ea";
@@ -1528,15 +1789,16 @@ export function createFpsExosuitRig() {
     rrx += state.airBlend * 0.18 + state.landDipSmooth * 0.55;
 
     const slot = state.activeSlot;
-    orbGroup.visible = slot === 1;
-    grapGroup.visible = slot === 2 || state.grappleBlend > 0.05;
-    laserBeam.visible = slot === 2 && !st.grappling;
-    scanRing.visible = slot === 3;
-    flashMount.visible = slot === 3 || state.flashlightOn;
-    flashLens.visible = slot === 3 || state.flashlightOn;
-    flashCone.visible = state.flashlightOn;
-    flashInnerCone.visible = state.flashlightOn;
-    if (state.flashlightOn && (st.camera || (vrHandsActive && st.vrRightPos && st.vrRightDir))) {
+    const arsOn = !!state.arsenalMode;
+    orbGroup.visible = !arsOn && slot === 1;
+    grapGroup.visible = !arsOn && (slot === 2 || state.grappleBlend > 0.05);
+    laserBeam.visible = !arsOn && slot === 2 && !st.grappling;
+    scanRing.visible = !arsOn && slot === 3;
+    flashMount.visible = !arsOn && (slot === 3 || state.flashlightOn);
+    flashLens.visible = !arsOn && (slot === 3 || state.flashlightOn);
+    flashCone.visible = !arsOn && state.flashlightOn;
+    flashInnerCone.visible = !arsOn && state.flashlightOn;
+    if (!arsOn && state.flashlightOn && (st.camera || (vrHandsActive && st.vrRightPos && st.vrRightDir))) {
       const fOrg = vrHandsActive && st.vrRightPos ? st.vrRightPos : st.camera.position;
       if (vrHandsActive && st.vrRightDir) {
         _tmpSpotFwd.copy(st.vrRightDir).normalize();
@@ -1582,12 +1844,12 @@ export function createFpsExosuitRig() {
     } else {
       flashPool.visible = false;
     }
-    crysGroup.visible = slot === 4;
-    visorGroup.visible = slot === 5;
-    pgGroup.visible = slot === 6;
+    crysGroup.visible = !arsOn && slot === 4;
+    visorGroup.visible = !arsOn && slot === 5;
+    pgGroup.visible = !arsOn && slot === 6;
     if (pgFireAnim > 0) pgFireAnim = Math.max(0, pgFireAnim - d * 4.4);
     pgDialAngle += (pgDialTarget - pgDialAngle) * Math.min(1, d * 14);
-    if (slot === 6) {
+    if (!arsOn && slot === 6) {
       pgFluidUniforms.uTime.value = state.time;
       pgFluidUniforms.uCharge.value = pgFireAnim;
       pgFluidUniforms.uSlosh.value = Math.min(1, (st.speed || 0) * 0.14 + pgFireAnim * 0.9);
@@ -1601,9 +1863,9 @@ export function createFpsExosuitRig() {
         pgProngs[pi].rotation.z = baseAng + Math.sin(state.time * 4 + pi) * 0.04 + pgFireAnim * 0.22;
       }
     }
-    vtGroup.visible = slot === 7;
+    vtGroup.visible = !arsOn && slot === 7;
     if (vtFireAnim > 0) vtFireAnim = Math.max(0, vtFireAnim - d * 4.8);
-    if (slot === 7) {
+    if (!arsOn && slot === 7) {
       const fa = vtFireAnim;
       vtChamberCore.rotation.y = state.time * 1.4;
       vtHoloCube.rotation.x = state.time * 2.3 + fa * 3.0;
@@ -1616,7 +1878,58 @@ export function createFpsExosuitRig() {
       vtFlashRing.rotation.z = -state.time * 7.0;
     }
 
-    if (slot === 0) {
+    arsenalGroup.visible = arsOn;
+    if (arsOn) {
+      const sp = ARSENAL_SPECS[state.arsenalWeapon] || ARSENAL_SPECS[1];
+      const recentlyFired = state.time - acLastFireTime < 0.22;
+      if (acFireAnim > 0) acFireAnim = Math.max(0, acFireAnim - d * 6.0);
+      acRecoil = Math.max(0, acRecoil - d * 4.6);
+      acMuzzleGlow = Math.max(0, acMuzzleGlow - d * 12.5);
+      if (!recentlyFired) acAltGlow = false;
+
+      _acTargetCol.setHex(acAltGlow ? 0xff4d6d : sp.color);
+      _acCurCol.lerp(_acTargetCol, Math.min(1, d * 12));
+      acCoreMat.color.copy(_acCurCol);
+
+      const morphRate = Math.min(1, d * 14);
+      for (let i = 0; i < _acBarrelList.length; i++) {
+        const item = _acBarrelList[i];
+        const targetScale = item.style === sp.style ? 1 : 0.001;
+        const s = item.grp.scale.x + (targetScale - item.grp.scale.x) * morphRate;
+        item.grp.scale.setScalar(Math.max(0.001, s));
+        item.grp.visible = s > 0.03;
+      }
+
+      const targetSpin = recentlyFired ? sp.spin : sp.id === "chainsaw" ? 3.2 : sp.id === "minigun" ? 1.1 : 0.6;
+      acSpin += (targetSpin - acSpin) * Math.min(1, d * 9);
+      acRotaryGroup.rotation.z += acSpin * d;
+      acSawDisc.rotation.x += acSpin * 1.4 * d;
+      acCoreRing.rotation.z += (recentlyFired ? 9.5 : 1.6) * d;
+
+      arsenalGroup.position.set(0.0, 0.018, -0.042 + acRecoil * 0.038);
+      arsenalGroup.rotation.x = acRecoil * 0.085;
+
+      const flashAmt = Math.min(1, acMuzzleGlow);
+      acFlashMat.color.copy(_acCurCol).lerp(_acWhiteCol, 0.45);
+      acFlashMat.opacity = flashAmt;
+      acMuzzleFlash.scale.setScalar(Math.max(0.001, flashAmt * (acAltGlow ? 1.55 : 1.05)));
+      acMuzzleFlash.rotation.z += d * 25;
+      acGlowRingMat.color.copy(_acCurCol);
+      acGlowRingMat.opacity = flashAmt * 0.85;
+      acMuzzleHalo.scale.setScalar(Math.max(0.001, (0.65 + (1 - flashAmt) * 1.65) * (acAltGlow ? 1.3 : 1.0)));
+    }
+
+    if (arsOn) {
+      const kick = acRecoil * 0.042;
+      rx -= 0.048;
+      ry += 0.056 - equipDip + kick * 0.35;
+      rz -= 0.072 - kick;
+      rrx = -0.02 + kick * 4.8;
+      rry = 0.09;
+      rrz = -0.14;
+      rCurl = 0.78;
+      rThumb = 0.52;
+    } else if (slot === 0) {
       ly += 0.012;
       ry += 0.012;
     } else if (slot === 1) {
@@ -1832,9 +2145,9 @@ export function createFpsExosuitRig() {
       poseFingerCurl(leftArm, Math.max(vrLC, state.grappleBlend * 0.8), 0.22, 0.24 + vrLC * 0.45);
 
       rightArm.root.position.set(0, -0.014, 0.215 + state.recoilSmooth * 0.55);
-      const slotRoll = slot === 1 || slot === 4 ? -2.35 : -0.92;
-      rightArm.root.rotation.set(-0.22 - state.throwAnim * 0.35, 0, slotRoll);
-      const vrRC = Number.isFinite(st.vrRightCurl) ? st.vrRightCurl : 0.28;
+      const slotRoll = arsOn ? -0.18 : slot === 1 || slot === 4 ? -2.35 : -0.92;
+      rightArm.root.rotation.set(-0.22 - state.throwAnim * 0.35 + (arsOn ? acRecoil * 0.08 : 0), 0, slotRoll);
+      const vrRC = arsOn ? 0.78 : Number.isFinite(st.vrRightCurl) ? st.vrRightCurl : 0.28;
       poseFingerCurl(rightArm, vrRC, 0.22, 0.24 + vrRC * 0.45);
     } else {
       leftArm.root.position.set(
@@ -1969,6 +2282,10 @@ export function createFpsExosuitRig() {
     setVoxelToolVisual,
     triggerVoxelToolFire,
     getVoxelToolMuzzleWorldPos,
+    setArsenalMode,
+    setArsenalWeapon,
+    triggerArsenalFire,
+    getArsenalMuzzleWorldPos,
     update,
     getDebugInfo() {
       return {
@@ -1980,6 +2297,9 @@ export function createFpsExosuitRig() {
           : !!armsRoot.visible,
         bodyVisible: !!bodyRoot.visible,
         activeSlot: state.activeSlot,
+        arsenalMode: state.arsenalMode,
+        arsenalWeapon: state.arsenalWeapon,
+        arsenalVisible: !!arsenalGroup.visible,
         flashlightOn: state.flashlightOn,
         visorMode: state.visorMode,
         wallPullback: Math.round(state.wallPullback * 100) / 100,

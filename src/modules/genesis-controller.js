@@ -206,6 +206,8 @@ export class EdenGenesisController {
 
     this._abort = null;
     this._telemetryTimer = null;
+    this._pulseTimers = new Set();
+    this._lastStorageError = null;
     this._pointerDown = null;
     this._raycaster = new THREE.Raycaster();
     this._ndc = new THREE.Vector2();
@@ -250,6 +252,39 @@ export class EdenGenesisController {
     }
   }
 
+  _shouldRunTelemetryTimer() {
+    if (this._disposed || !this._mounted || !this._open || this._inFpsDive) return false;
+    if (typeof document !== 'undefined' && document.hidden) return false;
+    return this._tab === 'beschaving' || this._tab === 'architect';
+  }
+
+  _stopTelemetryTimer() {
+    if (this._telemetryTimer !== null) {
+      if (typeof window !== 'undefined') window.clearInterval(this._telemetryTimer);
+      this._telemetryTimer = null;
+    }
+  }
+
+  _syncTelemetryTimer() {
+    if (!this._shouldRunTelemetryTimer()) {
+      this._stopTelemetryTimer();
+      return;
+    }
+    if (this._telemetryTimer !== null || typeof window === 'undefined') return;
+    this._telemetryTimer = window.setInterval(() => {
+      if (!this._shouldRunTelemetryTimer()) {
+        this._stopTelemetryTimer();
+        return;
+      }
+      if (this._tab === 'beschaving') {
+        this._renderTelemetry();
+        this._renderTribes();
+      } else if (this._tab === 'architect') {
+        this._syncLiveReadouts();
+      }
+    }, 550);
+  }
+
   // ---------- Public Lifecycle ----------
 
   mount() {
@@ -265,16 +300,7 @@ export class EdenGenesisController {
     this._renderSlots();
     this._renderTribes();
     this._syncVisibility();
-
-    this._telemetryTimer = window.setInterval(() => {
-      if (this._disposed || !this._open || this._inFpsDive) return;
-      if (this._tab === 'beschaving') {
-        this._renderTelemetry();
-        this._renderTribes();
-      } else if (this._tab === 'architect') {
-        this._syncLiveReadouts();
-      }
-    }, 550);
+    this._syncTelemetryTimer();
 
     return this;
   }
@@ -283,11 +309,14 @@ export class EdenGenesisController {
     if (this._disposed) return;
     this._disposed = true;
     this._mounted = false;
+    this._pointerDown = null;
 
-    if (this._telemetryTimer !== null) {
-      window.clearInterval(this._telemetryTimer);
-      this._telemetryTimer = null;
+    this._stopTelemetryTimer();
+
+    if (typeof window !== 'undefined') {
+      for (const tid of this._pulseTimers) window.clearTimeout(tid);
     }
+    this._pulseTimers.clear();
 
     if (this._abort) {
       this._abort.abort();
@@ -296,6 +325,7 @@ export class EdenGenesisController {
 
     if (typeof document !== 'undefined') {
       document.body?.classList.remove('eden-genesis-mode', 'genesis-power-active', 'genesis-power-dive');
+      document.querySelectorAll?.('.genesis-click-pulse')?.forEach?.((el) => el.remove());
     }
 
     this._root?.remove?.();
@@ -354,6 +384,7 @@ export class EdenGenesisController {
       this._renderSlots();
     }
     this._syncVisibility();
+    this._syncTelemetryTimer();
     this._syncHud();
     return this._open;
   }
@@ -385,6 +416,7 @@ export class EdenGenesisController {
     } else if (tabId === 'architect') {
       this._syncControlsFromPlanet();
     }
+    this._syncTelemetryTimer();
     this._syncHud();
     return this._tab;
   }
@@ -404,6 +436,7 @@ export class EdenGenesisController {
   setInFpsDive(bool) {
     this._inFpsDive = !!bool;
     if (this._inFpsDive) {
+      this._pointerDown = null;
       // Drop armed God-Power cursor when diving into FPS so camera look stays clean
       if (this._power !== 'inspect') {
         this._power = 'inspect';
@@ -411,6 +444,7 @@ export class EdenGenesisController {
       }
     }
     this._syncVisibility();
+    this._syncTelemetryTimer();
     this._syncHud();
     return this._inFpsDive;
   }
@@ -457,25 +491,85 @@ export class EdenGenesisController {
 
   // ---------- World Save / Load Slots ----------
 
+  _sanitizeSlot(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const seed = Number(raw.seed);
+    if (!Number.isFinite(seed) || seed <= 0) return null;
+    const rawSliders = raw.sliders && typeof raw.sliders === 'object' && !Array.isArray(raw.sliders) ? raw.sliders : {};
+    const numIn = (val, lo, hi, fb) => {
+      const n = Number(val);
+      return Number.isFinite(n) ? clamp(n, lo, hi) : fb;
+    };
+    const season = SEASONS.includes(raw.season) ? raw.season : 'auto';
+    const weather = WEATHER_OPTIONS.includes(raw.weather) ? raw.weather : 'clear';
+    const scenarioId = GENESIS_SCENARIOS.some((s) => s.id === raw.scenarioId) ? raw.scenarioId : 'oer-aarde';
+    return {
+      slot: Number.isFinite(Number(raw.slot)) ? clamp(Math.floor(Number(raw.slot)), 0, SLOT_COUNT - 1) : 0,
+      name: typeof raw.name === 'string' && raw.name.trim() ? raw.name.slice(0, 64) : `Wereld #${Math.floor(seed)}`,
+      seed: Math.floor(seed),
+      scenarioId,
+      scenarioName: typeof raw.scenarioName === 'string' ? raw.scenarioName.slice(0, 48) : 'Aangepast',
+      hour: numIn(raw.hour, 0, 24, 11),
+      weather,
+      season,
+      speed: numIn(raw.speed, 0, 6, 1),
+      paused: !!raw.paused,
+      sliders: {
+        water: numIn(rawSliders.water, 0.25, 0.9, 0.5),
+        relief: numIn(rawSliders.relief, 0.1, 4.0, 1.15),
+        temp: numIn(rawSliders.temp, -0.85, 0.85, 0),
+        moist: numIn(rawSliders.moist, -0.85, 0.85, 0.08),
+        clouds: numIn(rawSliders.clouds, 0, 1.6, 0.9),
+        atmosphere: numIn(rawSliders.atmosphere, 0, 2.5, 0.58),
+        rings: numIn(rawSliders.rings, 0, 1, 0),
+        eclipse: numIn(rawSliders.eclipse, 0, 1, 0),
+        volcanoes: !!rawSliders.volcanoes,
+        biolum: numIn(rawSliders.biolum, 0, 2.2, 0.9),
+        nightLights: numIn(rawSliders.nightLights, 0, 3.0, 1.0),
+        biodiversity: numIn(rawSliders.biodiversity, 0, 2.0, 1.0),
+      },
+      tribeCount: numIn(raw.tribeCount, 0, 999, 0),
+      epoch: numIn(raw.epoch, 0, 1, 0),
+      eraName: typeof raw.eraName === 'string' ? raw.eraName.slice(0, 32) : 'Stone',
+      alive: numIn(raw.alive, 0, 999999, 0),
+      timestamp: Number.isFinite(Number(raw.timestamp)) ? Number(raw.timestamp) : 0,
+    };
+  }
+
   _readSlots() {
+    const empty = new Array(SLOT_COUNT).fill(null);
     try {
-      const raw = window.localStorage?.getItem(STORAGE_KEY);
-      if (!raw) return new Array(SLOT_COUNT).fill(null);
+      if (typeof window === 'undefined' || !window.localStorage) return empty;
+      const raw = window.localStorage.getItem(STORAGE_KEY);
+      if (!raw || typeof raw !== 'string') return empty;
       const parsed = JSON.parse(raw);
-      if (!Array.isArray(parsed)) return new Array(SLOT_COUNT).fill(null);
+      if (!Array.isArray(parsed)) return empty;
       const out = new Array(SLOT_COUNT).fill(null);
-      for (let i = 0; i < SLOT_COUNT; i++) out[i] = parsed[i] || null;
+      for (let i = 0; i < SLOT_COUNT; i++) out[i] = this._sanitizeSlot(parsed[i]);
       return out;
     } catch {
-      return new Array(SLOT_COUNT).fill(null);
+      return empty;
     }
   }
 
   _writeSlots(slots) {
+    this._lastStorageError = null;
     try {
-      window.localStorage?.setItem(STORAGE_KEY, JSON.stringify(slots));
+      if (typeof window === 'undefined' || !window.localStorage) {
+        this._lastStorageError = 'unavailable';
+        return false;
+      }
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(slots));
       return true;
-    } catch {
+    } catch (err) {
+      const isQuota = !!(
+        err
+        && (err.name === 'QuotaExceededError'
+          || err.name === 'NS_ERROR_DOM_QUOTA_REACHED'
+          || err.code === 22
+          || err.code === 1014)
+      );
+      this._lastStorageError = isQuota ? 'quota' : 'blocked';
       return false;
     }
   }
@@ -485,7 +579,7 @@ export class EdenGenesisController {
     if (!Number.isFinite(idx) || idx < 0 || idx >= SLOT_COUNT) return null;
     const st = this.getState();
     const sc = GENESIS_SCENARIOS.find((s) => s.id === this._scenarioId);
-    const snapshot = {
+    const snapshot = this._sanitizeSlot({
       slot: idx,
       name: sc ? `${sc.name} #${st.seed % 1000}` : `Wereld #${st.seed}`,
       seed: st.seed,
@@ -515,15 +609,18 @@ export class EdenGenesisController {
       eraName: st.eraName,
       alive: st.alive,
       timestamp: Date.now(),
-    };
+    });
+    if (!snapshot) return null;
     const slots = this._readSlots();
     slots[idx] = snapshot;
     const ok = this._writeSlots(slots);
     this._renderSlots();
     if (ok) {
       this._toast(`💾 Opgeslagen in Slot ${idx + 1} (${snapshot.scenarioName})`, 'ok', 2000);
+    } else if (this._lastStorageError === 'quota') {
+      this._toast('Opslag vol (QuotaExceededError) — wis eerst een ander slot', 'warn', 2600);
     } else {
-      this._toast('Opslaan mislukt (localStorage vol of geblokkeerd)', 'warn', 2400);
+      this._toast('Opslaan mislukt (localStorage geblokkeerd of niet beschikbaar)', 'warn', 2400);
     }
     return ok ? snapshot : null;
   }
@@ -542,8 +639,8 @@ export class EdenGenesisController {
 
     const sl = snap.sliders ?? {};
     this._scenarioId = snap.scenarioId ?? 'oer-aarde';
-    this._season = snap.season ?? 'auto';
-    this._weather = snap.weather ?? 'clear';
+    this._season = SEASONS.includes(snap.season) ? snap.season : 'auto';
+    this._weather = WEATHER_OPTIONS.includes(snap.weather) ? snap.weather : 'clear';
 
     if (Number.isFinite(snap.seed)) p.setSeed?.(snap.seed);
     if (Number.isFinite(sl.water)) p.setWaterOverride?.(sl.water);
@@ -580,10 +677,14 @@ export class EdenGenesisController {
     const slots = this._readSlots();
     if (!slots[idx]) return false;
     slots[idx] = null;
-    this._writeSlots(slots);
+    const ok = this._writeSlots(slots);
     this._renderSlots();
-    this._toast(`🗑 Slot ${idx + 1} verwijderd`, 'info', 1600);
-    return true;
+    if (ok) {
+      this._toast(`🗑 Slot ${idx + 1} verwijderd`, 'info', 1600);
+    } else {
+      this._toast(`Verwijderen mislukt (localStorage geblokkeerd)`, 'warn', 2200);
+    }
+    return ok;
   }
 
   // ---------- DOM Construction ----------
@@ -1019,6 +1120,21 @@ export class EdenGenesisController {
         this.setPower('inspect');
       }
     }, { signal });
+
+    // Gate telemetry timer when tab is hidden & clear stale pointer drags on blur/hide
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) this._pointerDown = null;
+      this._syncTelemetryTimer();
+      if (!document.hidden && this._open && !this._inFpsDive) {
+        if (this._tab === 'beschaving') {
+          this._renderTelemetry();
+          this._renderTribes();
+        } else if (this._tab === 'architect') {
+          this._syncLiveReadouts();
+        }
+      }
+    }, { signal });
+    window.addEventListener('blur', () => { this._pointerDown = null; }, { signal });
   }
 
   // ---------- UI Sync ----------
@@ -1441,6 +1557,11 @@ export class EdenGenesisController {
   _onPointerDown(e) {
     if (this._disposed || this._inFpsDive || this._power === 'inspect') return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (this._pointerDown && e.pointerId !== this._pointerDown.id) {
+      // Multi-touch gesture (pinch/rotate) — never fire a God-Power
+      this._pointerDown = null;
+      return;
+    }
     if (!this._isPlanetCanvasTarget(e.target)) return;
     this._pointerDown = { id: e.pointerId, x: e.clientX, y: e.clientY };
   }
@@ -1668,6 +1789,7 @@ export class EdenGenesisController {
           r.visualEffects?.triggerScreenShake?.(0.9, 0.45);
           this._toast('🌋 Lavaspleet geopend!', 'warn', 1900);
         }
+        if (this._refs.volcanoChk) this._refs.volcanoChk.checked = true;
         break;
       }
 
@@ -1713,13 +1835,13 @@ export class EdenGenesisController {
           pd.crackPlanetCore();
         } else {
           p.setVolcanoes?.(true);
-          if (this._refs.volcanoChk) this._refs.volcanoChk.checked = true;
           r?.triggerVolcanoEruption?.(1.8);
           r?.triggerMeteorImpact?.();
           r?.visualEffects?.triggerScreenShake?.(1.8, 0.9);
           r?.visualEffects?.triggerLightningFlash?.();
           this._toast('💥 Planeetkern gescheurd!', 'warn', 2400);
         }
+        if (this._refs.volcanoChk) this._refs.volcanoChk.checked = true;
         break;
 
       case 'restore-world':
@@ -1733,11 +1855,19 @@ export class EdenGenesisController {
             r.craterCursor = 0;
           }
           if (r?.fires?.entries) {
-            for (const [, f] of r.fires) f?.mesh?.parent?.remove?.(f.mesh);
+            for (const [, f] of r.fires) {
+              f?.mesh?.parent?.remove?.(f.mesh);
+              f?.mesh?.traverse?.((ch) => {
+                ch.geometry?.dispose?.();
+                if (Array.isArray(ch.material)) ch.material.forEach((m) => m?.dispose?.());
+                else ch.material?.dispose?.();
+              });
+            }
             r.fires.clear?.();
           }
           this._toast('↺ Wereld hersteld!', 'ok', 2000);
         }
+        this._syncControlsFromPlanet();
         break;
 
       default:
@@ -1750,13 +1880,17 @@ export class EdenGenesisController {
   }
 
   _showClickPulse(clientX, clientY, color) {
-    if (typeof document === 'undefined') return;
+    if (this._disposed || typeof document === 'undefined' || typeof window === 'undefined') return;
     const pulse = document.createElement('span');
     pulse.className = 'genesis-click-pulse';
     pulse.style.left = `${clientX}px`;
     pulse.style.top = `${clientY}px`;
     pulse.style.setProperty('--gen-pulse-col', color);
     document.body.appendChild(pulse);
-    window.setTimeout(() => pulse.remove(), 600);
+    const tid = window.setTimeout(() => {
+      this._pulseTimers.delete(tid);
+      pulse.remove();
+    }, 600);
+    this._pulseTimers.add(tid);
   }
 }

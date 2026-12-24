@@ -25,6 +25,14 @@ export const PORTALS_ARSENAL_WEAPONS = [
 const WEAPON_BY_ID = new Map(PORTALS_ARSENAL_WEAPONS.map((w, i) => [w.id, { ...w, index: i }]));
 
 function resolveWeapon(weaponIdOrIndex) {
+  if (weaponIdOrIndex && typeof weaponIdOrIndex === "object") {
+    if (weaponIdOrIndex.id != null) {
+      const byId = String(weaponIdOrIndex.id).toLowerCase().trim();
+      if (WEAPON_BY_ID.has(byId)) return WEAPON_BY_ID.get(byId);
+    }
+    if (Number.isFinite(weaponIdOrIndex.index)) return resolveWeapon(weaponIdOrIndex.index);
+    if (Number.isFinite(weaponIdOrIndex.slot)) return resolveWeapon(weaponIdOrIndex.slot);
+  }
   if (typeof weaponIdOrIndex === "number" && Number.isFinite(weaponIdOrIndex)) {
     const idx = ((weaponIdOrIndex | 0) % PORTALS_ARSENAL_WEAPONS.length + PORTALS_ARSENAL_WEAPONS.length) % PORTALS_ARSENAL_WEAPONS.length;
     return { ...PORTALS_ARSENAL_WEAPONS[idx], index: idx };
@@ -665,6 +673,7 @@ export function createPortalsDestructionSystem({
   // Active pools
   const targets = [];
   const gibs = [];
+  const gibPool = [];
   const decals = [];
   const fragments = [];
   const effects = []; // fireballs, shockwaves, puffs, tracers, beams, singularities, fire pools
@@ -672,13 +681,29 @@ export function createPortalsDestructionSystem({
   const hiddenSet = new Set();
 
   let currentScene = null;
+  let simTime = 0;
 
-  // Scratch math
+  // Scratch math (zero-GC hot paths — distinct vectors prevent aliasing across nested helpers)
   const _raycaster = new THREE.Raycaster();
   const _v1 = new THREE.Vector3();
   const _v2 = new THREE.Vector3();
   const _v3 = new THREE.Vector3();
   const _v4 = new THREE.Vector3();
+  const _dmgPos = new THREE.Vector3();
+  const _dmgNrm = new THREE.Vector3();
+  const _burnPos = new THREE.Vector3();
+  const _radPush = new THREE.Vector3();
+  const _radHitPt = new THREE.Vector3();
+  const _radHitNrm = new THREE.Vector3();
+  const _radTmpPos = new THREE.Vector3();
+  const _singPull = new THREE.Vector3();
+  const _gibNrm = new THREE.Vector3();
+  const _gibCol = new THREE.Color();
+  const _decalNrm = new THREE.Vector3();
+  const _decalQuat = new THREE.Quaternion();
+  const _decalEuler = new THREE.Euler();
+  const _decalSize = new THREE.Vector3();
+  const _zAxis = new THREE.Vector3(0, 0, 1);
   const _q1 = new THREE.Quaternion();
   const _e1 = new THREE.Euler();
   const _m1 = new THREE.Matrix4();
@@ -755,18 +780,64 @@ export function createPortalsDestructionSystem({
   }
 
   function recordHiddenMesh(mesh, bvh = null, meshId = -1) {
-    if (!mesh || hiddenSet.has(mesh)) return;
+    if (!mesh || hiddenSet.has(mesh)) return false;
+    const resolvedBvh = bvh || getBvh?.() || null;
+    let resolvedId = Number.isInteger(meshId) ? meshId : -1;
+    if (resolvedBvh?.meshTable) {
+      if (resolvedId < 0 || resolvedBvh.meshTable[resolvedId]?.mesh !== mesh) {
+        resolvedId = -1;
+        for (let i = 0; i < resolvedBvh.meshTable.length; i++) {
+          if (resolvedBvh.meshTable[i]?.mesh === mesh) {
+            resolvedId = i;
+            break;
+          }
+        }
+      }
+    }
+    const wasVisible = mesh.visible;
     hiddenSet.add(mesh);
-    hiddenMeshes.push({ mesh, bvh: bvh || null, meshId: Number.isInteger(meshId) ? meshId : -1, wasVisible: mesh.visible });
-    if (bvh && Number.isInteger(meshId) && meshId >= 0) {
-      try { bvh.hideMesh(meshId); } catch {}
+    hiddenMeshes.push({ mesh, bvh: resolvedBvh, meshId: resolvedId, wasVisible });
+    if (resolvedBvh && resolvedId >= 0) {
+      try { resolvedBvh.hideMesh(resolvedId); } catch {}
     }
     mesh.visible = false;
+    return true;
+  }
+
+  function disposeEffect(e) {
+    if (!e?.obj) return;
+    vfxGroup.remove(e.obj);
+    if (e.disposeGeo) {
+      if (e.obj.isGroup) {
+        e.obj.traverse((ch) => { if (ch.isMesh) ch.geometry?.dispose?.(); });
+      } else {
+        e.obj.geometry?.dispose?.();
+      }
+    }
+    if (e.disposeMat) {
+      if (e.obj.isGroup) {
+        e.obj.traverse((ch) => {
+          if (!ch.isMesh) return;
+          if (Array.isArray(ch.material)) ch.material.forEach((m) => m?.dispose?.());
+          else ch.material?.dispose?.();
+        });
+      } else if (Array.isArray(e.obj.material)) {
+        e.obj.material.forEach((m) => m?.dispose?.());
+      } else {
+        e.obj.material?.dispose?.();
+      }
+    }
+  }
+
+  function releaseGibAt(index) {
+    const g = gibs[index];
+    if (g && gibPool.length < MAX_GIBS) gibPool.push(g);
+    gibs.splice(index, 1);
   }
 
   function getStats() {
     let targetsAlive = 0;
-    for (const t of targets) if (t.alive) targetsAlive++;
+    for (let i = 0; i < targets.length; i++) if (targets[i].alive) targetsAlive++;
     const voxelHidden = getVoxel?.()?._hiddenMeshes?.length || getVoxel?.()?._shatteredMeshes?.length || 0;
     return {
       kills: stats.kills,
@@ -776,30 +847,51 @@ export function createPortalsDestructionSystem({
     };
   }
 
-  // ---------- Pooled Gibs ----------
+  // ---------- Pooled Gibs (Zero-GC) ----------
   function spawnGibs(pos, normal, count = 12, colorHex = 0x9b0d18, speed = 10, scaleMul = 1.0) {
     const cap = caps().maxGibs;
-    const n = normal && normal.lengthSq() > 0.01 ? normal.clone().normalize() : new THREE.Vector3(0, 1, 0);
-    const base = new THREE.Color(colorHex);
+    if (normal && normal.lengthSq() > 0.01) {
+      _gibNrm.copy(normal).normalize();
+    } else {
+      _gibNrm.set(0, 1, 0);
+    }
+    _gibCol.setHex(colorHex);
     for (let i = 0; i < count; i++) {
-      if (gibs.length >= cap) gibs.shift();
+      let g;
+      if (gibs.length >= cap) {
+        g = gibs.shift();
+      } else {
+        g = gibPool.pop() || {
+          pos: new THREE.Vector3(),
+          vel: new THREE.Vector3(),
+          rot: new THREE.Vector3(),
+          rVel: new THREE.Vector3(),
+          color: new THREE.Color(),
+          scale: 1,
+          age: 0,
+          maxAge: 5,
+        };
+      }
       const ang = Math.random() * Math.PI * 2;
       const spd = (0.35 + Math.random() * 0.85) * speed;
       const shade = 0.72 + Math.random() * 0.48;
-      gibs.push({
-        pos: pos.clone().addScaledVector(n, 0.14).add(new THREE.Vector3((Math.random() - 0.5) * 0.35, Math.random() * 0.3, (Math.random() - 0.5) * 0.35)),
-        vel: new THREE.Vector3(
-          n.x * spd * 0.65 + Math.cos(ang) * spd * 0.62,
-          Math.abs(n.y) * spd * 0.5 + 2.4 + Math.random() * spd * 0.45,
-          n.z * spd * 0.65 + Math.sin(ang) * spd * 0.62,
-        ),
-        rot: new THREE.Vector3(Math.random() * 6, Math.random() * 6, Math.random() * 6),
-        rVel: new THREE.Vector3((Math.random() - 0.5) * 14, (Math.random() - 0.5) * 14, (Math.random() - 0.5) * 14),
-        scale: (0.55 + Math.random() * 0.85) * scaleMul,
-        color: base.clone().multiplyScalar(shade),
-        age: 0,
-        maxAge: 4.5 + Math.random() * 4.0,
-      });
+      g.pos.set(
+        pos.x + _gibNrm.x * 0.14 + (Math.random() - 0.5) * 0.35,
+        pos.y + _gibNrm.y * 0.14 + Math.random() * 0.3,
+        pos.z + _gibNrm.z * 0.14 + (Math.random() - 0.5) * 0.35,
+      );
+      g.vel.set(
+        _gibNrm.x * spd * 0.65 + Math.cos(ang) * spd * 0.62,
+        Math.abs(_gibNrm.y) * spd * 0.5 + 2.4 + Math.random() * spd * 0.45,
+        _gibNrm.z * spd * 0.65 + Math.sin(ang) * spd * 0.62,
+      );
+      g.rot.set(Math.random() * 6, Math.random() * 6, Math.random() * 6);
+      g.rVel.set((Math.random() - 0.5) * 14, (Math.random() - 0.5) * 14, (Math.random() - 0.5) * 14);
+      g.scale = (0.55 + Math.random() * 0.85) * scaleMul;
+      g.color.setRGB(_gibCol.r * shade, _gibCol.g * shade, _gibCol.b * shade);
+      g.age = 0;
+      g.maxAge = 4.5 + Math.random() * 4.0;
+      gibs.push(g);
     }
   }
 
@@ -820,7 +912,11 @@ export function createPortalsDestructionSystem({
       old.mesh.material?.dispose?.();
     }
 
-    const n = worldNormal && worldNormal.lengthSq() > 0.01 ? worldNormal.clone().normalize() : new THREE.Vector3(0, 1, 0);
+    if (worldNormal && worldNormal.lengthSq() > 0.01) {
+      _decalNrm.copy(worldNormal).normalize();
+    } else {
+      _decalNrm.set(0, 1, 0);
+    }
     const tex = shared.decalTextures[kind] || null;
     const mat = new THREE.MeshStandardMaterial({
       map: tex,
@@ -846,11 +942,11 @@ export function createPortalsDestructionSystem({
     ) {
       try {
         targetMesh.updateMatrixWorld(true);
-        const quat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), n);
-        const rot = new THREE.Euler().setFromQuaternion(quat);
-        rot.z += Math.random() * Math.PI * 2;
-        const sz = new THREE.Vector3(scale, scale, Math.max(0.4, scale * 0.85));
-        const dg = new DecalGeometry(targetMesh, worldPos, rot, sz);
+        _decalQuat.setFromUnitVectors(_zAxis, _decalNrm);
+        _decalEuler.setFromQuaternion(_decalQuat);
+        _decalEuler.z += Math.random() * Math.PI * 2;
+        _decalSize.set(scale, scale, Math.max(0.4, scale * 0.85));
+        const dg = new DecalGeometry(targetMesh, worldPos, _decalEuler, _decalSize);
         if (dg.attributes?.position?.count > 0) {
           geo = dg;
           usedDecalGeo = true;
@@ -870,8 +966,12 @@ export function createPortalsDestructionSystem({
     mesh.userData.isDestroyFx = true;
     mesh.userData.noCollide = true;
     if (!usedDecalGeo) {
-      mesh.position.copy(worldPos).addScaledVector(n, 0.032 + Math.random() * 0.015);
-      mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), n);
+      mesh.position.set(
+        worldPos.x + _decalNrm.x * (0.032 + Math.random() * 0.015),
+        worldPos.y + _decalNrm.y * (0.032 + Math.random() * 0.015),
+        worldPos.z + _decalNrm.z * (0.032 + Math.random() * 0.015),
+      );
+      mesh.quaternion.setFromUnitVectors(_zAxis, _decalNrm);
       mesh.rotateZ(Math.random() * Math.PI * 2);
     }
     mesh.renderOrder = 6;
@@ -881,7 +981,7 @@ export function createPortalsDestructionSystem({
   }
 
   // ---------- Blood / Stylized Burst ----------
-  function spawnBloodBurst(pos, normal, { count = 14, power = 9, targetMesh = null, pool = false } = {}) {
+  function spawnBloodBurst(pos, normal, { count = 14, power = 9, targetMesh = null, pool = false, skipDecal = false } = {}) {
     if (goreMode === "off") {
       spawnGibs(pos, normal, Math.min(6, count), 0x8a8278, power * 0.6, 0.65);
       return;
@@ -889,26 +989,20 @@ export function createPortalsDestructionSystem({
     if (goreMode === "stylized") {
       spawnGibs(pos, normal, count, 0x2ff6ff, power, 0.8);
       spawnGibs(pos, normal, Math.ceil(count * 0.4), 0xff8a24, power * 0.85, 0.65);
-      spawnDecal("scorch", pos, normal, pool ? 1.15 : 0.62, targetMesh, 0x1ee8ff);
+      if (!skipDecal) spawnDecal("scorch", pos, normal, pool ? 1.15 : 0.62, targetMesh, 0x1ee8ff);
       return;
     }
     // Brutal gore
     spawnGibs(pos, normal, count, 0x990b16, power, 0.95);
     spawnGibs(pos, normal, Math.max(3, Math.ceil(count * 0.3)), 0xe8d9c4, power * 0.85, 0.6); // bone chips
-    spawnDecal(pool ? "pool" : "blood", pos, normal, pool ? 1.55 : 0.95, targetMesh);
+    if (!skipDecal) spawnDecal(pool ? "pool" : "blood", pos, normal, pool ? 1.55 : 0.95, targetMesh);
     synth.play("gib", 0.22);
   }
 
   // ---------- VFX Primitives (Tracers, Beams, Explosions, Mushroom Cloud, Singularity, Fire Pool) ----------
   function addEffect(obj, opts) {
     if (effects.length >= caps().maxPuffs + 48) {
-      const old = effects.shift();
-      vfxGroup.remove(old.obj);
-      if (old.disposeGeo) old.obj.geometry?.dispose?.();
-      if (old.disposeMat) {
-        if (Array.isArray(old.obj.material)) old.obj.material.forEach((m) => m?.dispose?.());
-        else old.obj.material?.dispose?.();
-      }
+      disposeEffect(effects.shift());
     }
     obj.userData.isDestroyFx = true;
     obj.userData.noCollide = true;
@@ -948,17 +1042,18 @@ export function createPortalsDestructionSystem({
   }
 
   function spawnExplosion(pos, normal = _up, radius = 5.0, { color = 0xff6a1a, isNuke = false, smoke = true } = {}) {
+    const px = pos.x, py = pos.y, pz = pos.z;
     // Core fireball
     const fbMat = new THREE.MeshBasicMaterial({ color: isNuke ? 0xfff3a8 : color, transparent: true, opacity: 0.95, depthWrite: false, blending: THREE.AdditiveBlending });
     const fb = new THREE.Mesh(shared.sphereGeo, fbMat);
-    fb.position.copy(pos);
+    fb.position.set(px, py, pz);
     fb.scale.setScalar(0.6);
     addEffect(fb, { kind: "expandFade", maxAge: isNuke ? 1.85 : 0.62, startScale: 0.6, endScale: radius * (isNuke ? 1.15 : 0.9), baseOpacity: 0.95, disposeMat: true });
 
     // Shockwave ring
     const swMat = new THREE.MeshBasicMaterial({ color: isNuke ? 0x9bff4d : 0xffcc77, transparent: true, opacity: 0.88, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
     const sw = new THREE.Mesh(shared.ringGeo, swMat);
-    sw.position.copy(pos).add(new THREE.Vector3(0, 0.25, 0));
+    sw.position.set(px, py + 0.25, pz);
     sw.rotation.x = Math.PI * 0.5;
     sw.scale.setScalar(0.5);
     addEffect(sw, { kind: "expandFade", maxAge: isNuke ? 1.9 : 0.58, startScale: 0.5, endScale: radius * (isNuke ? 2.8 : 1.7), baseOpacity: 0.88, disposeMat: true });
@@ -967,13 +1062,13 @@ export function createPortalsDestructionSystem({
       // Towering mushroom cloud stem + cap
       const stemMat = new THREE.MeshStandardMaterial({ color: 0x4b423a, emissive: 0xff5a12, emissiveIntensity: 0.45, transparent: true, opacity: 0.88, roughness: 0.95, depthWrite: false });
       const stem = new THREE.Mesh(shared.cylGeo, stemMat);
-      stem.position.copy(pos).add(new THREE.Vector3(0, 6.5, 0));
+      stem.position.set(px, py + 6.5, pz);
       stem.scale.set(2.4, 13.0, 2.4);
       addEffect(stem, { kind: "riseFade", maxAge: 5.5, riseSpeed: 1.6, baseOpacity: 0.88, disposeMat: true });
 
       const capMat = new THREE.MeshStandardMaterial({ color: 0x3f3630, emissive: 0xff6e18, emissiveIntensity: 0.72, transparent: true, opacity: 0.92, roughness: 0.9, depthWrite: false });
       const cap = new THREE.Mesh(shared.sphereGeo, capMat);
-      cap.position.copy(pos).add(new THREE.Vector3(0, 14.0, 0));
+      cap.position.set(px, py + 14.0, pz);
       cap.scale.set(7.5, 3.8, 7.5);
       addEffect(cap, { kind: "mushroomCap", maxAge: 5.8, riseSpeed: 2.1, baseOpacity: 0.92, disposeMat: true });
     }
@@ -983,7 +1078,11 @@ export function createPortalsDestructionSystem({
       for (let i = 0; i < pCount; i++) {
         const sMat = new THREE.MeshStandardMaterial({ color: isNuke ? 0x332b26 : 0x2a2624, transparent: true, opacity: 0.65, roughness: 1.0, depthWrite: false });
         const puff = new THREE.Mesh(shared.sphereGeo, sMat);
-        puff.position.copy(pos).add(new THREE.Vector3((Math.random() - 0.5) * radius * 0.6, Math.random() * 1.4, (Math.random() - 0.5) * radius * 0.6));
+        puff.position.set(
+          px + (Math.random() - 0.5) * radius * 0.6,
+          py + Math.random() * 1.4,
+          pz + (Math.random() - 0.5) * radius * 0.6,
+        );
         const sc = 0.7 + Math.random() * (isNuke ? 2.4 : 1.1);
         puff.scale.setScalar(sc);
         addEffect(puff, { kind: "riseExpandFade", maxAge: (isNuke ? 3.8 : 1.4) + Math.random() * 0.8, riseSpeed: (isNuke ? 3.2 : 1.9) + Math.random(), grow: sc * 1.4, baseOpacity: 0.65, disposeMat: true });
@@ -996,10 +1095,17 @@ export function createPortalsDestructionSystem({
   function spawnFlamePuff(pos, dir, speed = 14, color = 0xff6e12) {
     const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending });
     const mesh = new THREE.Mesh(shared.sphereGeo, mat);
-    mesh.position.copy(pos);
+    mesh.position.set(pos.x, pos.y, pos.z);
     mesh.scale.setScalar(0.28);
-    const vel = dir.clone().multiplyScalar(speed).add(new THREE.Vector3((Math.random() - 0.5) * 1.8, (Math.random() - 0.5) * 1.4, (Math.random() - 0.5) * 1.8));
-    addEffect(mesh, { kind: "flamePuff", maxAge: 0.42 + Math.random() * 0.16, vel, baseOpacity: 0.85, disposeMat: true });
+    addEffect(mesh, {
+      kind: "flamePuff",
+      maxAge: 0.42 + Math.random() * 0.16,
+      vx: dir.x * speed + (Math.random() - 0.5) * 1.8,
+      vy: dir.y * speed + (Math.random() - 0.5) * 1.4,
+      vz: dir.z * speed + (Math.random() - 0.5) * 1.8,
+      baseOpacity: 0.85,
+      disposeMat: true,
+    });
   }
 
   function spawnFirePool(pos, radius = 2.8, duration = 4.6) {
@@ -1053,9 +1159,16 @@ export function createPortalsDestructionSystem({
     const hitPt = impactPoint?.isVector3 ? impactPoint.clone() : mesh.getWorldPosition(new THREE.Vector3());
 
     // Try real @dgreenheck/three-pinata Voronoi fracture or sliceWorld on manageable manifold-ish meshes
-    if (posAttr.count <= c.maxFractureVerts && fragments.length < c.maxFragments) {
+    const idxAttr = geo.index;
+    const triOk = idxAttr
+      ? idxAttr.count >= 3 && idxAttr.count % 3 === 0 && idxAttr.count <= c.maxFractureVerts * 3
+      : posAttr.count >= 3 && posAttr.count % 3 === 0;
+    const notInterleaved = !posAttr.isInterleavedBufferAttribute && !geo.attributes?.normal?.isInterleavedBufferAttribute;
+    if (triOk && notInterleaved && posAttr.count <= c.maxFractureVerts && fragments.length < c.maxFragments) {
       let pieces = null;
       let tempDm = null;
+      let clonedGeo = null;
+      let outerMat = null;
       try {
         mesh.updateMatrixWorld(true);
         const wPos = new THREE.Vector3();
@@ -1063,31 +1176,39 @@ export function createPortalsDestructionSystem({
         const wScale = new THREE.Vector3();
         mesh.matrixWorld.decompose(wPos, wQuat, wScale);
 
-        const outerMat = new THREE.MeshStandardMaterial({ color: baseCol, roughness: 0.65, metalness: 0.15 });
+        outerMat = new THREE.MeshStandardMaterial({ color: baseCol, roughness: 0.65, metalness: 0.15 });
         const innerMat = shared.innerFractureMat;
-        const clonedGeo = geo.clone();
-        tempDm = new DestructibleMesh(clonedGeo, outerMat, innerMat);
-        tempDm.position.copy(wPos);
-        tempDm.quaternion.copy(wQuat);
-        tempDm.scale.copy(wScale);
-        tempDm.updateMatrixWorld(true);
-
-        if (mode === "slice") {
-          const n = sliceNormal?.isVector3 ? sliceNormal.clone().normalize() : new THREE.Vector3(0, 1, 0);
-          pieces = tempDm.sliceWorld(n, hitPt, new SliceOptions());
-        } else {
-          const opts = new FractureOptions({
-            fractureMethod: "voronoi",
-            fragmentCount: c.fractureCount,
-            voronoiOptions: { mode: "3D", impactPoint: hitPt, impactRadius: 2.5 },
-          });
-          pieces = tempDm.fracture(opts);
+        clonedGeo = geo.clone();
+        if (!clonedGeo.attributes?.normal || clonedGeo.attributes.normal.count !== clonedGeo.attributes.position.count) {
+          clonedGeo.computeVertexNormals();
         }
-        clonedGeo.dispose();
-        outerMat.dispose();
+        if (clonedGeo.attributes?.normal?.array && clonedGeo.attributes?.position?.array) {
+          tempDm = new DestructibleMesh(clonedGeo, outerMat, innerMat);
+          tempDm.position.copy(wPos);
+          tempDm.quaternion.copy(wQuat);
+          tempDm.scale.copy(wScale);
+          tempDm.updateMatrixWorld(true);
+
+          if (mode === "slice") {
+            const n = sliceNormal?.isVector3 ? sliceNormal.clone().normalize() : new THREE.Vector3(0, 1, 0);
+            pieces = tempDm.sliceWorld(n, hitPt, new SliceOptions());
+          } else {
+            const opts = new FractureOptions({
+              fractureMethod: "voronoi",
+              fragmentCount: c.fractureCount,
+              voronoiOptions: { mode: "3D", impactPoint: hitPt, impactRadius: 2.5 },
+            });
+            pieces = tempDm.fracture(opts);
+          }
+        }
       } catch {
         pieces = null;
-        try { tempDm?.geometry?.dispose?.(); } catch {}
+      } finally {
+        try {
+          if (tempDm?.geometry && tempDm.geometry !== clonedGeo) tempDm.geometry.dispose();
+        } catch {}
+        try { clonedGeo?.dispose?.(); } catch {}
+        try { outerMat?.dispose?.(); } catch {}
       }
 
       if (Array.isArray(pieces) && pieces.length >= 2) {
@@ -1119,8 +1240,7 @@ export function createPortalsDestructionSystem({
         if (matRef.count <= 0) pieceMat.dispose();
         // Dispose any extra un-kept piece geometries
         for (let i = take; i < pieces.length; i++) pieces[i]?.geometry?.dispose?.();
-        recordHiddenMesh(mesh, bvh, meshId);
-        stats.destroyed++;
+        if (recordHiddenMesh(mesh, bvh, meshId)) stats.destroyed++;
         synth.play("shatter", 0.28);
         return true;
       }
@@ -1130,14 +1250,14 @@ export function createPortalsDestructionSystem({
     const vox = getVoxel?.();
     if (vox?._doShatter && !isTerr) {
       try {
+        const alreadyHidden = hiddenSet.has(mesh) || !!vox._shatteredMeshSet?.has?.(mesh);
         const res = vox._doShatter({
           skipUndo: true,
           quality: typeof getQuality === "function" ? getQuality() : "auto",
-          hit: { hitType: "mesh", mesh, bvh, meshId, point: hitPt, normal: sliceNormal || new THREE.Vector3(0, 1, 0), kind: 0 },
+          hit: { hitType: "mesh", mesh, bvh, meshId, point: hitPt, normal: sliceNormal || _up, kind: 0 },
         });
         if (res?.hidMesh) {
-          // Track so our stats reflect it (voxel._restoreShatteredMeshes restores it too)
-          stats.destroyed++;
+          if (!alreadyHidden) stats.destroyed++;
           return true;
         }
       } catch {}
@@ -1146,32 +1266,55 @@ export function createPortalsDestructionSystem({
     // Final guaranteed shard burst + hide non-terrain whole mesh
     spawnGibs(hitPt, sliceNormal || _up, c.shardsPerHit, baseCol.getHex(), impulse, 1.35);
     if (!isTerr) {
-      recordHiddenMesh(mesh, bvh, meshId);
-      stats.destroyed++;
+      if (recordHiddenMesh(mesh, bvh, meshId)) stats.destroyed++;
     }
     synth.play("shatter", 0.25);
     return true;
   }
 
-  // ---------- Unified Raycast (Targets + BVH + Scene Meshes) ----------
+  // ---------- Unified Raycast (Targets Capsule + BVH + Scene Meshes) ----------
+  function testTargetRaySphere(origin, dir, maxDist, cx, cy, cz, rad) {
+    const ocx = cx - origin.x;
+    const ocy = cy - origin.y;
+    const ocz = cz - origin.z;
+    const proj = ocx * dir.x + ocy * dir.y + ocz * dir.z;
+    if (proj < -rad || proj > maxDist + rad) return -1;
+    const ocSq = ocx * ocx + ocy * ocy + ocz * ocz;
+    const rSq = rad * rad;
+    const perpSq = ocSq - proj * proj;
+    if (perpSq > rSq) return -1;
+    const dist = ocSq <= rSq ? 0.15 : Math.max(0.15, proj - Math.sqrt(Math.max(0, rSq - perpSq)));
+    return dist <= maxDist ? dist : -1;
+  }
+
   function raycastWorld(origin, dir, maxDist = 140) {
     let best = null;
 
-    // 1. Living targets (bounding sphere fast check)
-    for (const t of targets) {
+    // 1. Living targets (2-sphere capsule covering torso + head/crest + point-blank)
+    for (let i = 0; i < targets.length; i++) {
+      const t = targets[i];
       if (!t.alive) continue;
-      const center = _v2.copy(t.pos).add(new THREE.Vector3(0, t.kind === "warrior" ? 0.95 : 0.58, 0));
-      const oc = _v3.copy(center).sub(origin);
-      const proj = oc.dot(dir);
-      if (proj < 0 || proj > maxDist) continue;
-      const perpSq = oc.lengthSq() - proj * proj;
-      const rad = t.kind === "warrior" ? 0.82 : 0.78;
-      if (perpSq <= rad * rad) {
-        const dist = Math.max(0.2, proj - Math.sqrt(Math.max(0, rad * rad - perpSq)));
-        if (!best || dist < best.dist) {
-          const point = origin.clone().addScaledVector(dir, dist);
-          best = { hitType: "target", target: t, dist, point, normal: dir.clone().negate(), mesh: t.headGroup.children[0] || null };
-        }
+      const isW = t.kind === "warrior";
+      const d1 = testTargetRaySphere(
+        origin, dir, maxDist,
+        t.pos.x, t.pos.y + (isW ? 0.68 : 0.58), t.pos.z,
+        isW ? 0.72 : 0.85,
+      );
+      const d2 = testTargetRaySphere(
+        origin, dir, maxDist,
+        t.pos.x, t.pos.y + (isW ? 1.48 : 0.88), t.pos.z,
+        isW ? 0.6 : 0.62,
+      );
+      const dist = d1 >= 0 && d2 >= 0 ? Math.min(d1, d2) : d1 >= 0 ? d1 : d2;
+      if (dist >= 0 && (!best || dist < best.dist)) {
+        best = {
+          hitType: "target",
+          target: t,
+          dist,
+          point: new THREE.Vector3(origin.x + dir.x * dist, origin.y + dir.y * dist, origin.z + dir.z * dist),
+          normal: new THREE.Vector3(-dir.x, -dir.y, -dir.z),
+          mesh: null,
+        };
       }
     }
 
@@ -1243,7 +1386,8 @@ export function createPortalsDestructionSystem({
   // ---------- Damage, Panic/Charge AI & Radial Destruction ----------
   function alertNearbyTargets(center, radius = 26) {
     const r2 = radius * radius;
-    for (const t of targets) {
+    for (let i = 0; i < targets.length; i++) {
+      const t = targets[i];
       if (!t.alive) continue;
       if (t.pos.distanceToSquared(center) <= r2) {
         t.alertTimer = 5.5 + Math.random() * 3.5;
@@ -1253,7 +1397,7 @@ export function createPortalsDestructionSystem({
     }
   }
 
-  function damageTarget(t, amount, hitPoint, hitNormal, { power = 9, burn = false, mesh = null } = {}) {
+  function damageTarget(t, amount, hitPoint, hitNormal, { power = 9, burn = false, mesh = null, skipDecal = false } = {}) {
     if (!t || !t.alive) return false;
     t.hp -= amount;
     t.flashTimer = 0.14;
@@ -1270,27 +1414,59 @@ export function createPortalsDestructionSystem({
       t.alive = false;
       t.deathTimer = 0;
       stats.kills++;
-      spawnBloodBurst(t.pos.clone().add(new THREE.Vector3(0, 0.9, 0)), hitNormal || _up, { count: 18, power: Math.max(10, power), targetMesh: mesh, pool: true });
+      const bvh = getBvh?.();
+      let poolY = t.pos.y + 0.04;
+      let poolNrm = _up;
+      if (bvh && bvh.triCount > 0) {
+        const fh = bvh.raycastDown(t.pos.x, t.pos.y + 2.5, t.pos.z, 10, false, true, false);
+        if (fh && Number.isFinite(fh.hitY)) poolY = fh.hitY + 0.02;
+      }
+      _dmgPos.set(t.pos.x, t.pos.y + (t.kind === "warrior" ? 0.95 : 0.6), t.pos.z);
+      _dmgNrm.copy(hitNormal || _up);
+      // Gibs burst from torso center
+      spawnBloodBurst(_dmgPos, _dmgNrm, { count: 18, power: Math.max(10, power), targetMesh: null, pool: true, skipDecal: true });
+      // Floor-snapped pool decal (respecting goreMode)
+      if (!skipDecal && goreMode !== "off") {
+        _dmgPos.set(t.pos.x, poolY, t.pos.z);
+        spawnDecal(goreMode === "stylized" ? "scorch" : "pool", _dmgPos, poolNrm, goreMode === "stylized" ? 1.15 : 1.55, mesh, goreMode === "stylized" ? 0x1ee8ff : null);
+      }
       emitStats();
       return true;
     }
-    spawnBloodBurst(hitPoint || t.pos.clone().add(new THREE.Vector3(0, 1.0, 0)), hitNormal || _up, { count: 6, power: power * 0.65 });
+    if (hitPoint) {
+      _dmgPos.copy(hitPoint);
+    } else {
+      _dmgPos.set(t.pos.x, t.pos.y + (t.kind === "warrior" ? 1.0 : 0.65), t.pos.z);
+    }
+    spawnBloodBurst(_dmgPos, hitNormal || _up, { count: 6, power: power * 0.65, skipDecal: skipDecal || (t.decalCd || 0) > 0 });
+    if (!skipDecal && (t.decalCd || 0) <= 0) t.decalCd = 0.28;
     return false;
   }
 
-  function radialDestroy(center, radius, { damage = 120, power = 14, burn = false, isNuke = false, maxMeshes = 6 } = {}) {
+  function radialDestroy(center, radius, { damage = 120, power = 14, burn = false, isNuke = false, maxMeshes = 6, skipDecal = false } = {}) {
     alertNearbyTargets(center, Math.max(24, radius * 2.5));
-    const r2 = radius * radius;
-    for (const t of targets) {
+    const effR = radius + 0.75;
+    const r2 = effR * effR;
+    for (let i = 0; i < targets.length; i++) {
+      const t = targets[i];
       if (!t.alive) continue;
-      const d2 = t.pos.distanceToSquared(center);
+      const ty = t.pos.y + (t.kind === "warrior" ? 0.95 : 0.6);
+      const dx = t.pos.x - center.x;
+      const dy = ty - center.y;
+      const dz = t.pos.z - center.z;
+      const d2 = dx * dx + dy * dy + dz * dz;
       if (d2 <= r2) {
         const d = Math.sqrt(d2);
-        const falloff = Math.max(0.25, 1 - d / radius);
-        const push = t.pos.clone().sub(center).normalize();
-        push.y = Math.max(0.3, push.y);
-        t.vel.addScaledVector(push, power * falloff);
-        damageTarget(t, damage * falloff, t.pos.clone().add(new THREE.Vector3(0, 0.9, 0)), push.negate(), { power: power * falloff, burn });
+        const falloff = Math.max(0.25, 1 - d / effR);
+        if (d > 0.001) {
+          _radPush.set(dx / d, Math.max(0.3, dy / d), dz / d);
+        } else {
+          _radPush.set(0, 1, 0);
+        }
+        t.vel.addScaledVector(_radPush, power * falloff);
+        _radHitPt.set(t.pos.x, ty, t.pos.z);
+        _radHitNrm.set(-_radPush.x, -_radPush.y, -_radPush.z);
+        damageTarget(t, damage * falloff, _radHitPt, _radHitNrm, { power: power * falloff, burn, skipDecal });
       }
     }
 
@@ -1299,34 +1475,30 @@ export function createPortalsDestructionSystem({
     const voxRoot = getVoxel?.()?.root || null;
     const bvh = getBvh?.();
     if (sc && maxMeshes > 0) {
-      let broken = 0;
-      const tmpPos = new THREE.Vector3();
       const toBreak = [];
       sc.traverse((obj) => {
-        if (broken + toBreak.length >= maxMeshes) return;
+        if (toBreak.length >= maxMeshes) return;
         if (isNonDestructible(obj, fxRoot, voxRoot)) return;
         if (obj.isInstancedMesh || isTerrainLike(obj, 0)) return;
         try {
           if (!obj.geometry?.boundingSphere) obj.geometry?.computeBoundingSphere?.();
           const bs = obj.geometry?.boundingSphere;
           if (!bs) return;
-          tmpPos.copy(bs.center).applyMatrix4(obj.matrixWorld);
-          if (tmpPos.distanceTo(center) <= radius + Math.min(8, bs.radius * 0.5)) {
-            toBreak.push({ mesh: obj, pos: tmpPos.clone() });
+          _radTmpPos.copy(bs.center).applyMatrix4(obj.matrixWorld);
+          if (_radTmpPos.distanceTo(center) <= radius + Math.min(8, bs.radius * 0.5)) {
+            toBreak.push(obj);
           }
         } catch {}
       });
-      for (const item of toBreak) {
+      for (let i = 0; i < toBreak.length; i++) {
+        const mesh = toBreak[i];
+        let foundId = -1;
         if (bvh?.meshTable) {
-          let foundId = -1;
-          for (let i = 0; i < bvh.meshTable.length; i++) {
-            if (bvh.meshTable[i]?.mesh === item.mesh) { foundId = i; break; }
+          for (let j = 0; j < bvh.meshTable.length; j++) {
+            if (bvh.meshTable[j]?.mesh === mesh) { foundId = j; break; }
           }
-          fractureOrSliceMesh(item.mesh, bvh, foundId, { mode: isNuke ? "nuke" : "fracture", impactPoint: center, impulse: power * 0.85 });
-        } else {
-          fractureOrSliceMesh(item.mesh, null, -1, { mode: isNuke ? "nuke" : "fracture", impactPoint: center, impulse: power * 0.85 });
         }
-        broken++;
+        fractureOrSliceMesh(mesh, bvh, foundId, { mode: isNuke ? "nuke" : "fracture", impactPoint: center, impulse: power * 0.85 });
       }
     }
     emitStats();
@@ -1396,26 +1568,57 @@ export function createPortalsDestructionSystem({
     const muzzle = muzzlePos(origin, dir);
     const vox = getVoxel?.();
 
+    const snapAirToGround = (pt, fallbackDist = 24) => {
+      const bvh = getBvh?.();
+      const cand = origin.clone().addScaledVector(dir, fallbackDist);
+      if (bvh && bvh.triCount > 0) {
+        const fh = bvh.raycastDown(cand.x, cand.y + 18, cand.z, 60, false, true, false);
+        if (fh && Number.isFinite(fh.hitY)) {
+          cand.y = fh.hitY;
+          return cand;
+        }
+      }
+      return pt;
+    };
+
     switch (w.id) {
       case "chainsaw": {
         if (alt) {
           // Gravity Hammer AoE shockwave
           const slamPt = origin.clone().addScaledVector(dir, 3.8);
           spawnExplosion(slamPt, _up, 9.5, { color: 0x3ef2ff, smoke: true });
-          radialDestroy(slamPt, 11.5, { damage: 150, power: 22, maxMeshes: 5 });
+          radialDestroy(slamPt, 12.0, { damage: 165, power: 22, maxMeshes: 5 });
           synth.play("gravity", 0.34);
           applyFeedback(0.45, 0.08, true);
         } else {
-          // Chainsaw slash + sliceWorld
-          const hit = raycastWorld(origin, dir, 6.5);
+          // Chainsaw slash: generous melee arc sweep + sliceWorld
+          const hit = raycastWorld(origin, dir, 6.8);
           synth.play("chainsaw", 0.28);
           applyFeedback(0.14, 0.025);
-          if (hit.hitType === "target") {
-            damageTarget(hit.target, 68, hit.point, hit.normal, { power: 11 });
-          } else if ((hit.hitType === "bvh" || hit.hitType === "mesh") && hit.mesh) {
-            const sliceN = new THREE.Vector3(Math.random() - 0.5, 0.8, Math.random() - 0.5).normalize();
+          let slashedAny = false;
+          let hitTargetSlashed = false;
+          for (let ti = 0; ti < targets.length; ti++) {
+            const t = targets[ti];
+            if (!t.alive) continue;
+            const ty = t.pos.y + (t.kind === "warrior" ? 0.95 : 0.6);
+            _v2.set(t.pos.x - origin.x, ty - origin.y, t.pos.z - origin.z);
+            const dist = _v2.length();
+            if (dist <= 6.8 && (dist <= 2.4 || (_v2.divideScalar(Math.max(0.001, dist)).dot(dir) >= 0.45))) {
+              _v3.set(t.pos.x, ty, t.pos.z);
+              _v4.set(-dir.x, -dir.y, -dir.z);
+              damageTarget(t, 72, _v3, _v4, { power: 11 });
+              slashedAny = true;
+              if (hit.hitType === "target" && hit.target === t) hitTargetSlashed = true;
+            }
+          }
+          if (!hitTargetSlashed && hit.hitType === "target" && hit.target?.alive) {
+            damageTarget(hit.target, 72, hit.point, hit.normal, { power: 11 });
+            slashedAny = true;
+          }
+          if ((hit.hitType === "bvh" || hit.hitType === "mesh") && hit.mesh) {
+            const sliceN = _v4.set(Math.random() - 0.5, 0.8, Math.random() - 0.5).normalize();
             fractureOrSliceMesh(hit.mesh, hit.bvh, hit.meshId, { mode: "slice", impactPoint: hit.point, sliceNormal: sliceN, impulse: 9 });
-          } else {
+          } else if (!slashedAny) {
             spawnGibs(hit.point, hit.normal, 8, 0xffaa33, 7, 0.5);
           }
         }
@@ -1437,12 +1640,27 @@ export function createPortalsDestructionSystem({
           const hit = raycastWorld(origin, d, 65);
           spawnTracer(muzzle, hit.point, alt ? 0xff5a0c : 0xffdf7a, alt ? 0.055 : 0.035, 0.08);
           if (hit.hitType === "target") {
-            damageTarget(hit.target, alt ? 32 : 28, hit.point, hit.normal, { power: 9, burn: alt });
+            damageTarget(hit.target, alt ? 34 : 30, hit.point, hit.normal, { power: 9, burn: alt });
           } else if ((hit.hitType === "bvh" || hit.hitType === "mesh") && hit.mesh) {
             spawnDecal(alt ? "scorch" : "bullet", hit.point, hit.normal, alt ? 0.72 : 0.36, hit.mesh);
             if (alt) spawnFlamePuff(hit.point, hit.normal, 5, 0xff6e12);
             if (i === 0 && !isTerrainLike(hit.mesh, hit.kind)) {
               fractureOrSliceMesh(hit.mesh, hit.bvh, hit.meshId, { mode: "fracture", impactPoint: hit.point, impulse: 8 });
+            }
+          }
+        }
+        if (alt) {
+          // Dragon's Breath incendiary cone sweep
+          for (let ti = 0; ti < targets.length; ti++) {
+            const t = targets[ti];
+            if (!t.alive) continue;
+            const ty = t.pos.y + (t.kind === "warrior" ? 0.95 : 0.6);
+            _v2.set(t.pos.x - origin.x, ty - origin.y, t.pos.z - origin.z);
+            const dist = _v2.length();
+            if (dist <= 10.5 && (dist <= 2.4 || _v2.divideScalar(Math.max(0.001, dist)).dot(dir) >= 0.78)) {
+              _v3.set(t.pos.x, ty, t.pos.z);
+              _v4.set(-dir.x, -dir.y, -dir.z);
+              damageTarget(t, 28, _v3, _v4, { power: 7, burn: true, skipDecal: true });
             }
           }
         }
@@ -1456,10 +1674,10 @@ export function createPortalsDestructionSystem({
         const hit = raycastWorld(origin, d, 110);
         spawnTracer(muzzle, hit.point, alt ? 0xff6e1a : 0xffe066, alt ? 0.065 : 0.04, 0.075);
         if (alt) {
-          spawnExplosion(hit.point, hit.normal, 2.8, { color: 0xff7722, smoke: false });
-          radialDestroy(hit.point, 3.2, { damage: 45, power: 10, maxMeshes: 1 });
+          spawnExplosion(hit.point, hit.normal, 3.0, { color: 0xff7722, smoke: false });
+          radialDestroy(hit.point, 3.6, { damage: 55, power: 10, maxMeshes: 1 });
         } else if (hit.hitType === "target") {
-          damageTarget(hit.target, 26, hit.point, hit.normal, { power: 7 });
+          damageTarget(hit.target, 28, hit.point, hit.normal, { power: 7 });
         } else if ((hit.hitType === "bvh" || hit.hitType === "mesh") && hit.mesh) {
           spawnDecal("bullet", hit.point, hit.normal, 0.32, hit.mesh);
           spawnGibs(hit.point, hit.normal, 5, sampleColor(hit.mesh).getHex(), 6, 0.45);
@@ -1473,15 +1691,20 @@ export function createPortalsDestructionSystem({
         const endPt = origin.clone().addScaledVector(dir, range);
         spawnBeam(muzzle, endPt, alt ? 0xff46f5 : 0x3ef2ff, alt ? 0.32 : 0.14, alt ? 0.42 : 0.28);
         // Pierce EVERY target along ray
-        for (const t of targets) {
+        const pierceR = alt ? 2.0 : 1.25;
+        const pierceRSq = pierceR * pierceR;
+        for (let ti = 0; ti < targets.length; ti++) {
+          const t = targets[ti];
           if (!t.alive) continue;
-          const oc = _v2.copy(t.pos).add(new THREE.Vector3(0, 0.9, 0)).sub(origin);
-          const proj = oc.dot(dir);
-          if (proj > 0 && proj < range) {
-            const perpSq = oc.lengthSq() - proj * proj;
-            const r = alt ? 1.65 : 0.95;
-            if (perpSq <= r * r) {
-              damageTarget(t, alt ? 240 : 140, t.pos.clone().add(new THREE.Vector3(0, 0.9, 0)), dir.clone().negate(), { power: 18 });
+          const ty = t.pos.y + (t.kind === "warrior" ? 0.95 : 0.6);
+          _v2.set(t.pos.x - origin.x, ty - origin.y, t.pos.z - origin.z);
+          const proj = _v2.dot(dir);
+          if (proj >= -1.2 && proj < range) {
+            const perpSq = _v2.lengthSq() - proj * proj;
+            if (perpSq <= pierceRSq) {
+              _v3.set(t.pos.x, ty, t.pos.z);
+              _v4.set(-dir.x, -dir.y, -dir.z);
+              damageTarget(t, alt ? 260 : 155, _v3, _v4, { power: 18 });
             }
           }
         }
@@ -1490,9 +1713,10 @@ export function createPortalsDestructionSystem({
           fractureOrSliceMesh(hit.mesh, hit.bvh, hit.meshId, { mode: "fracture", impactPoint: hit.point, impulse: 16 });
         }
         if (alt) {
-          spawnExplosion(hit.point, hit.normal, 6.5, { color: 0x3ef2ff, smoke: true });
+          const blastPt = hit.hitType === "air" ? snapAirToGround(hit.point, 28) : hit.point;
+          spawnExplosion(blastPt, hit.normal, 6.8, { color: 0x3ef2ff, smoke: true });
           try { vox?._doCrater?.(2.2, { skipUndo: true, plasma: true, lavaRim: true }); } catch {}
-          radialDestroy(hit.point, 7.5, { damage: 160, power: 18, maxMeshes: 4 });
+          radialDestroy(blastPt, 8.2, { damage: 175, power: 18, maxMeshes: 4 });
         }
         break;
       }
@@ -1500,19 +1724,24 @@ export function createPortalsDestructionSystem({
         synth.play("explosion", alt ? 0.38 : 0.3);
         applyFeedback(alt ? 0.48 : 0.35, 0.07);
         const hit = raycastWorld(origin, dir, 120);
-        spawnTracer(muzzle, hit.point, 0xff9b40, 0.12, 0.18);
+        const impactPt = hit.hitType === "air" ? snapAirToGround(hit.point, 26) : hit.point;
+        spawnTracer(muzzle, impactPt, 0xff9b40, 0.12, 0.18);
         if (alt) {
           // 6× Cluster Mortar
           for (let i = 0; i < 6; i++) {
             const a = (i / 6) * Math.PI * 2;
-            const sub = hit.point.clone().add(new THREE.Vector3(Math.cos(a) * (2.5 + Math.random() * 2.5), 0.2, Math.sin(a) * (2.5 + Math.random() * 2.5)));
-            spawnExplosion(sub, _up, 4.6, { color: 0xff621a, smoke: i % 2 === 0 });
-            radialDestroy(sub, 5.2, { damage: 110, power: 15, maxMeshes: 2 });
+            const sub = _v2.set(
+              impactPt.x + Math.cos(a) * (2.5 + Math.random() * 2.5),
+              impactPt.y + 0.2,
+              impactPt.z + Math.sin(a) * (2.5 + Math.random() * 2.5),
+            );
+            spawnExplosion(sub, _up, 4.8, { color: 0xff621a, smoke: i % 2 === 0 });
+            radialDestroy(sub, 5.8, { damage: 120, power: 15, maxMeshes: 2 });
           }
         } else {
-          spawnExplosion(hit.point, hit.normal, 6.8, { color: 0xff6a1a, smoke: true });
+          spawnExplosion(impactPt, hit.normal, 7.0, { color: 0xff6a1a, smoke: true });
           try { vox?._doCrater?.(2.4, { skipUndo: true, lavaRim: true }); } catch {}
-          radialDestroy(hit.point, 8.0, { damage: 165, power: 19, maxMeshes: 4 });
+          radialDestroy(impactPt, 8.5, { damage: 180, power: 19, maxMeshes: 4 });
         }
         break;
       }
@@ -1521,20 +1750,25 @@ export function createPortalsDestructionSystem({
         applyFeedback(0.05, 0.01);
         if (alt) {
           const hit = raycastWorld(origin, dir, 40);
-          spawnFirePool(hit.point, 3.4, 5.2);
-          radialDestroy(hit.point, 4.0, { damage: 55, power: 5, burn: true, maxMeshes: 0 });
+          const poolPt = hit.hitType === "air" ? snapAirToGround(hit.point, 16) : hit.point;
+          spawnFirePool(poolPt, 3.8, 5.2);
+          radialDestroy(poolPt, 4.5, { damage: 65, power: 5, burn: true, maxMeshes: 0 });
         } else {
           for (let i = 0; i < 3; i++) spawnFlamePuff(muzzle, dir, 14 + Math.random() * 4, i === 0 ? 0xffc630 : 0xff5a0c);
-          const coneEnd = origin.clone().addScaledVector(dir, 10.5);
-          for (const t of targets) {
+          const coneEnd = _v1.set(origin.x + dir.x * 11.0, origin.y + dir.y * 11.0, origin.z + dir.z * 11.0);
+          for (let ti = 0; ti < targets.length; ti++) {
+            const t = targets[ti];
             if (!t.alive) continue;
-            const toT = t.pos.clone().add(new THREE.Vector3(0, 0.9, 0)).sub(origin);
-            const dist = toT.length();
-            if (dist < 11.5 && toT.normalize().dot(dir) > 0.72) {
-              damageTarget(t, 18, t.pos.clone().add(new THREE.Vector3(0, 0.9, 0)), dir.clone().negate(), { power: 3, burn: true });
+            const ty = t.pos.y + (t.kind === "warrior" ? 0.95 : 0.6);
+            _v2.set(t.pos.x - origin.x, ty - origin.y, t.pos.z - origin.z);
+            const dist = _v2.length();
+            if (dist < 13.0 && (dist < 2.6 || _v2.divideScalar(Math.max(0.001, dist)).dot(dir) > 0.65)) {
+              _v3.set(t.pos.x, ty, t.pos.z);
+              _v4.set(-dir.x, -dir.y, -dir.z);
+              damageTarget(t, 22, _v3, _v4, { power: 3, burn: true, skipDecal: true });
             }
           }
-          const hit = raycastWorld(origin, dir, 11);
+          const hit = raycastWorld(origin, dir, 12);
           if ((hit.hitType === "bvh" || hit.hitType === "mesh") && hit.mesh && Math.random() < 0.35) {
             spawnDecal("scorch", hit.point, hit.normal, 0.78, hit.mesh);
           }
@@ -1546,20 +1780,43 @@ export function createPortalsDestructionSystem({
         if (alt) {
           // Black-Hole Singularity vortex!
           const hit = raycastWorld(origin, dir, 45);
-          const singPt = hit.hitType === "air" ? origin.clone().addScaledVector(dir, 14) : hit.point.clone().addScaledVector(hit.normal, 1.8);
+          const singPt = hit.hitType === "air"
+            ? origin.clone().addScaledVector(dir, 14)
+            : hit.point.clone().addScaledVector(hit.normal, 1.8);
           spawnSingularity(singPt, 16, 3.0);
           applyFeedback(0.32, 0.055, true);
         } else {
           synth.play("plasma", 0.22);
           applyFeedback(0.08, 0.015);
           const hit = raycastWorld(origin, dir, 90);
-          spawnBeam(muzzle, hit.point, 0xa855ff, 0.12, 0.14);
+          spawnBeam(muzzle, hit.point, 0xa855ff, 0.14, 0.14);
           if (hit.hitType === "target") {
-            damageTarget(hit.target, 42, hit.point, hit.normal, { power: 8 });
-          } else if ((hit.hitType === "bvh" || hit.hitType === "mesh") && hit.mesh) {
-            spawnDecal("scorch", hit.point, hit.normal, 0.65, hit.mesh, 0x9b5bff);
-            if (!isTerrainLike(hit.mesh, hit.kind) && Math.random() < 0.35) {
-              fractureOrSliceMesh(hit.mesh, hit.bvh, hit.meshId, { mode: "fracture", impactPoint: hit.point, impulse: 10 });
+            damageTarget(hit.target, 48, hit.point, hit.normal, { power: 8 });
+          } else {
+            // Generous beam-thickness check so rapid melt beam reliably catches moving targets
+            let caught = false;
+            const beamLen = Math.min(90, hit.dist + 0.5);
+            for (let ti = 0; ti < targets.length; ti++) {
+              const t = targets[ti];
+              if (!t.alive) continue;
+              const ty = t.pos.y + (t.kind === "warrior" ? 0.95 : 0.6);
+              _v2.set(t.pos.x - origin.x, ty - origin.y, t.pos.z - origin.z);
+              const proj = _v2.dot(dir);
+              if (proj >= -0.8 && proj <= beamLen) {
+                if (_v2.lengthSq() - proj * proj <= 0.65 * 0.65) {
+                  _v3.set(t.pos.x, ty, t.pos.z);
+                  _v4.set(-dir.x, -dir.y, -dir.z);
+                  damageTarget(t, 44, _v3, _v4, { power: 8 });
+                  caught = true;
+                  break;
+                }
+              }
+            }
+            if (!caught && (hit.hitType === "bvh" || hit.hitType === "mesh") && hit.mesh) {
+              spawnDecal("scorch", hit.point, hit.normal, 0.65, hit.mesh, 0x9b5bff);
+              if (!isTerrainLike(hit.mesh, hit.kind) && Math.random() < 0.35) {
+                fractureOrSliceMesh(hit.mesh, hit.bvh, hit.meshId, { mode: "fracture", impactPoint: hit.point, impulse: 10 });
+              }
             }
           }
         }
@@ -1569,21 +1826,23 @@ export function createPortalsDestructionSystem({
         if (alt) {
           // Orbital Ion-Beam sky column
           const hit = raycastWorld(origin, dir, 140);
-          const skyTop = hit.point.clone().add(new THREE.Vector3(0, 75, 0));
-          spawnBeam(skyTop, hit.point, 0x4ef6ff, 2.2, 1.45);
-          spawnExplosion(hit.point, _up, 13.5, { color: 0x3ef2ff, smoke: true, isNuke: false });
+          const impactPt = hit.hitType === "air" ? snapAirToGround(hit.point, 26) : hit.point;
+          const skyTop = _v2.set(impactPt.x, impactPt.y + 75, impactPt.z);
+          spawnBeam(skyTop, impactPt, 0x4ef6ff, 2.2, 1.45);
+          spawnExplosion(impactPt, _up, 13.5, { color: 0x3ef2ff, smoke: true, isNuke: false });
           synth.play("orbital", 0.42);
           applyFeedback(0.85, 0.1, true);
           try { vox?._doCrater?.(2.8, { skipUndo: true, plasma: true, lavaRim: true }); } catch {}
-          radialDestroy(hit.point, 18.0, { damage: 450, power: 28, burn: true, isNuke: true, maxMeshes: 10 });
+          radialDestroy(impactPt, 20.0, { damage: 480, power: 28, burn: true, isNuke: true, maxMeshes: 10 });
         } else {
           // Tactical Mini-Nuke mushroom cloud
           const hit = raycastWorld(origin, dir, 120);
-          spawnExplosion(hit.point, _up, 15.0, { color: 0x8dff2a, isNuke: true, smoke: true });
+          const impactPt = hit.hitType === "air" ? snapAirToGround(hit.point, 26) : hit.point;
+          spawnExplosion(impactPt, _up, 15.0, { color: 0x8dff2a, isNuke: true, smoke: true });
           synth.play("nuke", 0.44);
           applyFeedback(0.95, 0.12, true);
           try { vox?._doCrater?.(2.8, { skipUndo: true, plasma: true, lavaRim: true }); } catch {}
-          radialDestroy(hit.point, 22.0, { damage: 520, power: 32, burn: true, isNuke: true, maxMeshes: 14 });
+          radialDestroy(impactPt, 24.0, { damage: 560, power: 32, burn: true, isNuke: true, maxMeshes: 14 });
         }
         break;
       }
@@ -1595,40 +1854,52 @@ export function createPortalsDestructionSystem({
     return { fired: true, weapon: w.id, index: w.index, alt, cooldown: cd };
   }
 
-  // ---------- Restore Entire World ----------
-  function restoreWorld() {
+  function restoreHiddenMeshes() {
     let restored = 0;
-    for (const rec of hiddenMeshes) {
-      if (rec?.bvh && rec.meshId >= 0 && rec.bvh.meshTable?.[rec.meshId]) {
-        rec.bvh.meshTable[rec.meshId].hidden = false;
+    const activeBvh = getBvh?.() || null;
+    for (let i = 0; i < hiddenMeshes.length; i++) {
+      const rec = hiddenMeshes[i];
+      const mesh = rec?.mesh;
+      if (!mesh) continue;
+      const bvh = rec.bvh || activeBvh;
+      if (bvh?.meshTable) {
+        const idx = Number.isInteger(rec.meshId) ? rec.meshId : -1;
+        if (idx >= 0 && bvh.meshTable[idx]?.mesh === mesh) {
+          bvh.meshTable[idx].hidden = false;
+        } else {
+          for (let j = 0; j < bvh.meshTable.length; j++) {
+            if (bvh.meshTable[j]?.mesh === mesh) {
+              bvh.meshTable[j].hidden = false;
+              break;
+            }
+          }
+        }
       }
-      if (rec?.mesh) {
-        rec.mesh.visible = rec.wasVisible !== undefined ? !!rec.wasVisible : true;
-        restored++;
-      }
+      mesh.visible = rec.wasVisible !== undefined ? !!rec.wasVisible : true;
+      restored++;
     }
     hiddenMeshes.length = 0;
     hiddenSet.clear();
+    return restored;
+  }
 
-    try {
-      restored += Number(getVoxel?.()?.restoreShatteredMeshes?.() || 0);
-    } catch {}
+  // ---------- Restore Entire World ----------
+  function restoreWorld() {
+    let restored = restoreHiddenMeshes();
 
-    // Clean fragments & decals
-    while (fragments.length) {
-      const f = fragments.pop();
-      fragGroup.remove(f.mesh);
-      f.mesh.geometry?.dispose?.();
-      if (f.matRef && --f.matRef.count <= 0) f.matRef.mat?.dispose?.();
+    const vox = getVoxel?.();
+    if (vox) {
+      try {
+        restored += Number(vox.restoreShatteredMeshes?.() || 0);
+      } catch {}
+      try {
+        vox.clearAll?.();
+      } catch {}
     }
-    while (decals.length) {
-      const d = decals.pop();
-      decalsGroup.remove(d.mesh);
-      d.mesh.geometry?.dispose?.();
-      d.mesh.material?.dispose?.();
-    }
-    gibs.length = 0;
-    gibMesh.count = 0;
+
+    clearAllEntities();
+    cooldowns.clear();
+    stats.kills = 0;
     stats.destroyed = 0;
     emitStats();
     return { restored };
@@ -1654,35 +1925,34 @@ export function createPortalsDestructionSystem({
       d.mesh.material?.dispose?.();
     }
     while (effects.length) {
-      const e = effects.pop();
-      vfxGroup.remove(e.obj);
-      if (e.disposeGeo) e.obj.geometry?.dispose?.();
-      if (e.disposeMat) {
-        if (e.obj.isGroup) {
-          e.obj.traverse((ch) => { if (ch.isMesh) ch.material?.dispose?.(); });
-        } else {
-          e.obj.material?.dispose?.();
-        }
-      }
+      disposeEffect(effects.pop());
     }
-    gibs.length = 0;
+    while (gibs.length) {
+      const g = gibs.pop();
+      if (g && gibPool.length < MAX_GIBS) gibPool.push(g);
+    }
     gibMesh.count = 0;
     hiddenMeshes.length = 0;
     hiddenSet.clear();
   }
 
   function onWorldChange(newScene = null) {
+    restoreHiddenMeshes();
     clearAllEntities();
+    cooldowns.clear();
+    stats.kills = 0;
+    stats.destroyed = 0;
     if (newScene) ensureAttached(newScene);
     else currentScene = null;
     emitStats();
   }
 
-  // ---------- Per-Frame Update ----------
+  // ---------- Per-Frame Update (Zero-GC Hot Path) ----------
   function update(dt) {
     if (disposed) return;
     const d = Number.isFinite(dt) && dt > 0 ? Math.min(0.05, dt) : 0;
     if (d <= 0) return;
+    simTime += d;
     ensureAttached();
 
     // Cooldowns
@@ -1709,6 +1979,8 @@ export function createPortalsDestructionSystem({
         continue;
       }
 
+      if (t.decalCd > 0) t.decalCd -= d;
+
       if (t.flashTimer > 0) {
         t.flashTimer -= d;
         t.bodyMat.emissive.setHex(t.flashTimer > 0 ? 0xffffff : 0x000000);
@@ -1718,13 +1990,25 @@ export function createPortalsDestructionSystem({
       if (t.burnTimer > 0) {
         t.burnTimer -= d;
         t.burnTick += d;
-        t.bodyMat.emissive.setHex(0xff4a08);
-        t.bodyMat.emissiveIntensity = 0.55;
-        if (t.burnTick >= 0.38) {
-          t.burnTick = 0;
-          spawnFlamePuff(t.pos.clone().add(new THREE.Vector3(0, 1.0, 0)), _up, 2.5, 0xff6e12);
-          damageTarget(t, 12, t.pos.clone().add(new THREE.Vector3(0, 0.9, 0)), _up, { power: 2 });
-          if (!t.alive) continue;
+        if (t.burnTimer <= 0) {
+          t.burnTimer = 0;
+          if (t.flashTimer <= 0) {
+            t.bodyMat.emissive.setHex(0x000000);
+            t.bodyMat.emissiveIntensity = 0;
+          }
+        } else {
+          if (t.flashTimer <= 0) {
+            t.bodyMat.emissive.setHex(0xff4a08);
+            t.bodyMat.emissiveIntensity = 0.55;
+          }
+          if (t.burnTick >= 0.38) {
+            t.burnTick = 0;
+            _burnPos.set(t.pos.x, t.pos.y + 1.0, t.pos.z);
+            spawnFlamePuff(_burnPos, _up, 2.5, 0xff6e12);
+            _burnPos.set(t.pos.x, t.pos.y + 0.9, t.pos.z);
+            damageTarget(t, 12, _burnPos, _up, { power: 2, skipDecal: true });
+            if (!t.alive) continue;
+          }
         }
       }
 
@@ -1754,7 +2038,7 @@ export function createPortalsDestructionSystem({
       t.vel.multiplyScalar(Math.max(0, 1 - 4.5 * d));
 
       if (t.hovering) {
-        t.pos.y = t.hoverHeight + Math.sin(performance.now() * 0.002 + t.walkPhase) * 0.55;
+        t.pos.y = t.hoverHeight + Math.sin(simTime * 2.0 + t.walkPhase) * 0.55;
       } else if (bvh && bvh.triCount > 0) {
         const fh = bvh.raycastDown(t.pos.x, t.pos.y + 3.0, t.pos.z, 12, false, true, false);
         if (fh && Number.isFinite(fh.hitY)) {
@@ -1791,7 +2075,7 @@ export function createPortalsDestructionSystem({
       const e = effects[i];
       e.age += d;
       const tNorm = Math.min(1, e.age / e.maxAge);
-      let done = e.age >= e.maxAge;
+      const done = e.age >= e.maxAge;
 
       if (e.kind === "fade") {
         if (e.obj.material) e.obj.material.opacity = e.baseOpacity * (1 - tNorm);
@@ -1816,19 +2100,24 @@ export function createPortalsDestructionSystem({
         e.obj.scale.addScalar(e.grow * d * 0.35);
         if (e.obj.material) e.obj.material.opacity = e.baseOpacity * (1 - tNorm);
       } else if (e.kind === "flamePuff") {
-        e.obj.position.addScaledVector(e.vel, d);
+        e.obj.position.x += e.vx * d;
+        e.obj.position.y += e.vy * d;
+        e.obj.position.z += e.vz * d;
         e.obj.scale.addScalar(d * 1.45);
         if (e.obj.material) e.obj.material.opacity = e.baseOpacity * (1 - tNorm);
       } else if (e.kind === "firePool") {
         e.tickAccum += d;
         const flick = 0.85 + Math.sin(e.age * 16) * 0.15;
-        e.obj.children.forEach((ch, idx) => {
-          ch.scale.y = (0.75 + Math.sin(e.age * 14 + idx) * 0.25) * (1 - Math.max(0, tNorm - 0.7) / 0.3);
-          if (ch.material) ch.material.opacity = 0.78 * flick * (1 - Math.max(0, tNorm - 0.7) / 0.3);
-        });
+        const fadeOut = 1 - Math.max(0, tNorm - 0.7) / 0.3;
+        const chList = e.obj.children;
+        for (let ci = 0; ci < chList.length; ci++) {
+          const ch = chList[ci];
+          ch.scale.y = (0.75 + Math.sin(e.age * 14 + ci) * 0.25) * fadeOut;
+          if (ch.material) ch.material.opacity = 0.78 * flick * fadeOut;
+        }
         if (e.tickAccum >= 0.35) {
           e.tickAccum = 0;
-          radialDestroy(e.obj.position, e.radius, { damage: 22, power: 1.5, burn: true, maxMeshes: 0 });
+          radialDestroy(e.obj.position, e.radius, { damage: 22, power: 1.5, burn: true, maxMeshes: 0, skipDecal: true });
         }
       } else if (e.kind === "singularity") {
         const cPos = e.obj.position;
@@ -1838,43 +2127,48 @@ export function createPortalsDestructionSystem({
         const pulse = 0.9 + Math.sin(e.age * 12) * 0.18;
         e.core.scale.setScalar(pulse * (1 + tNorm * 0.6));
         // Pull living targets & gibs inward!
-        for (const t of targets) {
+        for (let ti = 0; ti < targets.length; ti++) {
+          const t = targets[ti];
           if (!t.alive) continue;
-          const pull = _v1.copy(cPos).sub(t.pos);
-          const dist = pull.length();
+          const ty = t.pos.y + (t.kind === "warrior" ? 0.95 : 0.6);
+          _singPull.set(cPos.x - t.pos.x, cPos.y - ty, cPos.z - t.pos.z);
+          const dist = _singPull.length();
           if (dist < e.radius && dist > 0.4) {
-            pull.normalize();
+            _singPull.divideScalar(dist);
             const f = (1 - dist / e.radius) * 32 * d;
-            t.vel.addScaledVector(pull, f);
-            t.pos.addScaledVector(pull, f * 0.22);
-            if (dist < 2.2) damageTarget(t, 95 * d, t.pos, pull, { power: 4 });
+            t.vel.addScaledVector(_singPull, f);
+            t.pos.addScaledVector(_singPull, f * 0.22);
+            if (dist < 2.6) damageTarget(t, 95 * d, t.pos, _singPull, { power: 4, skipDecal: true });
           }
         }
-        for (const g of gibs) {
-          const pull = _v1.copy(cPos).sub(g.pos);
-          const dist = pull.length();
+        for (let gi = 0; gi < gibs.length; gi++) {
+          const g = gibs[gi];
+          _singPull.copy(cPos).sub(g.pos);
+          const dist = _singPull.length();
           if (dist < e.radius && dist > 0.3) {
-            pull.normalize();
-            g.vel.addScaledVector(pull, (1 - dist / e.radius) * 38 * d);
+            _singPull.divideScalar(dist);
+            g.vel.addScaledVector(_singPull, (1 - dist / e.radius) * 38 * d);
           }
         }
-        for (const f of fragments) {
-          const pull = _v1.copy(cPos).sub(f.mesh.position);
-          const dist = pull.length();
+        for (let fi = 0; fi < fragments.length; fi++) {
+          const f = fragments[fi];
+          _singPull.copy(cPos).sub(f.mesh.position);
+          const dist = _singPull.length();
           if (dist < e.radius && dist > 0.4) {
-            pull.normalize();
-            f.vel.addScaledVector(pull, (1 - dist / e.radius) * 30 * d);
+            _singPull.divideScalar(dist);
+            f.vel.addScaledVector(_singPull, (1 - dist / e.radius) * 30 * d);
           }
         }
         const voxDebris = getVoxel?.()?.debrisList;
         if (Array.isArray(voxDebris)) {
-          for (const sh of voxDebris) {
+          for (let vi = 0; vi < voxDebris.length; vi++) {
+            const sh = voxDebris[vi];
             if (!sh?.pos || !sh?.vel) continue;
-            const pull = _v1.copy(cPos).sub(sh.pos);
-            const dist = pull.length();
+            _singPull.copy(cPos).sub(sh.pos);
+            const dist = _singPull.length();
             if (dist < e.radius && dist > 0.3) {
-              pull.normalize();
-              sh.vel.addScaledVector(pull, (1 - dist / e.radius) * 36 * d);
+              _singPull.divideScalar(dist);
+              sh.vel.addScaledVector(_singPull, (1 - dist / e.radius) * 36 * d);
             }
           }
         }
@@ -1883,17 +2177,12 @@ export function createPortalsDestructionSystem({
           spawnExplosion(cPos, _up, 11.0, { color: 0xa64dff, smoke: true });
           synth.play("explosion", 0.38);
           applyFeedback(0.6, 0.08, true);
-          radialDestroy(cPos, 13.0, { damage: 280, power: 24, maxMeshes: 7 });
+          radialDestroy(cPos, 14.0, { damage: 300, power: 24, maxMeshes: 7 });
         }
       }
 
       if (done) {
-        vfxGroup.remove(e.obj);
-        if (e.disposeGeo) e.obj.geometry?.dispose?.();
-        if (e.disposeMat) {
-          if (e.obj.isGroup) e.obj.traverse((ch) => { if (ch.isMesh) ch.material?.dispose?.(); });
-          else e.obj.material?.dispose?.();
-        }
+        disposeEffect(e);
         effects.splice(i, 1);
       }
     }
@@ -1944,13 +2233,13 @@ export function createPortalsDestructionSystem({
       }
     }
 
-    // Pooled instanced gibs physics
+    // Pooled instanced gibs physics (zero-GC)
     if (gibs.length > 0) {
       for (let i = gibs.length - 1; i >= 0; i--) {
         const g = gibs[i];
         g.age += d;
         if (g.age >= g.maxAge) {
-          gibs.splice(i, 1);
+          releaseGibAt(i);
           continue;
         }
         g.vel.y -= 21 * d;

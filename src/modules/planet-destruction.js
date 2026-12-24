@@ -7,6 +7,11 @@ import { Fs } from '../wasm-eden.js';
 
 const INVALID_ID = 4294967295;
 const MAX_ACTIVE_FIRES = 28;
+const MAX_ACTIVE_METEORS = 28;
+const MAX_ACTIVE_WAVES = 24;
+const MAX_DELAYED_EVENTS = 64;
+const MAX_BURN_PATCHES = 20;
+const MAX_RESTORE_PER_TYPE = 80;
 const MAX_OBSTACLE_HITS_PER_BLAST = 96;
 const MAX_ORG_HITS_PER_BLAST = 160;
 const OBSTACLE_KINDS = ['rainforest', 'temperate', 'boreal', 'palm', 'desert', 'iceberg', 'coral', 'biolum'];
@@ -20,9 +25,35 @@ const OBSTACLE_MAT_KIND = {
   coral: 'stone',
   biolum: 'molten',
 };
+const TEX_SLOTS = ['map', 'emissiveMap', 'alphaMap', 'normalMap', 'roughnessMap', 'metalnessMap'];
 
 function clamp(v, lo, hi) {
   return v < lo ? lo : v > hi ? hi : v;
+}
+
+function isFiniteVec3(v) {
+  return !!(v && Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z));
+}
+
+function safeNormalize(v, fallbackX = 0, fallbackY = 1, fallbackZ = 0) {
+  const lenSq = v.lengthSq();
+  if (!Number.isFinite(lenSq) || lenSq < 1e-8) {
+    v.set(fallbackX, fallbackY, fallbackZ);
+  } else {
+    v.multiplyScalar(1 / Math.sqrt(lenSq));
+  }
+  return v;
+}
+
+function ensureFiniteTransform(obj) {
+  if (!obj) return;
+  if (obj.position && !isFiniteVec3(obj.position)) obj.position.set(0, 0, 0);
+  if (obj.scale && (!isFiniteVec3(obj.scale) || obj.scale.lengthSq() < 1e-10)) obj.scale.set(1, 1, 1);
+  if (obj.rotation) {
+    if (!Number.isFinite(obj.rotation.x)) obj.rotation.x = 0;
+    if (!Number.isFinite(obj.rotation.y)) obj.rotation.y = 0;
+    if (!Number.isFinite(obj.rotation.z)) obj.rotation.z = 0;
+  }
 }
 
 function createZeroMatrix() {
@@ -31,12 +62,13 @@ function createZeroMatrix() {
 
 /**
  * Generates a high-contrast CanvasTexture of branching glowing tectonic lava fissures
- * on a transparent background so an additive sphere shell wraps Planet Eden cleanly on WebGPU & WebGL2.
+ * on a transparent background so a NormalBlending sphere shell wraps Planet Eden cleanly on WebGPU & WebGL2.
  */
 function createCrackTexture() {
   const width = 1024;
   const height = 512;
-  const canvas = document.createElement('canvas');
+  const canvas = typeof document !== 'undefined' ? document.createElement('canvas') : null;
+  if (!canvas) return null;
   canvas.width = width;
   canvas.height = height;
   const ctx = canvas.getContext('2d');
@@ -130,21 +162,45 @@ function createCrackTexture() {
   return tex;
 }
 
-function disposeObject3D(obj) {
+function disposeMaterial(mat, disposedTex) {
+  if (!mat) return;
+  for (let i = 0; i < TEX_SLOTS.length; i++) {
+    const tex = mat[TEX_SLOTS[i]];
+    if (tex?.dispose && (!disposedTex || !disposedTex.has(tex))) {
+      disposedTex?.add(tex);
+      tex.dispose();
+    }
+  }
+  mat.dispose?.();
+}
+
+function disposeObject3D(obj, skipGeoms = null, skipMats = null) {
   if (!obj) return;
-  obj.traverse?.((child) => {
-    if (child.geometry?.dispose) child.geometry.dispose();
+  const disposedTex = new Set();
+  const disposedGeoms = new Set();
+  const disposedMats = new Set();
+  const visit = (child) => {
+    const g = child.geometry;
+    if (g?.dispose && !disposedGeoms.has(g) && (!skipGeoms || !skipGeoms.has(g))) {
+      disposedGeoms.add(g);
+      g.dispose();
+    }
     const mat = child.material;
     if (Array.isArray(mat)) {
-      for (const m of mat) {
-        if (m?.map?.dispose) m.map.dispose();
-        m?.dispose?.();
+      for (let i = 0; i < mat.length; i++) {
+        const m = mat[i];
+        if (m && !disposedMats.has(m) && (!skipMats || !skipMats.has(m))) {
+          disposedMats.add(m);
+          disposeMaterial(m, disposedTex);
+        }
       }
-    } else if (mat) {
-      if (mat.map?.dispose) mat.map.dispose();
-      mat.dispose?.();
+    } else if (mat && !disposedMats.has(mat) && (!skipMats || !skipMats.has(mat))) {
+      disposedMats.add(mat);
+      disposeMaterial(mat, disposedTex);
     }
-  });
+  };
+  if (typeof obj.traverse === 'function') obj.traverse(visit);
+  else visit(obj);
 }
 
 export class PlanetDestructionEngine {
@@ -160,44 +216,121 @@ export class PlanetDestructionEngine {
 
     // Saved restoration snapshots for instant, lossless Herstel Wereld
     this._destroyedObstacles = new Map(); // key `${kind}:${index}` -> { kind, index, obs, origMatrix }
-    this._destroyedBuildings = new Map(); // id -> { id, entry, parent }
+    this._destroyedBuildings = new Map(); // id -> { id, entry, parent, origHealth }
+    this._damagedBuildings = new Map(); // id -> { entry, origHealth }
     this._destroyedResources = new Map(); // id -> { id, entry, parent }
-    this._destroyedLandmarks = new Map(); // biome -> { biome, info, origScale, origVisible, hp }
+    this._destroyedLandmarks = new Map(); // biome -> { biome, info, origScale, origVisible, origHp }
+    this._damagedLandmarks = new Map(); // biome -> { info, origHp }
     this._destroyedCrystals = []; // { data, parent }
     this._deadBirds = new Set(); // bird index
     this._deadMantas = new Set(); // manta index
+    this._killedCounts = { plant: 0, herb: 0, carn: 0, hum: 0 };
     this._fireflyBaseOpacity = null;
     this._fireflyDim = 0;
 
     // Persistent planetary destruction state
     this._coreCracked = false;
     this._crackGroup = null;
+    this._crackTex = null;
     this._crackShellMat = null;
     this._crackInnerMat = null;
     this._crackLinesMat = null;
     this._crackPulse = 0;
 
+    // Shared reusable geometries & materials (lazily initialized, deterministically disposed)
+    this._sharedMeteorGeom = null;
+    this._sharedMeteorMat = null;
+    this._sharedMeteorTrailGeom = null;
+    this._sharedMeteorTrailMat = null;
+    this._sharedWaveRingGeom = null;
+    this._sharedBioSphereGeom = null;
+    this._sharedGeoms = new Set();
+    this._sharedMats = new Set();
+
     // Active animations & delayed hazards
     this._meteors = []; // { mesh, trail, startLocal, targetLocal, t, dur, power }
     this._delayedEvents = []; // { delay, fn }
-    this._waves = []; // { mesh, mat, age, dur, maxScale }
+    this._waves = []; // { mesh, mat, age, dur, startScale, maxScale, baseScale }
     this._burnPatches = []; // { localPos, radius, age, dur, tickAcc }
 
-    // Reusable math temporaries
+    // Reusable zero-GC math temporaries (strictly partitioned by call layer to avoid aliasing)
     this._zeroMatrix = createZeroMatrix();
-    this._tmpMat = new THREE.Matrix4();
-    this._tmpVecA = new THREE.Vector3();
-    this._tmpVecB = new THREE.Vector3();
-    this._tmpVecC = new THREE.Vector3();
-    this._tmpLocal = new THREE.Vector3();
-    this._tmpNormal = new THREE.Vector3();
-    this._tmpWorldA = new THREE.Vector3();
-    this._tmpWorldB = new THREE.Vector3();
-    this._tmpQuat = new THREE.Quaternion();
-    this._tmpInvQuat = new THREE.Quaternion();
-    this._obsBuf = [];
-    this._orgScratch = new THREE.Vector3();
+    this._identityQuat = new THREE.Quaternion();
     this._upRef = new THREE.Vector3(0, 1, 0);
+    this._xRef = new THREE.Vector3(1, 0, 0);
+    this._zRef = new THREE.Vector3(0, 0, 1);
+    this._coordInvQuat = new THREE.Quaternion();
+
+    // Aim layer
+    this._aimOrigin = new THREE.Vector3();
+    this._aimDir = new THREE.Vector3(0, 0, -1);
+    this._aimHitWorld = new THREE.Vector3();
+    this._aimHitNormal = new THREE.Vector3(0, 1, 0);
+    this._aimHitLocal = new THREE.Vector3();
+    this._aimLocalNormal = new THREE.Vector3(0, 1, 0);
+    this._aimResult = {
+      origin: this._aimOrigin,
+      direction: this._aimDir,
+      hitWorld: this._aimHitWorld,
+      hitNormal: this._aimHitNormal,
+      hitLocal: this._aimHitLocal,
+      localNormal: this._aimLocalNormal,
+      camera: null,
+      hitSurface: true,
+      isSky: false,
+      isWater: false,
+    };
+
+    // Weapon / Apocalypse action layer
+    this._wpVecA = new THREE.Vector3();
+    this._wpVecB = new THREE.Vector3();
+    this._wpVecC = new THREE.Vector3();
+    this._wpVecD = new THREE.Vector3();
+    this._wpNormal = new THREE.Vector3();
+    this._wpTan = new THREE.Vector3();
+    this._wpBitan = new THREE.Vector3();
+    this._wpAxis = new THREE.Vector3();
+    this._wpQuat = new THREE.Quaternion();
+    this._aliveObsBuf = [];
+
+    // Beam layer
+    this._beamStartL = new THREE.Vector3();
+    this._beamDirL = new THREE.Vector3();
+    this._beamSampleL = new THREE.Vector3();
+    this._beamSampleN = new THREE.Vector3();
+
+    // Detonate layer
+    this._detWorldPos = new THREE.Vector3();
+    this._detWorldNorm = new THREE.Vector3();
+    this._detFirePos = new THREE.Vector3();
+    this._detTan = new THREE.Vector3();
+    this._detBitan = new THREE.Vector3();
+    this._detLocal = new THREE.Vector3();
+    this._detNormal = new THREE.Vector3();
+
+    // Area damage layer
+    this._dmgCenterW = new THREE.Vector3();
+    this._dmgNormW = new THREE.Vector3();
+    this._dmgCenterL = new THREE.Vector3();
+    this._dmgNormL = new THREE.Vector3();
+    this._dmgObsDir = new THREE.Vector3();
+    this._dmgOrgPos = new THREE.Vector3();
+    this._dmgAgentPos = new THREE.Vector3();
+    this._dmgWorldA = new THREE.Vector3();
+    this._dmgWorldB = new THREE.Vector3();
+    this._dmgWorldN = new THREE.Vector3();
+    this._dmgFirePos = new THREE.Vector3();
+    this._dmgTmpMat = new THREE.Matrix4();
+    this._dmgDirtyMeshes = new Set();
+    this._dmgToRemove = [];
+    this._dmgToRemoveRes = [];
+    this._obsBuf = [];
+
+    // Frame update & singularity tick layer
+    this._updVecA = new THREE.Vector3();
+    this._updVecB = new THREE.Vector3();
+    this._updNormal = new THREE.Vector3();
+    this._tmpQuat = new THREE.Quaternion();
   }
 
   attachDeps({ pipeline, destroyVfx, destroyAudio, destroyArsenal, toasts } = {}) {
@@ -240,7 +373,126 @@ export class PlanetDestructionEngine {
   }
 
   get _planetRadius() {
-    return Number(this._renderer?.planetRadius ?? this._eco?.planetRadius ?? 50);
+    const r = Number(this._renderer?.planetRadius ?? this._eco?.planetRadius ?? 50);
+    return Number.isFinite(r) && r > 1 ? r : 50;
+  }
+
+  _getGoreMode() {
+    const m = this._vfx?.goreMode ?? this._vfx?._goreMode ?? this._arsenal?._goreMode;
+    return m === 'off' || m === 'stylized' || m === 'brutal' ? m : 'brutal';
+  }
+
+  _getOrganismDataSafe() {
+    const wasm = this._wasm;
+    if (!wasm || typeof wasm.getOrganismData !== 'function') return null;
+    try {
+      const data = wasm.getOrganismData();
+      if (
+        !data
+        || !Number.isFinite(data.count)
+        || data.count <= 0
+        || !data.alive
+        || !data.healths
+        || !data.positionsX
+        || !data.positionsZ
+        || !data.types
+      ) {
+        return null;
+      }
+      return data;
+    } catch {
+      return null;
+    }
+  }
+
+  _isWaterAtWorldPos(worldPos) {
+    if (!isFiniteVec3(worldPos)) return false;
+    try {
+      const surf = this._renderer?.getSurfaceInfoAtWorldPos?.(worldPos);
+      if (surf) return !!(surf.isOverWater || surf.isWater);
+    } catch {
+      // Ignore missing surface callback
+    }
+    return false;
+  }
+
+  _pushDelayedEvent(delay, fn) {
+    if (this._disposed || typeof fn !== 'function') return;
+    if (this._delayedEvents.length >= MAX_DELAYED_EVENTS) {
+      this._delayedEvents.shift();
+    }
+    this._delayedEvents.push({ delay: Math.max(0, Number(delay) || 0), fn });
+  }
+
+  // ---------- Shared GPU Resources ----------
+
+  _ensureMeteorShared() {
+    if (!this._sharedMeteorGeom) {
+      this._sharedMeteorGeom = new THREE.DodecahedronGeometry(0.95, 0);
+      this._sharedGeoms.add(this._sharedMeteorGeom);
+    }
+    if (!this._sharedMeteorMat) {
+      this._sharedMeteorMat = new THREE.MeshStandardMaterial({
+        color: 0x3b261c,
+        emissive: new THREE.Color(0xff5a12),
+        emissiveIntensity: 2.2,
+        roughness: 0.75,
+      });
+      this._sharedMats.add(this._sharedMeteorMat);
+    }
+    if (!this._sharedMeteorTrailGeom) {
+      this._sharedMeteorTrailGeom = new THREE.BufferGeometry();
+      this._sharedMeteorTrailGeom.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 0, 0, 1], 3));
+      this._sharedGeoms.add(this._sharedMeteorTrailGeom);
+    }
+    if (!this._sharedMeteorTrailMat) {
+      this._sharedMeteorTrailMat = new THREE.LineBasicMaterial({ color: 0xff8c2a, transparent: true, opacity: 0.9 });
+      this._sharedMats.add(this._sharedMeteorTrailMat);
+    }
+  }
+
+  _ensureWaveRingGeom() {
+    if (!this._sharedWaveRingGeom) {
+      this._sharedWaveRingGeom = new THREE.RingGeometry(0.76, 1.0, 32);
+      this._sharedGeoms.add(this._sharedWaveRingGeom);
+    }
+    return this._sharedWaveRingGeom;
+  }
+
+  _ensureBioSphereGeom() {
+    if (!this._sharedBioSphereGeom) {
+      this._sharedBioSphereGeom = new THREE.SphereGeometry(1, 40, 28);
+      this._sharedGeoms.add(this._sharedBioSphereGeom);
+    }
+    return this._sharedBioSphereGeom;
+  }
+
+  _disposeSharedResources() {
+    for (const g of this._sharedGeoms) g?.dispose?.();
+    this._sharedGeoms.clear();
+    for (const m of this._sharedMats) disposeMaterial(m);
+    this._sharedMats.clear();
+    this._sharedMeteorGeom = null;
+    this._sharedMeteorMat = null;
+    this._sharedMeteorTrailGeom = null;
+    this._sharedMeteorTrailMat = null;
+    this._sharedWaveRingGeom = null;
+    this._sharedBioSphereGeom = null;
+  }
+
+  _disposeCrackGroup() {
+    if (this._crackGroup) {
+      this._crackGroup.parent?.remove?.(this._crackGroup);
+      disposeObject3D(this._crackGroup);
+      this._crackGroup = null;
+    }
+    if (this._crackTex) {
+      this._crackTex.dispose?.();
+      this._crackTex = null;
+    }
+    this._crackShellMat = null;
+    this._crackInnerMat = null;
+    this._crackLinesMat = null;
   }
 
   _toast(msg, kind = 'warn', ms = 2000) {
@@ -267,6 +519,13 @@ export class PlanetDestructionEngine {
     if (n > 0) this._arsenal?.recordDestroyed?.(n);
   }
 
+  _recordOrganismDeathType(type) {
+    if (type === Fs.PLANT) this._killedCounts.plant++;
+    else if (type === Fs.HERBIVORE) this._killedCounts.herb++;
+    else if (type === Fs.CARNIVORE) this._killedCounts.carn++;
+    else if (type === Fs.HUMANOID) this._killedCounts.hum++;
+  }
+
   _shake(intensity = 0.5, duration = 0.25, trauma = intensity * 0.65) {
     this._vfxCore?.triggerScreenShake?.(intensity, duration);
     this._planet?.addCameraTrauma?.(trauma);
@@ -282,61 +541,75 @@ export class PlanetDestructionEngine {
 
   // ---------- Coordinate Helpers ----------
 
-  _worldToLocal(worldPos, out = new THREE.Vector3()) {
-    out.copy(worldPos);
+  _worldToLocal(worldPos, out) {
+    const dst = out || this._updVecA;
+    if (!isFiniteVec3(worldPos)) return dst.set(0, this._planetRadius, 0);
+    dst.copy(worldPos);
     const grp = this._planetGroup;
     if (grp?.worldToLocal) {
       grp.updateMatrixWorld?.(true);
-      grp.worldToLocal(out);
+      grp.worldToLocal(dst);
     } else if (grp?.quaternion) {
-      this._tmpInvQuat.copy(grp.quaternion).invert();
-      out.applyQuaternion(this._tmpInvQuat);
+      this._coordInvQuat.copy(grp.quaternion).invert();
+      dst.applyQuaternion(this._coordInvQuat);
     }
-    return out;
+    return isFiniteVec3(dst) ? dst : dst.set(0, this._planetRadius, 0);
   }
 
-  _localToWorld(localPos, out = new THREE.Vector3()) {
-    out.copy(localPos);
+  _localToWorld(localPos, out) {
+    const dst = out || this._updVecA;
+    if (!isFiniteVec3(localPos)) return dst.set(0, this._planetRadius, 0);
+    dst.copy(localPos);
     const grp = this._planetGroup;
     if (grp?.localToWorld) {
       grp.updateMatrixWorld?.(true);
-      grp.localToWorld(out);
+      grp.localToWorld(dst);
     } else if (grp?.quaternion) {
-      out.applyQuaternion(grp.quaternion);
+      dst.applyQuaternion(grp.quaternion);
     }
-    return out;
+    return isFiniteVec3(dst) ? dst : dst.set(0, this._planetRadius, 0);
   }
 
-  _localDirToWorld(localDir, out = new THREE.Vector3()) {
-    out.copy(localDir).normalize();
-    const grp = this._planetGroup;
-    if (grp?.quaternion) out.applyQuaternion(grp.quaternion).normalize();
-    return out;
-  }
-
-  _worldDirToLocal(worldDir, out = new THREE.Vector3()) {
-    out.copy(worldDir).normalize();
+  _localDirToWorld(localDir, out) {
+    const dst = out || this._updNormal;
+    if (!isFiniteVec3(localDir)) return dst.set(0, 1, 0);
+    dst.copy(localDir);
+    safeNormalize(dst);
     const grp = this._planetGroup;
     if (grp?.quaternion) {
-      this._tmpInvQuat.copy(grp.quaternion).invert();
-      out.applyQuaternion(this._tmpInvQuat).normalize();
+      dst.applyQuaternion(grp.quaternion);
+      safeNormalize(dst);
     }
-    return out;
+    return dst;
+  }
+
+  _worldDirToLocal(worldDir, out) {
+    const dst = out || this._updNormal;
+    if (!isFiniteVec3(worldDir)) return dst.set(0, 1, 0);
+    dst.copy(worldDir);
+    safeNormalize(dst);
+    const grp = this._planetGroup;
+    if (grp?.quaternion) {
+      this._coordInvQuat.copy(grp.quaternion).invert();
+      dst.applyQuaternion(this._coordInvQuat);
+      safeNormalize(dst);
+    }
+    return dst;
   }
 
   _getOrganismLocalPos(id, data, out) {
     const org = this._renderer?.organisms?.get?.(id);
     const mesh = org?.mesh || org;
-    if (mesh?.position) {
+    if (mesh?.position && isFiniteVec3(mesh.position)) {
       out.copy(mesh.position);
       return out;
     }
-    const fx = data.positionsX[id];
-    const fz = data.positionsZ[id];
-    const fy = data.positionsY ? data.positionsY[id] : 0;
+    const fx = Number(data.positionsX[id]) || 0;
+    const fz = Number(data.positionsZ[id]) || 0;
+    const fy = data.positionsY ? (Number(data.positionsY[id]) || 0) : 0;
     if (typeof this._renderer?.positionOnPlanetSurface === 'function') {
       const surf = this._renderer.positionOnPlanetSurface(fx, fz, fy);
-      if (surf?.position) {
+      if (surf?.position && isFiniteVec3(surf.position)) {
         out.copy(surf.position);
         return out;
       }
@@ -349,75 +622,151 @@ export class PlanetDestructionEngine {
     return out;
   }
 
+  _copyVecInto(src, dst, fx, fy, fz) {
+    if (!src) return dst.set(fx, fy, fz);
+    if (Array.isArray(src)) {
+      const x = Number(src[0]);
+      const y = Number(src[1]);
+      const z = Number(src[2]);
+      return dst.set(Number.isFinite(x) ? x : fx, Number.isFinite(y) ? y : fy, Number.isFinite(z) ? z : fz);
+    }
+    if (typeof src === 'object' && 'x' in src) {
+      const x = Number(src.x);
+      const y = Number(src.y);
+      const z = Number(src.z);
+      return dst.set(Number.isFinite(x) ? x : fx, Number.isFinite(y) ? y : fy, Number.isFinite(z) ? z : fz);
+    }
+    return dst.set(fx, fy, fz);
+  }
+
   _getAimInfo(opts = {}) {
-    const _v = (p, fb) => {
-      if (!p) return fb;
-      if (typeof p.clone === 'function') return p.clone();
-      if (Array.isArray(p)) return new THREE.Vector3(Number(p[0]) || 0, Number(p[1]) || 0, Number(p[2]) || 0);
-      if (typeof p === 'object' && 'x' in p) return new THREE.Vector3(Number(p.x) || 0, Number(p.y) || 0, Number(p.z) || 0);
-      return fb;
-    };
     const cam = opts.camera ?? this._renderer?.camera ?? null;
-    const origin = _v(opts.origin, new THREE.Vector3());
-    const direction = _v(opts.direction, new THREE.Vector3(0, 0, -1)).normalize();
-    if (!opts.origin && cam?.getWorldPosition) cam.getWorldPosition(origin);
-    if (!opts.direction && cam?.getWorldDirection) cam.getWorldDirection(direction).normalize();
+    const origin = this._aimOrigin;
+    const direction = this._aimDir;
+    const hitWorld = this._aimHitWorld;
+    const hitNormal = this._aimHitNormal;
+    const hitLocal = this._aimHitLocal;
+    const localNormal = this._aimLocalNormal;
 
-    let hitWorld = _v(opts.hitPoint, null);
-    let hitNormal = opts.hitNormal ? _v(opts.hitNormal, new THREE.Vector3(0, 1, 0)).normalize() : null;
+    if (opts.origin) {
+      this._copyVecInto(opts.origin, origin, 0, 0, 0);
+    } else if (cam?.getWorldPosition) {
+      cam.getWorldPosition(origin);
+      if (!isFiniteVec3(origin)) origin.set(0, 0, 0);
+    } else if (cam?.position && isFiniteVec3(cam.position)) {
+      origin.copy(cam.position);
+    } else {
+      origin.set(0, 0, 0);
+    }
 
-    if (!hitWorld) {
-      const aim = this._renderer?.raycastFpsAim?.(110);
-      if (aim?.point) {
-        hitWorld = _v(aim.point, null);
-        hitNormal = aim.normal ? _v(aim.normal, new THREE.Vector3(0, 1, 0)).normalize() : (hitWorld ? hitWorld.clone().normalize() : null);
+    if (opts.direction) {
+      this._copyVecInto(opts.direction, direction, 0, 0, -1);
+      safeNormalize(direction, 0, 0, -1);
+    } else if (cam?.getWorldDirection) {
+      cam.getWorldDirection(direction);
+      safeNormalize(direction, 0, 0, -1);
+    } else {
+      direction.set(0, 0, -1);
+    }
+
+    let hasHit = false;
+    let hasNormal = false;
+    let hitSurface = false;
+    let isSky = false;
+
+    if (opts.hitPoint) {
+      this._copyVecInto(opts.hitPoint, hitWorld, origin.x + direction.x * 48, origin.y + direction.y * 48, origin.z + direction.z * 48);
+      hasHit = true;
+      hitSurface = true;
+      if (opts.hitNormal) {
+        this._copyVecInto(opts.hitNormal, hitNormal, 0, 1, 0);
+        hasNormal = hitNormal.lengthSq() >= 1e-6;
       }
     }
 
-    if (!hitWorld) {
+    if (!hasHit) {
+      const aim = this._renderer?.raycastFpsAim?.(110);
+      if (aim?.point && isFiniteVec3(aim.point)) {
+        hitWorld.copy(aim.point);
+        hasHit = true;
+        hitSurface = true;
+        if (aim.normal && isFiniteVec3(aim.normal) && aim.normal.lengthSq() >= 1e-6) {
+          hitNormal.copy(aim.normal);
+          hasNormal = true;
+        }
+      }
+    }
+
+    if (!hasHit) {
       // Analytic sphere intersection fallback against Planet Eden
       const R = this._planetRadius + 0.55;
       const b = origin.dot(direction);
       const c = origin.lengthSq() - R * R;
       const disc = b * b - c;
       if (disc >= 0) {
-        const tHit = -b - Math.sqrt(disc);
-        const t = tHit > 0.2 ? tHit : Math.max(2, -b + Math.sqrt(disc));
-        hitWorld = origin.clone().addScaledVector(direction, Math.min(t, 120));
+        const sqrtDisc = Math.sqrt(disc);
+        const tHit = -b - sqrtDisc;
+        const t = tHit > 0.2 ? tHit : -b + sqrtDisc;
+        if (t > 0.2) {
+          hitWorld.copy(origin).addScaledVector(direction, Math.min(t, 120));
+          hitSurface = true;
+        } else {
+          // Ray points away from planet into open sky/void
+          hitWorld.copy(origin).addScaledVector(direction, 65);
+          isSky = true;
+        }
       } else {
-        hitWorld = origin.clone().addScaledVector(direction, 48);
+        hitWorld.copy(origin).addScaledVector(direction, 65);
+        isSky = true;
       }
-      hitNormal = hitWorld.clone().normalize();
+      hitNormal.copy(hitWorld);
+      hasNormal = hitNormal.lengthSq() >= 1e-6;
     }
 
-    if (!hitNormal || hitNormal.lengthSq() < 0.001) {
-      hitNormal = hitWorld.clone().normalize();
-      if (hitNormal.lengthSq() < 0.001) hitNormal.set(0, 1, 0);
+    if (!hasNormal) {
+      if (isSky) hitNormal.copy(direction).negate();
+      else hitNormal.copy(hitWorld);
     }
+    safeNormalize(hitNormal, 0, 1, 0);
 
-    const hitLocal = this._worldToLocal(hitWorld, new THREE.Vector3());
-    const localNormal = hitLocal.clone().normalize();
-    if (localNormal.lengthSq() < 0.001) localNormal.set(0, 1, 0);
+    this._worldToLocal(hitWorld, hitLocal);
+    localNormal.copy(hitLocal);
+    safeNormalize(localNormal, 0, 1, 0);
 
-    return { origin, direction, hitWorld, hitNormal, hitLocal, localNormal, camera: cam };
+    const isWater = hitSurface && !isSky ? this._isWaterAtWorldPos(hitWorld) : false;
+
+    this._aimResult.camera = cam;
+    this._aimResult.hitSurface = hitSurface;
+    this._aimResult.isSky = isSky;
+    this._aimResult.isWater = isWater;
+    return this._aimResult;
   }
 
-  _pickRandomLandLocalPoint() {
+  _pickRandomLandLocalPoint(out = new THREE.Vector3()) {
     const r = this._planetRadius;
-    // Prefer existing volcano/landmark/building/flora positions for exciting hits
+    // Prefer existing landmark/building/flora positions for exciting hits
     const eco = this._eco;
     if (eco?.obstacleList?.length > 0 && Math.random() < 0.72) {
-      const aliveObs = eco.obstacleList.filter((o) => !o.destroyed && !o.isIceberg);
+      const aliveObs = this._aliveObsBuf;
+      aliveObs.length = 0;
+      const list = eco.obstacleList;
+      for (let i = 0; i < list.length; i++) {
+        const o = list[i];
+        if (o && !o.destroyed && !o.isIceberg) aliveObs.push(o);
+      }
       if (aliveObs.length > 0) {
         const pick = aliveObs[Math.floor(Math.random() * aliveObs.length)];
-        return new THREE.Vector3(pick.nx, pick.ny, pick.nz).normalize().multiplyScalar(r + (pick.baseH ?? 0.5));
+        out.set(pick.nx, pick.ny, pick.nz);
+        safeNormalize(out);
+        return out.multiplyScalar(r + (pick.baseH ?? 0.5));
       }
     }
-    const rndDir = new THREE.Vector3(Math.random() * 2 - 1, (Math.random() * 2 - 1) * 0.85, Math.random() * 2 - 1).normalize();
-    const wProbe = this._localToWorld(rndDir.clone().multiplyScalar(r + 1));
+    out.set(Math.random() * 2 - 1, (Math.random() * 2 - 1) * 0.85, Math.random() * 2 - 1);
+    safeNormalize(out);
+    const wProbe = this._localToWorld(this._wpVecD.copy(out).multiplyScalar(r + 1), this._wpVecC);
     const surf = this._renderer?.getSurfaceInfoAtWorldPos?.(wProbe);
-    const surfR = surf?.surfaceRadius ?? r + 0.55;
-    return rndDir.multiplyScalar(surfR);
+    const surfR = Number.isFinite(surf?.surfaceRadius) ? surf.surfaceRadius : r + 0.55;
+    return out.multiplyScalar(surfR);
   }
 
   // ---------- Weapon Dispatch ----------
@@ -452,9 +801,9 @@ export class PlanetDestructionEngine {
 
   _fireChainsaw(aim) {
     const reach = 5.5;
-    const hitW = aim.origin.clone().addScaledVector(aim.direction, Math.min(reach, aim.origin.distanceTo(aim.hitWorld)));
-    const hitL = this._worldToLocal(hitW, new THREE.Vector3());
-    const nL = hitL.clone().normalize();
+    const hitW = this._wpVecA.copy(aim.origin).addScaledVector(aim.direction, Math.min(reach, aim.origin.distanceTo(aim.hitWorld)));
+    const hitL = this._worldToLocal(hitW, this._wpVecB);
+    const nL = safeNormalize(this._wpNormal.copy(hitL));
     const res = this._applyAreaDamage(hitL, nL, 2.8, {
       damage: 55,
       knockback: 7,
@@ -464,6 +813,8 @@ export class PlanetDestructionEngine {
       scorch: false,
       fireChance: 0,
       maxObstacles: 6,
+      isSky: aim.isSky,
+      isWater: aim.isWater,
     });
     this._playAudio(res.kills > 0 ? 'gib_splat' : 'chainsaw_slash', { intensity: 0.9 });
     this._shake(res.hits > 0 ? 0.35 : 0.14, 0.1);
@@ -472,17 +823,19 @@ export class PlanetDestructionEngine {
 
   _fireGravityHammer(aim) {
     const dist = Math.min(9.5, aim.origin.distanceTo(aim.hitWorld));
-    const hitW = aim.origin.clone().addScaledVector(aim.direction, dist);
-    const hitL = this._worldToLocal(hitW, new THREE.Vector3());
-    const nL = hitL.clone().normalize();
+    const hitW = this._wpVecA.copy(aim.origin).addScaledVector(aim.direction, dist);
+    const hitL = this._worldToLocal(hitW, this._wpVecB);
+    const nL = safeNormalize(this._wpNormal.copy(hitL));
     const res = this._applyAreaDamage(hitL, nL, 7.5, {
       damage: 140,
       knockback: 26,
       sliceMode: 'fracture',
       gibsKind: 'stone',
-      scorch: true,
-      fireChance: 0.15,
-      craterRadius: 1.6,
+      scorch: !aim.isSky && !aim.isWater,
+      fireChance: aim.isSky || aim.isWater ? 0 : 0.15,
+      craterRadius: aim.isSky ? 0 : 1.6,
+      isSky: aim.isSky,
+      isWater: aim.isWater,
     });
     this._vfx?.spawnExplosion?.(hitW, aim.hitNormal, { radius: 6.5, color: 0xffb347, smoke: true, shockwave: true });
     this._spawnWaveRing(hitL, 7.8, 0xffb347, 0.55);
@@ -498,22 +851,31 @@ export class PlanetDestructionEngine {
     let totalKills = 0;
     let totalDestroyed = 0;
     let totalHits = 0;
+    const baseDist = Math.min(48, Math.max(8, aim.origin.distanceTo(aim.hitWorld) + 2));
+    const muzzleW = this._wpVecD.copy(aim.origin).addScaledVector(aim.direction, 0.7);
+    const dir = this._wpVecA;
+    const targetW = this._wpVecB;
+    const targetL = this._wpVecC;
+    const targetN = this._wpNormal;
     for (let p = 0; p < 8; p++) {
-      const dir = aim.direction.clone();
+      dir.copy(aim.direction);
       dir.x += (Math.random() - 0.5) * 0.13;
       dir.y += (Math.random() - 0.5) * 0.13;
       dir.z += (Math.random() - 0.5) * 0.13;
-      dir.normalize();
-      const targetW = aim.origin.clone().addScaledVector(dir, Math.min(48, Math.max(8, aim.origin.distanceTo(aim.hitWorld) + 2)));
-      const targetL = this._worldToLocal(targetW, new THREE.Vector3());
-      this._vfx?.spawnTracer?.(aim.origin.clone().addScaledVector(aim.direction, 0.7), targetW, { color: 0xffdf7a, width: 0.045, life: 0.08 });
-      const r = this._applyAreaDamage(targetL, targetL.clone().normalize(), 2.1, {
+      safeNormalize(dir, 0, 0, -1);
+      targetW.copy(aim.origin).addScaledVector(dir, baseDist);
+      this._worldToLocal(targetW, targetL);
+      safeNormalize(targetN.copy(targetL));
+      this._vfx?.spawnTracer?.(muzzleW, targetW, { color: 0xffdf7a, width: 0.045, life: 0.08 });
+      const r = this._applyAreaDamage(targetL, targetN, 2.1, {
         damage: 36,
         knockback: 9,
         gibsKind: 'flesh',
-        scorch: p < 2,
+        scorch: p < 2 && !aim.isSky && !aim.isWater,
         decalKind: 'bullet',
         maxObstacles: 2,
+        isSky: aim.isSky,
+        isWater: aim.isWater,
       });
       totalKills += r.kills;
       totalDestroyed += r.destroyed;
@@ -529,49 +891,65 @@ export class PlanetDestructionEngine {
     let totalKills = 0;
     let totalDestroyed = 0;
     let totalHits = 0;
+    const baseDist = Math.min(34, Math.max(6, aim.origin.distanceTo(aim.hitWorld)));
+    const muzzleW = this._wpVecD.copy(aim.origin).addScaledVector(aim.direction, 0.7);
+    const dir = this._wpVecA;
+    const targetW = this._wpVecB;
+    const targetL = this._wpVecC;
+    const targetN = this._wpNormal;
+    const allowFire = !aim.isSky && !aim.isWater;
     for (let p = 0; p < 8; p++) {
-      const dir = aim.direction.clone();
+      dir.copy(aim.direction);
       dir.x += (Math.random() - 0.5) * 0.19;
       dir.y += (Math.random() - 0.5) * 0.16;
       dir.z += (Math.random() - 0.5) * 0.19;
-      dir.normalize();
-      const targetW = aim.origin.clone().addScaledVector(dir, Math.min(34, Math.max(6, aim.origin.distanceTo(aim.hitWorld))));
-      const targetL = this._worldToLocal(targetW, new THREE.Vector3());
-      this._vfx?.spawnTracer?.(aim.origin.clone().addScaledVector(aim.direction, 0.7), targetW, { color: 0xff621a, width: 0.08, life: 0.14 });
-      if (p % 2 === 0) this._vfx?.spawnFireCluster?.(targetW, aim.hitNormal, { radius: 1.8, duration: 4.5 });
-      const r = this._applyAreaDamage(targetL, targetL.clone().normalize(), 2.8, {
+      safeNormalize(dir, 0, 0, -1);
+      targetW.copy(aim.origin).addScaledVector(dir, baseDist);
+      this._worldToLocal(targetW, targetL);
+      safeNormalize(targetN.copy(targetL));
+      this._vfx?.spawnTracer?.(muzzleW, targetW, { color: 0xff621a, width: 0.08, life: 0.14 });
+      if (allowFire && p % 2 === 0) this._vfx?.spawnFireCluster?.(targetW, aim.hitNormal, { radius: 1.8, duration: 4.5 });
+      const r = this._applyAreaDamage(targetL, targetN, 2.8, {
         damage: 42,
         knockback: 8,
         gibsKind: 'molten',
-        scorch: true,
-        fireChance: 0.55,
+        scorch: allowFire,
+        fireChance: allowFire ? 0.55 : 0,
         maxObstacles: 3,
+        isSky: aim.isSky,
+        isWater: aim.isWater,
       });
       totalKills += r.kills;
       totalDestroyed += r.destroyed;
       totalHits += r.hits;
     }
-    this._tryStartFire(aim.hitLocal, 'terrain', null);
+    if (allowFire) this._tryStartFire(aim.hitLocal, 'terrain', null);
     return { weapon: 'shotgun', alt: true, kills: totalKills, destroyed: totalDestroyed, hits: totalHits };
   }
 
   _fireMinigun(aim) {
     this._playAudio('minigun_shot', { intensity: 0.85, pitch: 0.94 + Math.random() * 0.14 });
     this._shake(0.14, 0.07);
-    const dir = aim.direction.clone();
+    const dir = this._wpVecA.copy(aim.direction);
     dir.x += (Math.random() - 0.5) * 0.055;
     dir.y += (Math.random() - 0.5) * 0.055;
     dir.z += (Math.random() - 0.5) * 0.055;
-    dir.normalize();
-    const targetW = aim.origin.clone().addScaledVector(dir, Math.min(72, Math.max(6, aim.origin.distanceTo(aim.hitWorld) + 1.2)));
-    const targetL = this._worldToLocal(targetW, new THREE.Vector3());
-    this._vfx?.spawnTracer?.(aim.origin.clone().addScaledVector(aim.direction, 0.85), targetW, { color: 0xffe488, width: 0.04, life: 0.075 });
-    const res = this._applyAreaDamage(targetL, targetL.clone().normalize(), 1.9, {
+    safeNormalize(dir, 0, 0, -1);
+    const dist = Math.min(72, Math.max(6, aim.origin.distanceTo(aim.hitWorld) + 1.2));
+    const targetW = this._wpVecB.copy(aim.origin).addScaledVector(dir, dist);
+    const targetL = this._worldToLocal(targetW, this._wpVecC);
+    const targetN = safeNormalize(this._wpNormal.copy(targetL));
+    const muzzleW = this._wpVecD.copy(aim.origin).addScaledVector(aim.direction, 0.85);
+    this._vfx?.spawnTracer?.(muzzleW, targetW, { color: 0xffe488, width: 0.04, life: 0.075 });
+    const res = this._applyAreaDamage(targetL, targetN, 1.9, {
       damage: 34,
       knockback: 6,
       gibsKind: 'flesh',
+      scorch: !aim.isSky && !aim.isWater,
       decalKind: 'bullet',
       maxObstacles: 2,
+      isSky: aim.isSky,
+      isWater: aim.isWater,
     });
     return { weapon: 'minigun', alt: false, ...res };
   }
@@ -580,22 +958,26 @@ export class PlanetDestructionEngine {
     this._playAudio('minigun_shot', { intensity: 1, pitch: 0.78 + Math.random() * 0.1 });
     this._shake(0.28, 0.1);
     const targetW = aim.hitWorld;
-    this._vfx?.spawnTracer?.(aim.origin.clone().addScaledVector(aim.direction, 0.85), targetW, { color: 0xff8533, width: 0.065, life: 0.09 });
+    const muzzleW = this._wpVecD.copy(aim.origin).addScaledVector(aim.direction, 0.85);
+    this._vfx?.spawnTracer?.(muzzleW, targetW, { color: 0xff8533, width: 0.065, life: 0.09 });
     this._vfx?.spawnExplosion?.(targetW, aim.hitNormal, { radius: 2.8, color: 0xff7020, smoke: false, shockwave: true });
     const res = this._applyAreaDamage(aim.hitLocal, aim.localNormal, 3.6, {
       damage: 78,
       knockback: 15,
       gibsKind: 'stone',
-      scorch: true,
-      craterRadius: 1.0,
+      scorch: !aim.isSky && !aim.isWater,
+      craterRadius: aim.isSky ? 0 : 1.0,
       maxObstacles: 8,
+      isSky: aim.isSky,
+      isWater: aim.isWater,
     });
     return { weapon: 'minigun', alt: true, ...res };
   }
 
   _fireRailgun(aim) {
-    const endW = aim.origin.clone().addScaledVector(aim.direction, 95);
-    this._vfx?.spawnBeam?.(aim.origin.clone().addScaledVector(aim.direction, 0.9), endW, { color: 0x4ef6ff, radius: 0.14, life: 0.28 });
+    const endW = this._wpVecA.copy(aim.origin).addScaledVector(aim.direction, 95);
+    const muzzleW = this._wpVecB.copy(aim.origin).addScaledVector(aim.direction, 0.9);
+    this._vfx?.spawnBeam?.(muzzleW, endW, { color: 0x4ef6ff, radius: 0.14, life: 0.28 });
     this._playAudio('railgun', { intensity: 1 });
     this._shake(0.62, 0.25);
     this._flash(0.45, 0.14, 0x4ef6ff);
@@ -603,16 +985,21 @@ export class PlanetDestructionEngine {
       damage: 240,
       knockback: 22,
       gibsKind: 'molten',
-      scorch: true,
+      scorch: !aim.isSky && !aim.isWater,
+      isSky: aim.isSky,
+      isWater: aim.isWater,
     });
     return { weapon: 'railgun', alt: false, ...res };
   }
 
   _fireRailgunOvercharge(aim) {
-    const endW = aim.origin.clone().addScaledVector(aim.direction, 120);
-    this._vfx?.spawnBeam?.(aim.origin.clone().addScaledVector(aim.direction, 0.9), endW, { color: 0x7ffaff, radius: 0.42, life: 0.55 });
+    const endW = this._wpVecA.copy(aim.origin).addScaledVector(aim.direction, 120);
+    const muzzleW = this._wpVecB.copy(aim.origin).addScaledVector(aim.direction, 0.9);
+    this._vfx?.spawnBeam?.(muzzleW, endW, { color: 0x7ffaff, radius: 0.42, life: 0.55 });
     this._vfx?.spawnExplosion?.(aim.hitWorld, aim.hitNormal, { radius: 8.5, color: 0x4ef6ff, smoke: true, shockwave: true });
-    this._carveCrater(aim.hitLocal, aim.localNormal, 3.6, { plasma: true, lavaRim: false });
+    if (!aim.isSky) {
+      this._carveCrater(aim.hitLocal, aim.localNormal, 3.6, { plasma: true, lavaRim: false });
+    }
     this._playAudio('railgun_overcharge', { intensity: 1 });
     this._shake(1.15, 0.5);
     this._flash(0.85, 0.26, 0x4ef6ff);
@@ -620,14 +1007,18 @@ export class PlanetDestructionEngine {
       damage: 420,
       knockback: 34,
       gibsKind: 'molten',
-      scorch: true,
+      scorch: !aim.isSky && !aim.isWater,
+      isSky: aim.isSky,
+      isWater: aim.isWater,
     });
     const blastRes = this._applyAreaDamage(aim.hitLocal, aim.localNormal, 9.5, {
       damage: 320,
       knockback: 32,
       gibsKind: 'stone',
-      scorch: true,
-      fireChance: 0.25,
+      scorch: !aim.isSky && !aim.isWater,
+      fireChance: aim.isSky || aim.isWater ? 0 : 0.25,
+      isSky: aim.isSky,
+      isWater: aim.isWater,
     });
     return {
       weapon: 'railgun',
@@ -640,55 +1031,70 @@ export class PlanetDestructionEngine {
 
   _fireRocket(aim) {
     this._playAudio('rocket_fire', { intensity: 0.95 });
-    this._vfx?.spawnTracer?.(aim.origin.clone().addScaledVector(aim.direction, 0.9), aim.hitWorld, { color: 0xffaa33, width: 0.12, life: 0.16 });
+    const muzzleW = this._wpVecA.copy(aim.origin).addScaledVector(aim.direction, 0.9);
+    this._vfx?.spawnTracer?.(muzzleW, aim.hitWorld, { color: 0xffaa33, width: 0.12, life: 0.16 });
     const blast = this._detonateAt(aim.hitLocal, aim.localNormal, {
       radius: 9.0,
-      craterRadius: 3.4,
+      craterRadius: aim.isSky ? 0 : 3.4,
       damage: 260,
       knockback: 30,
       color: 0xff6a1a,
-      fireCount: 2,
+      fireCount: aim.isSky || aim.isWater ? 0 : 2,
       sound: 'rocket_explode',
       shake: 1.05,
+      isSky: aim.isSky,
+      isWater: aim.isWater,
     });
     return { weapon: 'rocket', alt: false, ...blast };
   }
 
   _fireClusterMortar(aim) {
     this._playAudio('rocket_fire', { intensity: 1 });
+    const allowSurface = !aim.isSky;
+    const allowFire = !aim.isSky && !aim.isWater;
     const primary = this._detonateAt(aim.hitLocal, aim.localNormal, {
       radius: 6.5,
-      craterRadius: 2.3,
+      craterRadius: allowSurface ? 2.3 : 0,
       damage: 180,
       knockback: 22,
       color: 0xff7b24,
-      fireCount: 1,
+      fireCount: allowFire ? 1 : 0,
       sound: 'cluster_bomb',
       shake: 0.85,
+      isSky: aim.isSky,
+      isWater: aim.isWater,
     });
     // 6 staggered sub-munitions scattered tangentially on the spherical surface
-    const n = aim.localNormal.clone().normalize();
-    const { tan, bitan } = this._tangentBasis(n);
+    const { tan, bitan } = this._tangentBasis(aim.localNormal, this._wpTan, this._wpBitan);
+    const baseLen = aim.hitLocal.length() || this._planetRadius;
     for (let i = 0; i < 6; i++) {
       const ang = (i / 6) * Math.PI * 2 + Math.random() * 0.35;
       const dist = 4.2 + Math.random() * 4.5;
-      const subL = aim.hitLocal.clone()
+      // Owned Vector3 per delayed closure so subsequent shots cannot mutate it
+      const subL = new THREE.Vector3()
+        .copy(aim.hitLocal)
         .addScaledVector(tan, Math.cos(ang) * dist)
-        .addScaledVector(bitan, Math.sin(ang) * dist)
-        .normalize()
-        .multiplyScalar(aim.hitLocal.length());
-      this._delayedEvents.push({
-        delay: 0.16 + i * 0.12,
-        fn: () => this._detonateAt(subL, subL.clone().normalize(), {
+        .addScaledVector(bitan, Math.sin(ang) * dist);
+      safeNormalize(subL).multiplyScalar(baseLen);
+      const subN = subL.clone();
+      safeNormalize(subN);
+      const subSky = aim.isSky;
+      this._pushDelayedEvent(0.16 + i * 0.12, () => {
+        if (this._disposed) return;
+        const subW = this._localToWorld(subL, this._updVecA);
+        const subWater = !subSky && this._isWaterAtWorldPos(subW);
+        this._detonateAt(subL, subN, {
           radius: 5.2,
-          craterRadius: 1.9,
+          craterRadius: subSky ? 0 : 1.9,
           damage: 165,
           knockback: 18,
           color: 0xff5a18,
-          fireCount: 1,
+          fireCount: subSky || subWater ? 0 : 1,
           sound: 'rocket_explode',
           shake: 0.55,
-        }),
+          isSky: subSky,
+          isWater: subWater,
+        });
       });
     }
     return { weapon: 'rocket', alt: true, ...primary, subMunitions: 6 };
@@ -697,19 +1103,25 @@ export class PlanetDestructionEngine {
   _fireFlamethrower(aim) {
     this._playAudio('flamethrower', { intensity: 0.85 });
     const dist = Math.min(18, aim.origin.distanceTo(aim.hitWorld));
-    const hitW = aim.origin.clone().addScaledVector(aim.direction, dist);
-    const hitL = this._worldToLocal(hitW, new THREE.Vector3());
-    const nL = hitL.clone().normalize();
+    const hitW = this._wpVecA.copy(aim.origin).addScaledVector(aim.direction, dist);
+    const hitL = this._worldToLocal(hitW, this._wpVecB);
+    const nL = safeNormalize(this._wpNormal.copy(hitL));
+    const allowFire = !aim.isSky && !aim.isWater;
     this._vfx?.spawnFireCluster?.(hitW, aim.hitNormal, { radius: 2.8, duration: 4.5 });
-    this._tryStartFire(hitL, 'terrain', null);
-    this._burnPatches.push({ localPos: hitL.clone(), radius: 4.2, age: 0, dur: 5.0, tickAcc: 0 });
+    if (allowFire) {
+      this._tryStartFire(hitL, 'terrain', null);
+      if (this._burnPatches.length >= MAX_BURN_PATCHES) this._burnPatches.shift();
+      this._burnPatches.push({ localPos: hitL.clone(), radius: 4.2, age: 0, dur: 5.0, tickAcc: 0 });
+    }
     const res = this._applyAreaDamage(hitL, nL, 4.2, {
       damage: 45,
       knockback: 3,
       gibsKind: 'molten',
-      scorch: true,
-      fireChance: 0.75,
+      scorch: allowFire,
+      fireChance: allowFire ? 0.75 : 0,
       maxObstacles: 6,
+      isSky: aim.isSky,
+      isWater: aim.isWater,
     });
     return { weapon: 'flamethrower', alt: false, ...res };
   }
@@ -718,38 +1130,48 @@ export class PlanetDestructionEngine {
     this._playAudio('napalm_splash', { intensity: 1 });
     this._shake(0.65, 0.3);
     this._flash(0.55, 0.24, 0xff5500);
+    const allowFire = !aim.isSky && !aim.isWater;
     this._vfx?.spawnExplosion?.(aim.hitWorld, aim.hitNormal, { radius: 6.5, color: 0xff4c0a, smoke: true, shockwave: true });
-    this._vfx?.spawnFireCluster?.(aim.hitWorld, aim.hitNormal, { radius: 5.5, duration: 8.5 });
-    this._burnPatches.push({ localPos: aim.hitLocal.clone(), radius: 7.5, age: 0, dur: 8.5, tickAcc: 0 });
-    for (let i = 0; i < 4; i++) {
-      const { tan, bitan } = this._tangentBasis(aim.localNormal);
-      const a = (i / 4) * Math.PI * 2;
-      const fp = aim.hitLocal.clone()
-        .addScaledVector(tan, Math.cos(a) * 3.2)
-        .addScaledVector(bitan, Math.sin(a) * 3.2);
-      this._tryStartFire(fp, 'terrain', null);
+    if (allowFire) {
+      this._vfx?.spawnFireCluster?.(aim.hitWorld, aim.hitNormal, { radius: 5.5, duration: 8.5 });
+      if (this._burnPatches.length >= MAX_BURN_PATCHES) this._burnPatches.shift();
+      this._burnPatches.push({ localPos: aim.hitLocal.clone(), radius: 7.5, age: 0, dur: 8.5, tickAcc: 0 });
+      const { tan, bitan } = this._tangentBasis(aim.localNormal, this._wpTan, this._wpBitan);
+      const fp = this._wpVecA;
+      for (let i = 0; i < 4; i++) {
+        const a = (i / 4) * Math.PI * 2;
+        fp.copy(aim.hitLocal)
+          .addScaledVector(tan, Math.cos(a) * 3.2)
+          .addScaledVector(bitan, Math.sin(a) * 3.2);
+        this._tryStartFire(fp, 'terrain', null);
+      }
     }
     const res = this._applyAreaDamage(aim.hitLocal, aim.localNormal, 7.8, {
       damage: 140,
       knockback: 10,
       gibsKind: 'molten',
-      scorch: true,
-      fireChance: 0.95,
+      scorch: allowFire,
+      fireChance: allowFire ? 0.95 : 0,
+      isSky: aim.isSky,
+      isWater: aim.isWater,
     });
     return { weapon: 'flamethrower', alt: true, ...res };
   }
 
   _firePlasmaBeam(aim) {
     this._playAudio('plasma_beam', { intensity: 0.9 });
-    this._vfx?.spawnBeam?.(aim.origin.clone().addScaledVector(aim.direction, 0.85), aim.hitWorld, { color: 0xc060ff, radius: 0.18, life: 0.14 });
+    const muzzleW = this._wpVecA.copy(aim.origin).addScaledVector(aim.direction, 0.85);
+    this._vfx?.spawnBeam?.(muzzleW, aim.hitWorld, { color: 0xc060ff, radius: 0.18, life: 0.14 });
     this._shake(0.18, 0.08);
     const res = this._applyAreaDamage(aim.hitLocal, aim.localNormal, 3.0, {
       damage: 78,
       knockback: 8,
       gibsKind: 'molten',
-      scorch: true,
+      scorch: !aim.isSky && !aim.isWater,
       decalKind: 'scorch',
       maxObstacles: 5,
+      isSky: aim.isSky,
+      isWater: aim.isWater,
     });
     return { weapon: 'plasma', alt: false, ...res };
   }
@@ -758,41 +1180,50 @@ export class PlanetDestructionEngine {
     this._playAudio('singularity_open', { intensity: 1 });
     this._shake(0.55, 0.35);
     const vortexLocal = aim.hitLocal.clone();
-    const vortexNormal = aim.localNormal.clone();
     const vortexWorld = aim.hitWorld.clone();
+    const isSky = aim.isSky;
 
     const pullTick = (centerWorld, radius, dt) => {
-      const centerL = this._worldToLocal(centerWorld || vortexWorld, new THREE.Vector3());
-      const wasm = this._wasm;
-      const data = wasm?.getOrganismData?.();
+      if (this._disposed) return;
+      const stepDt = clamp(Number(dt) || 0, 0, 0.1);
+      const centerL = this._worldToLocal(centerWorld || vortexWorld, this._updVecA);
+      const data = this._getOrganismDataSafe();
+      const gore = this._getGoreMode();
       if (data) {
-        const p = this._tmpVecA;
+        const p = this._updVecB;
+        let tickKills = 0;
         for (let i = 0; i < data.count; i++) {
-          if (!data.alive[i]) continue;
+          if (!data.alive[i] || data.healths[i] <= 0) continue;
           this._getOrganismLocalPos(i, data, p);
           const dist = p.distanceTo(centerL);
           if (dist < radius && dist > 0.2) {
-            this._applyOrganismImpulse(i, data, p, centerL, 18 * dt);
-            data.healths[i] -= 18 * dt;
+            this._applyOrganismImpulse(i, data, p, centerL, 18 * stepDt);
+            data.healths[i] -= 18 * stepDt;
             if (data.healths[i] <= 0) {
               data.healths[i] = 0;
-              const wp = this._localToWorld(p, this._tmpWorldA);
-              this._vfx?.spawnBloodBurst?.(wp, p.clone().normalize(), { count: 8, power: 8, color: 0xb05cff });
+              const wp = this._localToWorld(p, this._dmgWorldA);
+              const wn = this._localDirToWorld(p, this._dmgWorldN);
+              if (gore !== 'off') {
+                this._vfx?.spawnBloodBurst?.(wp, wn, { count: 8, power: 8, color: 0xb05cff });
+              }
               this._renderer?.removeOrganism?.(i);
-              this._recordKill(1);
+              this._recordOrganismDeathType(data.types[i]);
+              tickKills++;
             }
           }
         }
+        if (tickKills > 0) this._recordKill(tickKills);
       }
       // Suck nearby birds inward too
       const eco = this._eco;
       if (eco?.birdAgents?.length && eco.meshes?.birds) {
+        const bPos = this._updVecB;
         for (let i = 0; i < eco.birdAgents.length; i++) {
           if (this._deadBirds.has(i)) continue;
           const b = eco.birdAgents[i];
           if (b?.flock?.center) {
-            const bPos = b.flock.center.clone().multiplyScalar(b.flock.alt ?? this._planetRadius + 4);
-            if (bPos.distanceTo(centerL) < radius * 1.4 && Math.random() < dt * 2.5) {
+            bPos.copy(b.flock.center).multiplyScalar(b.flock.alt ?? this._planetRadius + 4);
+            if (bPos.distanceTo(centerL) < radius * 1.4 && Math.random() < stepDt * 2.5) {
               this._killBird(i, bPos);
             }
           }
@@ -801,17 +1232,22 @@ export class PlanetDestructionEngine {
     };
 
     const implode = (centerWorld, radius) => {
-      const cL = this._worldToLocal(centerWorld || vortexWorld, new THREE.Vector3());
-      this._detonateAt(cL, cL.clone().normalize(), {
+      if (this._disposed) return;
+      const cL = this._worldToLocal(centerWorld || vortexWorld, this._detLocal);
+      const cN = safeNormalize(this._detNormal.copy(cL));
+      const cWater = !isSky && this._isWaterAtWorldPos(centerWorld || vortexWorld);
+      this._detonateAt(cL, cN, {
         radius: Math.max(11, radius * 0.9),
-        craterRadius: 4.5,
+        craterRadius: isSky ? 0 : 4.5,
         damage: 420,
         knockback: 45,
         color: 0xa855f7,
         plasma: true,
-        fireCount: 1,
+        fireCount: isSky || cWater ? 0 : 1,
         sound: 'singularity_implode',
         shake: 1.4,
+        isSky,
+        isWater: cWater,
       });
     };
 
@@ -825,19 +1261,19 @@ export class PlanetDestructionEngine {
     } else {
       // Fallback vortex wave + delayed implosion
       this._spawnWaveRing(vortexLocal, 14, 0xa855f7, 2.8);
-      this._delayedEvents.push({ delay: 2.6, fn: () => implode(vortexWorld, 14) });
+      this._pushDelayedEvent(2.6, () => implode(vortexWorld, 14));
     }
     return { weapon: 'plasma', alt: true, spawnedSingularity: true };
   }
 
   _fireMiniNuke(aim) {
     this._playAudio('nuke_launch', { intensity: 1 });
-    return this.orbitalNukeAt(aim.hitWorld, aim.hitNormal);
+    return this.orbitalNukeAt(aim.hitWorld, aim.hitNormal, { isSky: aim.isSky, isWater: aim.isWater });
   }
 
   _fireOrbitalIonBeam(aim) {
     this._playAudio('orbital_lock', { intensity: 1 });
-    const skyTop = aim.hitWorld.clone().addScaledVector(aim.hitNormal, 95);
+    const skyTop = this._wpVecA.copy(aim.hitWorld).addScaledVector(aim.hitNormal, 95);
     this._vfx?.spawnBeam?.(skyTop, aim.hitWorld, { color: 0x38f2ff, radius: 1.15, life: 1.35 });
     this._spawnWaveRing(aim.hitLocal, 18, 0x38f2ff, 1.3);
     this._playAudio('orbital_beam', { intensity: 1 });
@@ -845,27 +1281,37 @@ export class PlanetDestructionEngine {
     this._shake(1.6, 0.85);
     const blast = this._detonateAt(aim.hitLocal, aim.localNormal, {
       radius: 16.5,
-      craterRadius: 6.2,
+      craterRadius: aim.isSky ? 0 : 6.2,
       damage: 850,
       knockback: 48,
       color: 0x38f2ff,
       plasma: true,
       isNuke: false,
-      fireCount: 3,
+      fireCount: aim.isSky || aim.isWater ? 0 : 3,
       sound: 'orbital_beam',
       shake: 1.5,
+      isSky: aim.isSky,
+      isWater: aim.isWater,
     });
     return { weapon: 'nuke', alt: true, ...blast };
   }
 
   // ---------- Genesis Apocalypse API ----------
 
-  orbitalNukeAt(worldPos, worldNormal = null) {
-    if (!worldPos) return { ok: false };
-    const hitW = worldPos.clone();
-    const hitN = worldNormal ? worldNormal.clone().normalize() : hitW.clone().normalize();
-    const hitL = this._worldToLocal(hitW, new THREE.Vector3());
-    const nL = hitL.clone().normalize();
+  orbitalNukeAt(worldPos, worldNormal = null, opts = {}) {
+    if (this._disposed || !isFiniteVec3(worldPos)) return { ok: false };
+    const hitW = this._wpVecA.copy(worldPos);
+    const hitN = this._wpVecB;
+    if (worldNormal && isFiniteVec3(worldNormal) && worldNormal.lengthSq() >= 1e-6) {
+      hitN.copy(worldNormal);
+    } else {
+      hitN.copy(hitW);
+    }
+    safeNormalize(hitN);
+    const hitL = this._worldToLocal(hitW, this._wpVecC);
+    const nL = safeNormalize(this._wpNormal.copy(hitL));
+    const isSky = !!opts.isSky;
+    const isWater = !isSky && (opts.isWater !== undefined ? !!opts.isWater : this._isWaterAtWorldPos(hitW));
 
     const fxRadius = Math.min(9.5, Math.max(4.5, (this._planetRadius || 15) * 0.52));
     this._playAudio('nuke_detonate', { intensity: 1 });
@@ -876,64 +1322,73 @@ export class PlanetDestructionEngine {
 
     const blast = this._detonateAt(hitL, nL, {
       radius: 21,
-      craterRadius: 7.4,
+      craterRadius: isSky ? 0 : 7.4,
       damage: 1200,
       knockback: 56,
       color: 0xff6b1a,
       isNuke: true,
-      fireCount: 4,
+      fireCount: isSky || isWater ? 0 : 4,
       sound: 'nuke_detonate',
       shake: 1.4,
+      isSky,
+      isWater,
     });
-    this._planet?.onPlanetEvent?.('meteor');
-    this._toast('☢ Orbitale Mini-Nuke gedetoneerd!', 'warn', 2400);
+    if (!isSky) this._planet?.onPlanetEvent?.('meteor');
+    this._toast(isSky ? '☢ Orbitale Mini-Nuke luchtdetonatie!' : '☢ Orbitale Mini-Nuke gedetoneerd!', 'warn', 2400);
     return { ok: true, ...blast };
   }
 
   meteorSwarm(count = 7) {
-    const n = Math.max(1, Math.min(18, Math.floor(count)));
+    if (this._disposed) return { ok: false, count: 0 };
+    const n = Math.max(1, Math.min(18, Math.floor(Number(count) || 7)));
     const grp = this._planetGroup;
     for (let i = 0; i < n; i++) {
-      const targetLocal = this._pickRandomLandLocalPoint();
-      const up = targetLocal.clone().normalize();
-      const { tan } = this._tangentBasis(up);
-      const startLocal = targetLocal.clone().addScaledVector(up, 34 + Math.random() * 18).addScaledVector(tan, (Math.random() - 0.5) * 18);
+      // Owned Vector3 per meteor instance so animations and delayed spawns never alias
+      const targetLocal = this._pickRandomLandLocalPoint(new THREE.Vector3());
+      const up = safeNormalize(this._wpNormal.copy(targetLocal));
+      const { tan } = this._tangentBasis(up, this._wpTan, this._wpBitan);
+      const startLocal = new THREE.Vector3()
+        .copy(targetLocal)
+        .addScaledVector(up, 34 + Math.random() * 18)
+        .addScaledVector(tan, (Math.random() - 0.5) * 18);
       const delay = i * 0.28 + Math.random() * 0.12;
       const power = 0.85 + Math.random() * 0.55;
 
-      this._delayedEvents.push({
-        delay,
-        fn: () => {
-          if (this._disposed || !grp) {
-            this._detonateAt(targetLocal, up, {
-              radius: 9.5 * power,
-              craterRadius: 3.4 * power,
-              damage: 300,
-              knockback: 28,
-              color: 0xff5a14,
-              fireCount: 1,
-              sound: 'rocket_explode',
-              shake: 0.9,
-            });
-            return;
-          }
-          const mat = new THREE.MeshStandardMaterial({
-            color: 0x3b261c,
-            emissive: new THREE.Color(0xff5a12),
-            emissiveIntensity: 2.2,
-            roughness: 0.75,
+      this._pushDelayedEvent(delay, () => {
+        if (this._disposed) return;
+        const activeGrp = this._planetGroup;
+        if (!activeGrp) {
+          const fallbackN = safeNormalize(this._updNormal.copy(targetLocal));
+          this._detonateAt(targetLocal, fallbackN, {
+            radius: 9.5 * power,
+            craterRadius: 3.4 * power,
+            damage: 300,
+            knockback: 28,
+            color: 0xff5a14,
+            fireCount: 1,
+            sound: 'rocket_explode',
+            shake: 0.9,
           });
-          const mesh = new THREE.Mesh(new THREE.DodecahedronGeometry(0.95 * power, 0), mat);
-          mesh.position.copy(startLocal);
-          grp.add(mesh);
+          return;
+        }
+        // Cap simultaneous active meteors so rapid spam stays buttery smooth
+        if (this._meteors.length >= MAX_ACTIVE_METEORS) {
+          const oldest = this._meteors.shift();
+          oldest?.mesh?.parent?.remove?.(oldest.mesh);
+          oldest?.trail?.parent?.remove?.(oldest.trail);
+        }
+        this._ensureMeteorShared();
+        const mesh = new THREE.Mesh(this._sharedMeteorGeom, this._sharedMeteorMat);
+        mesh.scale.setScalar(power);
+        mesh.position.copy(startLocal);
+        activeGrp.add(mesh);
 
-          const trailMat = new THREE.LineBasicMaterial({ color: 0xff8c2a, transparent: true, opacity: 0.9 });
-          const trailGeom = new THREE.BufferGeometry().setFromPoints([startLocal.clone(), startLocal.clone()]);
-          const trail = new THREE.Line(trailGeom, trailMat);
-          grp.add(trail);
+        const trail = new THREE.Line(this._sharedMeteorTrailGeom, this._sharedMeteorTrailMat);
+        trail.position.copy(startLocal);
+        trail.scale.set(1, 1, 0.01);
+        activeGrp.add(trail);
 
-          this._meteors.push({ mesh, trail, startLocal, targetLocal, t: 0, dur: 0.65 + Math.random() * 0.3, power });
-        },
+        this._meteors.push({ mesh, trail, startLocal, targetLocal, t: 0, dur: 0.65 + Math.random() * 0.3, power });
       });
     }
     this._planet?.renderer?.triggerMeteorImpact?.();
@@ -943,35 +1398,42 @@ export class PlanetDestructionEngine {
   }
 
   lavaFissureAt(worldPos, worldNormal = null) {
-    if (!worldPos) return { ok: false };
-    const hitL = this._worldToLocal(worldPos, new THREE.Vector3());
-    const nL = worldNormal ? this._worldDirToLocal(worldNormal, new THREE.Vector3()) : hitL.clone().normalize();
-    const { tan, bitan } = this._tangentBasis(nL);
+    if (this._disposed || !isFiniteVec3(worldPos)) return { ok: false };
+    const hitL = this._worldToLocal(worldPos, this._wpVecA);
+    const nL = worldNormal && isFiniteVec3(worldNormal) && worldNormal.lengthSq() >= 1e-6
+      ? this._worldDirToLocal(worldNormal, this._wpNormal)
+      : safeNormalize(this._wpNormal.copy(hitL));
+    const { tan, bitan } = this._tangentBasis(nL, this._wpTan, this._wpBitan);
     const angle = Math.random() * Math.PI * 2;
-    const axis = tan.clone().multiplyScalar(Math.cos(angle)).addScaledVector(bitan, Math.sin(angle)).normalize();
-    const rBase = hitL.length();
+    const axis = safeNormalize(
+      this._wpAxis.copy(tan).multiplyScalar(Math.cos(angle)).addScaledVector(bitan, Math.sin(angle)),
+    );
+    const rBase = hitL.length() || this._planetRadius;
     const vents = 5;
 
     for (let i = 0; i < vents; i++) {
       const offset = (i - Math.floor(vents / 2)) * 4.4;
-      const ventL = hitL.clone().addScaledVector(axis, offset).normalize().multiplyScalar(rBase);
-      const ventN = ventL.clone().normalize();
-      this._delayedEvents.push({
-        delay: i * 0.19,
-        fn: () => {
-          this._detonateAt(ventL, ventN, {
-            radius: 6.2,
-            craterRadius: 2.5,
-            damage: 240,
-            knockback: 22,
-            color: 0xff3b08,
-            lavaRim: true,
-            fireCount: 1,
-            sound: 'stone_collapse',
-            shake: 0.72,
-          });
-          this._planet?.renderer?.triggerVolcanoEruption?.(1.1);
-        },
+      const ventL = new THREE.Vector3().copy(hitL).addScaledVector(axis, offset);
+      safeNormalize(ventL).multiplyScalar(rBase);
+      const ventN = ventL.clone();
+      safeNormalize(ventN);
+      this._pushDelayedEvent(i * 0.19, () => {
+        if (this._disposed) return;
+        const ventW = this._localToWorld(ventL, this._updVecA);
+        const ventWater = this._isWaterAtWorldPos(ventW);
+        this._detonateAt(ventL, ventN, {
+          radius: 6.2,
+          craterRadius: 2.5,
+          damage: 240,
+          knockback: 22,
+          color: 0xff3b08,
+          lavaRim: true,
+          fireCount: ventWater ? 0 : 1,
+          sound: 'stone_collapse',
+          shake: 0.72,
+          isWater: ventWater,
+        });
+        this._planet?.renderer?.triggerVolcanoEruption?.(1.1);
       });
     }
     this._planet?.setVolcanoes?.(true);
@@ -980,9 +1442,11 @@ export class PlanetDestructionEngine {
   }
 
   bioExtinctionWave() {
+    if (this._disposed) return { ok: false, kills: 0 };
     const grp = this._planetGroup;
     const r = this._planetRadius;
     if (grp) {
+      if (this._waves.length >= MAX_ACTIVE_WAVES) this._disposeOldestWave();
       const mat = new THREE.MeshBasicMaterial({
         color: 0xff1e4d,
         transparent: true,
@@ -991,9 +1455,11 @@ export class PlanetDestructionEngine {
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       });
-      const mesh = new THREE.Mesh(new THREE.SphereGeometry(r + 0.6, 40, 28), mat);
+      const baseScale = r + 0.6;
+      const mesh = new THREE.Mesh(this._ensureBioSphereGeom(), mat);
+      mesh.scale.setScalar(baseScale * 0.85);
       grp.add(mesh);
-      this._waves.push({ mesh, mat, age: 0, dur: 1.9, startScale: 0.85, maxScale: 1.38 });
+      this._waves.push({ mesh, mat, age: 0, dur: 1.9, startScale: 0.85, maxScale: 1.38, baseScale });
     }
 
     this._vfxCore?.triggerSonarPulse?.();
@@ -1003,23 +1469,25 @@ export class PlanetDestructionEngine {
 
     // Kill ~78-88% of organisms and trigger panic in survivors
     let kills = 0;
-    const wasm = this._wasm;
-    const data = wasm?.getOrganismData?.();
+    const data = this._getOrganismDataSafe();
+    const gore = this._getGoreMode();
     if (data) {
-      const p = this._tmpVecA;
+      const p = this._dmgOrgPos;
       for (let i = 0; i < data.count; i++) {
-        if (!data.alive[i]) continue;
+        if (!data.alive[i] || data.healths[i] <= 0) continue;
         const rate = data.types[i] === Fs.PLANT ? 0.68 : 0.84;
         if (Math.random() < rate) {
           this._getOrganismLocalPos(i, data, p);
           data.healths[i] = 0;
           this._renderer?.removeOrganism?.(i);
-          if (kills < 28) {
-            const wp = this._localToWorld(p, this._tmpWorldA);
-            this._vfx?.spawnBloodBurst?.(wp, p.clone().normalize(), { count: 4, power: 6, color: 0xaa0b22 });
+          if (gore !== 'off' && kills < 28) {
+            const wp = this._localToWorld(p, this._dmgWorldA);
+            const wn = this._localDirToWorld(p, this._dmgWorldN);
+            this._vfx?.spawnBloodBurst?.(wp, wn, { count: 4, power: 6, color: 0xaa0b22 });
           }
+          this._recordOrganismDeathType(data.types[i]);
           kills++;
-        } else {
+        } else if (data.velocitiesX && data.velocitiesZ) {
           // Survivors scatter in panic
           data.velocitiesX[i] += (Math.random() - 0.5) * 8;
           data.velocitiesZ[i] += (Math.random() - 0.5) * 8;
@@ -1052,6 +1520,7 @@ export class PlanetDestructionEngine {
   }
 
   crackPlanetCore() {
+    if (this._disposed) return { ok: false };
     const grp = this._planetGroup;
     if (!grp) return { ok: false };
 
@@ -1062,6 +1531,7 @@ export class PlanetDestructionEngine {
 
       // 1) Branching magma fissure shell hugging the sphere surface (NormalBlending prevents whiteout bloom)
       const tex = createCrackTexture();
+      this._crackTex = tex;
       const shellMat = new THREE.MeshBasicMaterial({
         map: tex,
         color: 0xff6a24,
@@ -1074,7 +1544,7 @@ export class PlanetDestructionEngine {
       const shellMesh = new THREE.Mesh(new THREE.SphereGeometry(r + 0.32, 48, 32), shellMat);
       crackGrp.add(shellMesh);
 
-      // 2) Molten inner core glow visible inside carved craters
+      // 2) Molten inner core glow visible inside carved craters (NormalBlending)
       const innerMat = new THREE.MeshBasicMaterial({
         color: 0xcc2600,
         transparent: true,
@@ -1085,22 +1555,28 @@ export class PlanetDestructionEngine {
       const innerMesh = new THREE.Mesh(new THREE.SphereGeometry(r * 0.86, 32, 24), innerMat);
       crackGrp.add(innerMesh);
 
-      // 3) 3D jagged glowing tectonic fault line segments arching slightly over the terrain
+      // 3) 3D jagged glowing tectonic fault line segments arching slightly over the terrain (NormalBlending)
       const linePositions = [];
       let s = 48151623;
       const rng = () => {
         s = (s * 1664525 + 1013904223) >>> 0;
         return s / 4294967296;
       };
+      const dir = this._wpVecA;
+      const a = this._wpVecB;
+      const b = this._wpVecC;
+      const axis = this._wpAxis;
       for (let f = 0; f < 14; f++) {
-        let dir = new THREE.Vector3(rng() * 2 - 1, (rng() * 2 - 1) * 0.85, rng() * 2 - 1).normalize();
-        const { tan, bitan } = this._tangentBasis(dir);
-        let heading = rng() * Math.PI * 2;
-        const axis = tan.clone().multiplyScalar(Math.cos(heading)).addScaledVector(bitan, Math.sin(heading));
+        dir.set(rng() * 2 - 1, (rng() * 2 - 1) * 0.85, rng() * 2 - 1);
+        safeNormalize(dir);
+        const { tan, bitan } = this._tangentBasis(dir, this._wpTan, this._wpBitan);
+        const heading = rng() * Math.PI * 2;
+        axis.copy(tan).multiplyScalar(Math.cos(heading)).addScaledVector(bitan, Math.sin(heading));
         for (let k = 0; k < 12; k++) {
-          const a = dir.clone().multiplyScalar(r + 0.42 + rng() * 0.22);
-          dir = dir.clone().addScaledVector(axis, 0.14).addScaledVector(bitan, (rng() - 0.5) * 0.09).normalize();
-          const b = dir.clone().multiplyScalar(r + 0.42 + rng() * 0.22);
+          a.copy(dir).multiplyScalar(r + 0.42 + rng() * 0.22);
+          dir.addScaledVector(axis, 0.14).addScaledVector(bitan, (rng() - 0.5) * 0.09);
+          safeNormalize(dir);
+          b.copy(dir).multiplyScalar(r + 0.42 + rng() * 0.22);
           linePositions.push(a.x, a.y, a.z, b.x, b.y, b.z);
         }
       }
@@ -1140,81 +1616,90 @@ export class PlanetDestructionEngine {
     const r = this._renderer;
     const eco = this._eco;
 
-    // Cancel pending delayed impacts & active meteors/waves
+    // Cancel pending delayed impacts, burn patches & active meteors/waves
     this._delayedEvents.length = 0;
     this._burnPatches.length = 0;
-    for (const m of this._meteors) {
+    for (let i = 0; i < this._meteors.length; i++) {
+      const m = this._meteors[i];
       m.mesh?.parent?.remove?.(m.mesh);
       m.trail?.parent?.remove?.(m.trail);
-      disposeObject3D(m.mesh);
-      disposeObject3D(m.trail);
     }
     this._meteors.length = 0;
-    for (const w of this._waves) {
+    for (let i = 0; i < this._waves.length; i++) {
+      const w = this._waves[i];
       w.mesh?.parent?.remove?.(w.mesh);
-      disposeObject3D(w.mesh);
+      disposeMaterial(w.mat);
     }
     this._waves.length = 0;
 
-    // 1) Remove planet core crack shell
-    if (this._crackGroup) {
-      this._crackGroup.parent?.remove?.(this._crackGroup);
-      disposeObject3D(this._crackGroup);
-      this._crackGroup = null;
-      this._crackShellMat = null;
-      this._crackInnerMat = null;
-      this._crackLinesMat = null;
-    }
+    // 1) Remove planet core crack shell & CanvasTexture
+    this._disposeCrackGroup();
     this._coreCracked = false;
+    this._crackPulse = 0;
+
+    // 1b) Dispose shared meteor/wave/biosphere geometries & materials (lazily recreated on next destroy)
+    this._disposeSharedResources();
 
     // 2) Clear voxel craters & terrain scorch decals
     this._voxelCrust?.clearAll?.();
     const uCraters = r?.terrainUniforms?.uCraters?.value;
     if (Array.isArray(uCraters)) {
-      for (const c of uCraters) c?.set?.(0, 1, 0, 0);
+      for (let i = 0; i < uCraters.length; i++) uCraters[i]?.set?.(0, 1, 0, 0);
       r.craterCursor = 0;
     }
     const uCraterCenters = r?.terrainUniforms?.uCraterCenters?.value;
     if (Array.isArray(uCraterCenters)) {
-      for (const c of uCraterCenters) c?.set?.(0, 1, 0, 0);
+      for (let i = 0; i < uCraterCenters.length; i++) uCraterCenters[i]?.set?.(0, 1, 0, 0);
     }
     if (r?.terrainUniforms?.uCraterCount) r.terrainUniforms.uCraterCount.value = 0;
 
-    // 3) Clear active terrain fires
+    // 3) Clear active terrain fires and dispose their geometries/materials
     if (r?.fires && typeof r.fires.entries === 'function') {
       for (const [, f] of r.fires) {
-        f?.mesh?.parent?.remove?.(f.mesh);
+        if (f?.mesh) {
+          f.mesh.parent?.remove?.(f.mesh);
+          disposeObject3D(f.mesh);
+        }
       }
       r.fires.clear?.();
     }
 
-    // 4) Restore destroyed instanced flora/rocks/icebergs/coral/biolum
+    // 4) Restore destroyed instanced flora/rocks/icebergs/coral/biolum (skip unnecessary full rebuild)
     if (eco && this._destroyedObstacles.size > 0) {
-      const dirtyMeshes = new Set();
+      const dirtyMeshes = this._dmgDirtyMeshes;
+      dirtyMeshes.clear();
       for (const rec of this._destroyedObstacles.values()) {
         const mesh = eco.meshes?.[rec.kind];
-        if (mesh && rec.origMatrix) {
-          mesh.setMatrixAt(rec.index, rec.origMatrix);
-          dirtyMeshes.add(mesh);
+        if (mesh && rec.origMatrix && rec.index >= 0 && (mesh.count === undefined || rec.index < mesh.count)) {
+          const el = rec.origMatrix.elements;
+          let valid = Array.isArray(el) || ArrayBuffer.isView(el);
+          if (valid) {
+            for (let k = 0; k < 16; k++) {
+              if (!Number.isFinite(el[k])) {
+                valid = false;
+                break;
+              }
+            }
+          }
+          if (valid) {
+            mesh.setMatrixAt(rec.index, rec.origMatrix);
+            dirtyMeshes.add(mesh);
+          }
         }
         if (rec.obs) rec.obs.destroyed = false;
       }
-      for (const mesh of dirtyMeshes) mesh.instanceMatrix.needsUpdate = true;
-      this._destroyedObstacles.clear();
-    } else if (eco && typeof eco.rebuild === 'function') {
-      const seed = Number(this._planet?.state?.seed ?? this._planet?.currentSeed ?? 42071);
-      try {
-        eco.rebuild(seed, eco.planetRadius ?? this._planetRadius, eco.detailLevel ?? 'high');
-      } catch {
-        // Ignore if terrain height callback is unavailable
+      for (const mesh of dirtyMeshes) {
+        if (mesh.instanceMatrix) mesh.instanceMatrix.needsUpdate = true;
       }
+      dirtyMeshes.clear();
+      this._destroyedObstacles.clear();
     }
 
-    // 5) Restore dead birds & mantas
+    // 5) Restore all birds & mantas (dead and partially damaged)
     if (eco?.birdAgents) {
-      for (const idx of this._deadBirds) {
-        const b = eco.birdAgents[idx];
-        if (b) {
+      for (let i = 0; i < eco.birdAgents.length; i++) {
+        const b = eco.birdAgents[i];
+        if (b && (b.dead || b._destructHp !== undefined)) {
           b.dead = false;
           b._destructHp = undefined;
         }
@@ -1223,9 +1708,9 @@ export class PlanetDestructionEngine {
     this._deadBirds.clear();
 
     if (eco?.mantaAgents) {
-      for (const idx of this._deadMantas) {
-        const m = eco.mantaAgents[idx];
-        if (m) {
+      for (let i = 0; i < eco.mantaAgents.length; i++) {
+        const m = eco.mantaAgents[i];
+        if (m && (m.dead || m._destructHp !== undefined)) {
           m.dead = false;
           m._destructHp = undefined;
         }
@@ -1238,24 +1723,40 @@ export class PlanetDestructionEngine {
     if (eco?.fireflyPoints?.material && this._fireflyBaseOpacity !== null) {
       eco.fireflyPoints.material.opacity = this._fireflyBaseOpacity;
     }
+    this._fireflyBaseOpacity = null;
 
-    // 7) Restore landmarks
+    // 7) Restore landmarks (destroyed and partially damaged HP)
+    for (const rec of this._damagedLandmarks.values()) {
+      if (rec.info) {
+        rec.info._destructHp = rec.origHp;
+      }
+    }
+    this._damagedLandmarks.clear();
     for (const rec of this._destroyedLandmarks.values()) {
       const node = rec.info?.node;
       if (node) {
-        node.visible = true;
-        if (rec.origScale) node.scale.copy(rec.origScale);
+        node.visible = rec.origVisible !== false;
+        if (rec.origScale && isFiniteVec3(rec.origScale)) node.scale.copy(rec.origScale);
+        ensureFiniteTransform(node);
       }
-      if (rec.info) rec.info.destroyed = false;
+      if (rec.info) {
+        rec.info.destroyed = false;
+        rec.info._destructHp = rec.origHp ?? 260;
+      }
     }
     this._destroyedLandmarks.clear();
 
-    // 8) Restore buildings
+    // 8) Restore buildings (both damaged HP and destroyed meshes)
+    for (const rec of this._damagedBuildings.values()) {
+      if (rec.entry) rec.entry.health = rec.origHealth ?? 100;
+    }
+    this._damagedBuildings.clear();
     if (r?.buildings) {
       for (const rec of this._destroyedBuildings.values()) {
         if (rec.entry) {
           rec.entry.health = rec.origHealth ?? 100;
           if (rec.entry.mesh) {
+            ensureFiniteTransform(rec.entry.mesh);
             rec.entry.mesh.visible = true;
             (rec.parent || grp)?.add?.(rec.entry.mesh);
           }
@@ -1270,6 +1771,7 @@ export class PlanetDestructionEngine {
       for (const rec of this._destroyedResources.values()) {
         if (rec.entry) {
           if (rec.entry.mesh) {
+            ensureFiniteTransform(rec.entry.mesh);
             rec.entry.mesh.visible = true;
             (rec.parent || grp)?.add?.(rec.entry.mesh);
           }
@@ -1279,15 +1781,17 @@ export class PlanetDestructionEngine {
     }
     this._destroyedResources.clear();
 
-    // 10) Restore breakable crystals
+    // 10) Restore breakable crystals (deduplicated)
     const crystals = this._planet?._planetCrystals;
     if (Array.isArray(crystals) && this._destroyedCrystals.length > 0) {
-      for (const rec of this._destroyedCrystals) {
+      for (let i = 0; i < this._destroyedCrystals.length; i++) {
+        const rec = this._destroyedCrystals[i];
         if (rec.data?.mesh) {
+          ensureFiniteTransform(rec.data.mesh);
           rec.data.mesh.visible = true;
           (rec.parent || grp)?.add?.(rec.data.mesh);
         }
-        crystals.push(rec.data);
+        if (rec.data && !crystals.includes(rec.data)) crystals.push(rec.data);
       }
     }
     this._destroyedCrystals.length = 0;
@@ -1295,38 +1799,54 @@ export class PlanetDestructionEngine {
     // 11) Reset VFX debris/decals & arsenal counters
     this._vfx?.resetAll?.();
     this._arsenal?.resetStats?.();
+    this._time = 0;
 
-    // 12) Respawn minimal living population if critically low
+    // 12) Respawn killed organisms + enforce healthy minimum population
     const wasm = this._wasm;
-    const data = wasm?.getOrganismData?.();
-    if (data && wasm?.spawnOrganism) {
+    const data = this._getOrganismDataSafe();
+    if (wasm?.spawnOrganism) {
       let aliveCount = 0;
-      for (let i = 0; i < data.count; i++) if (data.alive[i]) aliveCount++;
-      if (aliveCount < 45) {
-        for (let i = 0; i < 40; i++) {
+      if (data) {
+        for (let i = 0; i < data.count; i++) {
+          if (data.alive[i] && data.healths[i] > 0) aliveCount++;
+        }
+      }
+      const floorLow = aliveCount < 45;
+      const plantN = Math.min(MAX_RESTORE_PER_TYPE, Math.max(this._killedCounts.plant, floorLow ? 40 : 0));
+      const herbN = Math.min(MAX_RESTORE_PER_TYPE, Math.max(this._killedCounts.herb, floorLow ? 18 : 0));
+      const carnN = Math.min(MAX_RESTORE_PER_TYPE, Math.max(this._killedCounts.carn, floorLow ? 6 : 0));
+      const humN = Math.min(MAX_RESTORE_PER_TYPE, Math.max(this._killedCounts.hum, floorLow ? 10 : 0));
+      if (plantN > 0 || herbN > 0 || carnN > 0 || humN > 0) {
+        for (let i = 0; i < plantN; i++) {
           wasm.spawnOrganism(Fs.PLANT, Math.random() * 100, 0, 12 + Math.random() * 76, INVALID_ID);
         }
-        for (let i = 0; i < 18; i++) {
+        for (let i = 0; i < herbN; i++) {
           wasm.spawnOrganism(Fs.HERBIVORE, Math.random() * 100, 0, 15 + Math.random() * 70, INVALID_ID);
         }
-        for (let i = 0; i < 6; i++) {
+        for (let i = 0; i < carnN; i++) {
           wasm.spawnOrganism(Fs.CARNIVORE, Math.random() * 100, 0, 18 + Math.random() * 64, INVALID_ID);
         }
-        const tribes = wasm.getAllTribes?.(true) ?? [];
-        if (tribes.length > 0) {
-          for (let i = 0; i < 10; i++) {
-            const tid = tribes[i % tribes.length].id;
-            wasm.spawnOrganism(Fs.HUMANOID, Math.random() * 100, 0, 20 + Math.random() * 60, tid);
+        if (humN > 0) {
+          const tribes = wasm.getAllTribes?.(true) ?? [];
+          if (tribes.length > 0) {
+            for (let i = 0; i < humN; i++) {
+              const tid = tribes[i % tribes.length].id;
+              wasm.spawnOrganism(Fs.HUMANOID, Math.random() * 100, 0, 20 + Math.random() * 60, tid);
+            }
           }
         }
       }
     }
+    this._killedCounts.plant = 0;
+    this._killedCounts.herb = 0;
+    this._killedCounts.carn = 0;
+    this._killedCounts.hum = 0;
 
     this._toast('↺ Wereld hersteld — natuur, steden & kraters gerepareerd!', 'ok', 2400);
     return { ok: true };
   }
 
-  // ---------- Frame Update ----------
+  // ---------- Frame Update (Zero-GC Hot Path) ----------
 
   update(dt = 0.016) {
     if (this._disposed) return;
@@ -1344,6 +1864,22 @@ export class PlanetDestructionEngine {
     }
 
     // 3) Process delayed events (cluster sub-bombs, fissure vents, meteors)
+    if (this._delayedEvents.length > 0) this._updateDelayedEvents(step);
+
+    // 4) Update falling meteors
+    if (this._meteors.length > 0) this._updateMeteors(step);
+
+    // 5) Update expanding apocalypse waves
+    if (this._waves.length > 0) this._updateWaves(step);
+
+    // 6) Update active burning patches (continuous DoT & slow spread)
+    if (this._burnPatches.length > 0) this._updateBurnPatches(step);
+
+    // 7) Animate persistent tectonic core crack magma pulse
+    if (this._coreCracked && this._crackGroup) this._updateCrackCore(step);
+  }
+
+  _updateDelayedEvents(step) {
     for (let i = this._delayedEvents.length - 1; i >= 0; i--) {
       const ev = this._delayedEvents[i];
       ev.delay -= step;
@@ -1356,8 +1892,12 @@ export class PlanetDestructionEngine {
         }
       }
     }
+  }
 
-    // 4) Update falling meteors
+  _updateMeteors(step) {
+    const tailPos = this._updVecA;
+    const dir = this._updVecB;
+    const impactNormal = this._updNormal;
     for (let i = this._meteors.length - 1; i >= 0; i--) {
       const m = this._meteors[i];
       m.t += step;
@@ -1365,20 +1905,25 @@ export class PlanetDestructionEngine {
       m.mesh.position.lerpVectors(m.startLocal, m.targetLocal, u * u);
       m.mesh.rotation.x += step * 4.5;
       m.mesh.rotation.y += step * 3.1;
-      const tailPos = m.mesh.position.clone().lerp(m.startLocal, 0.28);
-      const attr = m.trail.geometry.getAttribute('position');
-      if (attr) {
-        attr.setXYZ(0, tailPos.x, tailPos.y, tailPos.z);
-        attr.setXYZ(1, m.mesh.position.x, m.mesh.position.y, m.mesh.position.z);
-        attr.needsUpdate = true;
+      tailPos.lerpVectors(m.mesh.position, m.startLocal, 0.28);
+      dir.subVectors(m.mesh.position, tailPos);
+      const len = dir.length();
+      if (len > 1e-4) {
+        dir.multiplyScalar(1 / len);
+        m.trail.position.copy(tailPos);
+        m.trail.scale.set(1, 1, len);
+        this._tmpQuat.setFromUnitVectors(this._zRef, dir);
+        m.trail.quaternion.copy(this._tmpQuat);
+      } else {
+        m.trail.scale.set(1, 1, 0.01);
       }
       if (u >= 1) {
         m.mesh.parent?.remove?.(m.mesh);
         m.trail.parent?.remove?.(m.trail);
-        disposeObject3D(m.mesh);
-        disposeObject3D(m.trail);
         this._meteors.splice(i, 1);
-        this._detonateAt(m.targetLocal, m.targetLocal.clone().normalize(), {
+        impactNormal.copy(m.targetLocal);
+        safeNormalize(impactNormal);
+        this._detonateAt(m.targetLocal, impactNormal, {
           radius: 9.5 * m.power,
           craterRadius: 3.5 * m.power,
           damage: 340,
@@ -1390,30 +1935,38 @@ export class PlanetDestructionEngine {
         });
       }
     }
+  }
 
-    // 5) Update expanding apocalypse waves
+  _updateWaves(step) {
     for (let i = this._waves.length - 1; i >= 0; i--) {
       const w = this._waves[i];
       w.age += step;
       const u = clamp(w.age / w.dur, 0, 1);
-      const s = (w.startScale ?? 0.2) + ((w.maxScale ?? 1) - (w.startScale ?? 0.2)) * (1 - Math.pow(1 - u, 3));
-      w.mesh.scale.setScalar(s);
+      const startS = w.startScale ?? 0.2;
+      const maxS = w.maxScale ?? 1;
+      const baseS = w.baseScale ?? 1;
+      const s = startS + (maxS - startS) * (1 - Math.pow(1 - u, 3));
+      w.mesh.scale.setScalar(s * baseS);
       w.mat.opacity = (1 - u) * 0.55;
       if (u >= 1) {
         w.mesh.parent?.remove?.(w.mesh);
-        disposeObject3D(w.mesh);
+        disposeMaterial(w.mat);
         this._waves.splice(i, 1);
       }
     }
+  }
 
-    // 6) Update active burning patches (continuous DoT & slow spread)
+  _updateBurnPatches(step) {
+    const bpNormal = this._updNormal;
     for (let i = this._burnPatches.length - 1; i >= 0; i--) {
       const bp = this._burnPatches[i];
       bp.age += step;
       bp.tickAcc += step;
       if (bp.tickAcc >= 0.45) {
         bp.tickAcc = 0;
-        this._applyAreaDamage(bp.localPos, bp.localPos.clone().normalize(), bp.radius, {
+        bpNormal.copy(bp.localPos);
+        safeNormalize(bpNormal);
+        this._applyAreaDamage(bp.localPos, bpNormal, bp.radius, {
           damage: 22,
           knockback: 1,
           gibsKind: 'molten',
@@ -1424,15 +1977,21 @@ export class PlanetDestructionEngine {
       }
       if (bp.age >= bp.dur) this._burnPatches.splice(i, 1);
     }
+  }
 
-    // 7) Animate persistent tectonic core crack magma pulse
-    if (this._coreCracked && this._crackGroup) {
-      this._crackPulse += step;
-      const pulse = 0.72 + Math.sin(this._crackPulse * 3.1) * 0.16 + Math.sin(this._crackPulse * 7.3) * 0.08;
-      if (this._crackShellMat) this._crackShellMat.opacity = clamp(pulse, 0.55, 1.0);
-      if (this._crackInnerMat) this._crackInnerMat.opacity = clamp(0.45 + Math.sin(this._crackPulse * 2.3) * 0.2, 0.3, 0.85);
-      if (this._crackLinesMat) this._crackLinesMat.opacity = clamp(0.65 + Math.sin(this._crackPulse * 5.2) * 0.25, 0.45, 1.0);
-    }
+  _updateCrackCore(step) {
+    this._crackPulse += step;
+    const pulse = 0.72 + Math.sin(this._crackPulse * 3.1) * 0.16 + Math.sin(this._crackPulse * 7.3) * 0.08;
+    if (this._crackShellMat) this._crackShellMat.opacity = clamp(pulse, 0.55, 1.0);
+    if (this._crackInnerMat) this._crackInnerMat.opacity = clamp(0.45 + Math.sin(this._crackPulse * 2.3) * 0.2, 0.3, 0.85);
+    if (this._crackLinesMat) this._crackLinesMat.opacity = clamp(0.65 + Math.sin(this._crackPulse * 5.2) * 0.25, 0.45, 1.0);
+  }
+
+  _disposeOldestWave() {
+    if (this._waves.length === 0) return;
+    const oldest = this._waves.shift();
+    oldest?.mesh?.parent?.remove?.(oldest.mesh);
+    disposeMaterial(oldest?.mat);
   }
 
   dispose() {
@@ -1440,39 +1999,63 @@ export class PlanetDestructionEngine {
     this._disposed = true;
     this._delayedEvents.length = 0;
     this._burnPatches.length = 0;
-    for (const m of this._meteors) {
+    for (let i = 0; i < this._meteors.length; i++) {
+      const m = this._meteors[i];
       m.mesh?.parent?.remove?.(m.mesh);
       m.trail?.parent?.remove?.(m.trail);
-      disposeObject3D(m.mesh);
-      disposeObject3D(m.trail);
     }
     this._meteors.length = 0;
-    for (const w of this._waves) {
+    for (let i = 0; i < this._waves.length; i++) {
+      const w = this._waves[i];
       w.mesh?.parent?.remove?.(w.mesh);
-      disposeObject3D(w.mesh);
+      disposeMaterial(w.mat);
     }
     this._waves.length = 0;
-    if (this._crackGroup) {
-      this._crackGroup.parent?.remove?.(this._crackGroup);
-      disposeObject3D(this._crackGroup);
-      this._crackGroup = null;
-    }
+    this._disposeCrackGroup();
+    this._disposeSharedResources();
+    this._coreCracked = false;
+    this._crackPulse = 0;
+    this._fireflyDim = 0;
+    this._fireflyBaseOpacity = null;
+    this._destroyedObstacles.clear();
+    this._destroyedBuildings.clear();
+    this._damagedBuildings.clear();
+    this._destroyedResources.clear();
+    this._destroyedLandmarks.clear();
+    this._damagedLandmarks.clear();
+    this._destroyedCrystals.length = 0;
+    this._deadBirds.clear();
+    this._deadMantas.clear();
+    this._dmgDirtyMeshes.clear();
+    this._dmgToRemove.length = 0;
+    this._dmgToRemoveRes.length = 0;
+    this._obsBuf.length = 0;
+    this._aliveObsBuf.length = 0;
   }
 
   // ---------- Internal Combat & Destruction Helpers ----------
 
-  _tangentBasis(normal) {
-    const n = normal.clone().normalize();
-    const ref = Math.abs(n.y) < 0.9 ? this._upRef : new THREE.Vector3(1, 0, 0);
-    const tan = new THREE.Vector3().crossVectors(ref, n).normalize();
-    const bitan = new THREE.Vector3().crossVectors(n, tan).normalize();
-    return { tan, bitan };
+  _tangentBasis(normal, outTan = this._wpTan, outBitan = this._wpBitan) {
+    const n = this._updNormal.copy(normal);
+    safeNormalize(n);
+    const ref = Math.abs(n.y) < 0.9 ? this._upRef : this._xRef;
+    outTan.crossVectors(ref, n);
+    safeNormalize(outTan, 1, 0, 0);
+    outBitan.crossVectors(n, outTan);
+    safeNormalize(outBitan, 0, 0, 1);
+    return { tan: outTan, bitan: outBitan };
   }
 
   _detonateAt(localPos, localNormal, opts = {}) {
+    if (this._disposed || !isFiniteVec3(localPos)) return { kills: 0, destroyed: 0, hits: 0 };
     const radius = opts.radius ?? 8;
-    const worldPos = this._localToWorld(localPos, new THREE.Vector3());
-    const worldNorm = this._localDirToWorld(localNormal, new THREE.Vector3());
+    const isSky = !!opts.isSky;
+    const isWater = !!opts.isWater;
+    const detLocal = this._detLocal.copy(localPos);
+    const detNormal = this._detNormal.copy(isFiniteVec3(localNormal) ? localNormal : detLocal);
+    safeNormalize(detNormal);
+    const worldPos = this._localToWorld(detLocal, this._detWorldPos);
+    const worldNorm = this._localDirToWorld(detNormal, this._detWorldNorm);
 
     this._vfx?.spawnExplosion?.(worldPos, worldNorm, {
       radius,
@@ -1481,18 +2064,19 @@ export class PlanetDestructionEngine {
       shockwave: true,
       isNuke: !!opts.isNuke,
     });
-    if (opts.craterRadius > 0) {
-      this._carveCrater(localPos, localNormal, opts.craterRadius, {
+    if (!isSky && opts.craterRadius > 0) {
+      this._carveCrater(detLocal, detNormal, opts.craterRadius, {
         plasma: !!opts.plasma,
         lavaRim: !!opts.lavaRim || !!opts.isNuke,
       });
     }
-    if (opts.fireCount > 0) {
+    if (!isSky && !isWater && opts.fireCount > 0) {
+      const { tan, bitan } = this._tangentBasis(detNormal, this._detTan, this._detBitan);
+      const fp = this._detFirePos;
       for (let i = 0; i < opts.fireCount; i++) {
-        const { tan, bitan } = this._tangentBasis(localNormal);
         const ang = (i / opts.fireCount) * Math.PI * 2;
         const dist = i === 0 ? 0 : radius * 0.35;
-        const fp = localPos.clone()
+        fp.copy(detLocal)
           .addScaledVector(tan, Math.cos(ang) * dist)
           .addScaledVector(bitan, Math.sin(ang) * dist);
         this._tryStartFire(fp, 'terrain', null);
@@ -1503,32 +2087,40 @@ export class PlanetDestructionEngine {
     if (opts.shake) this._shake(opts.shake, 0.35 + opts.shake * 0.25);
     this._flash(clamp((opts.shake ?? 0.6) * 0.5, 0.2, 0.9), 0.22, opts.color ?? 0xff8833);
 
-    return this._applyAreaDamage(localPos, localNormal, radius, {
+    return this._applyAreaDamage(detLocal, detNormal, radius, {
       damage: opts.damage ?? 220,
       knockback: opts.knockback ?? 25,
       gibsKind: opts.plasma ? 'molten' : 'stone',
-      scorch: true,
-      fireChance: opts.fireCount > 0 ? 0.35 : 0.1,
+      scorch: !isSky && !isWater,
+      fireChance: isSky || isWater ? 0 : (opts.fireCount > 0 ? 0.35 : 0.1),
+      isSky,
+      isWater,
     });
   }
 
   _applyPiercingBeam(originWorld, dirWorld, maxDist, hitRadius, opts = {}) {
-    const startL = this._worldToLocal(originWorld, new THREE.Vector3());
-    const dirL = this._worldDirToLocal(dirWorld, new THREE.Vector3());
+    const startL = this._worldToLocal(originWorld, this._beamStartL);
+    const dirL = this._worldDirToLocal(dirWorld, this._beamDirL);
+    const sp = this._beamSampleL;
+    const sn = this._beamSampleN;
     let kills = 0;
     let destroyed = 0;
     let hits = 0;
 
     // Sample points along the ray for instanced obstacle slicing + crater decals
     const samples = 6;
+    const maxLen = Math.min(maxDist, 65);
     for (let s = 1; s <= samples; s++) {
-      const sp = startL.clone().addScaledVector(dirL, (s / samples) * Math.min(maxDist, 65));
-      const r = this._applyAreaDamage(sp, sp.clone().normalize(), hitRadius, {
+      sp.copy(startL).addScaledVector(dirL, (s / samples) * maxLen);
+      safeNormalize(sn.copy(sp));
+      const r = this._applyAreaDamage(sp, sn, hitRadius, {
         damage: opts.damage ?? 220,
         knockback: opts.knockback ?? 20,
         gibsKind: opts.gibsKind ?? 'molten',
-        scorch: s === samples || s % 2 === 0,
+        scorch: !!opts.scorch && (s === samples || s % 2 === 0),
         maxObstacles: 6,
+        isSky: opts.isSky,
+        isWater: opts.isWater,
       });
       kills += r.kills;
       destroyed += r.destroyed;
@@ -1537,17 +2129,22 @@ export class PlanetDestructionEngine {
     return { kills, destroyed, hits };
   }
 
-  _applyAreaDamage(centerLocal, normalLocal, radius, opts = {}) {
+  _applyAreaDamage(centerLocalInput, normalLocalInput, radius, opts = {}) {
+    if (this._disposed || !isFiniteVec3(centerLocalInput)) return { kills: 0, destroyed: 0, hits: 0 };
+    const centerLocal = this._dmgCenterL.copy(centerLocalInput);
+    const normalLocal = this._dmgNormL.copy(isFiniteVec3(normalLocalInput) ? normalLocalInput : centerLocal);
+    safeNormalize(normalLocal);
     const damage = opts.damage ?? 80;
     const knockback = opts.knockback ?? 12;
-    const centerW = this._localToWorld(centerLocal, new THREE.Vector3());
-    const normW = this._localDirToWorld(normalLocal, new THREE.Vector3());
+    const centerW = this._localToWorld(centerLocal, this._dmgCenterW);
+    const normW = this._localDirToWorld(normalLocal, this._dmgNormW);
+    const gore = this._getGoreMode();
     let kills = 0;
     let destroyed = 0;
     let hits = 0;
 
-    // Scorch / bullet decal on planet surface
-    if (opts.scorch !== false) {
+    // Scorch / bullet decal on planet surface (skip sky/water)
+    if (opts.scorch !== false && !opts.isSky && !opts.isWater) {
       const planetMesh = this._renderer?.planet ?? this._renderer?.planetMesh ?? null;
       this._vfx?.spawnDecal?.(opts.decalKind || 'scorch', centerW, normW, {
         scale: clamp(radius * 0.42, 0.35, 3.8),
@@ -1556,34 +2153,39 @@ export class PlanetDestructionEngine {
     }
 
     // 1) WASM organisms (plants, herbivores, carnivores, humanoids)
-    const wasm = this._wasm;
-    const data = wasm?.getOrganismData?.();
+    const data = this._getOrganismDataSafe();
     if (data) {
-      const p = this._tmpVecA;
+      const p = this._dmgOrgPos;
       let orgHits = 0;
       for (let i = 0; i < data.count && orgHits < MAX_ORG_HITS_PER_BLAST; i++) {
-        if (!data.alive[i]) continue;
+        if (!data.alive[i] || data.healths[i] <= 0) continue;
         this._getOrganismLocalPos(i, data, p);
         const dist = p.distanceTo(centerLocal);
         if (dist <= radius) {
-          const falloff = 1 - clamp(dist / radius, 0, 0.85) * 0.65;
+          const falloff = 1 - clamp(dist / Math.max(radius, 0.01), 0, 0.85) * 0.65;
           data.healths[i] -= damage * falloff;
           this._applyOrganismImpulse(i, data, p, centerLocal, -knockback * falloff);
           hits++;
           orgHits++;
           if (data.healths[i] <= 0) {
             data.healths[i] = 0;
-            const wp = this._localToWorld(p, this._tmpWorldA);
-            const wn = p.clone().normalize().applyQuaternion(this._planetGroup?.quaternion ?? new THREE.Quaternion());
-            this._vfx?.spawnBloodBurst?.(wp, wn, {
-              count: data.types[i] === Fs.PLANT ? 6 : 12,
-              power: 9 + knockback * 0.35,
-              color: data.types[i] === Fs.PLANT ? 0x2f7d32 : 0x8f0d18,
-            });
-            if (data.types[i] !== Fs.PLANT) {
+            const wp = this._localToWorld(p, this._dmgWorldA);
+            const wn = this._localDirToWorld(p, this._dmgWorldN);
+            const isPlant = data.types[i] === Fs.PLANT;
+            if (isPlant) {
+              this._vfx?.spawnGibs?.(wp, wn, { kind: 'wood', count: 5, speed: 7 + knockback * 0.25 });
+            } else if (gore === 'brutal') {
+              this._vfx?.spawnBloodBurst?.(wp, wn, { count: 12, power: 9 + knockback * 0.35, color: 0x8f0d18 });
               this._vfx?.spawnGibs?.(wp, wn, { kind: opts.gibsKind === 'molten' ? 'molten' : 'flesh', count: 5, speed: 9 });
+            } else if (gore === 'stylized') {
+              this._vfx?.spawnBloodBurst?.(wp, wn, { count: 8, power: 9 + knockback * 0.35, color: 0x2de8ff });
+              this._vfx?.spawnGibs?.(wp, wn, { kind: opts.gibsKind === 'molten' ? 'molten' : 'spark', count: 5, speed: 9 });
+            } else {
+              // goreMode === 'off': clean neutral sparks, zero blood/flesh
+              this._vfx?.spawnGibs?.(wp, wn, { kind: opts.gibsKind === 'molten' ? 'molten' : 'spark', count: 4, speed: 8 });
             }
             this._renderer?.removeOrganism?.(i);
+            this._recordOrganismDeathType(data.types[i]);
             kills++;
           }
         } else if (dist <= radius * 2.4 && data.types[i] !== Fs.PLANT) {
@@ -1597,14 +2199,17 @@ export class PlanetDestructionEngine {
     // 2) Birds & Ocean Mantas
     const eco = this._eco;
     if (eco?.birdAgents?.length && eco.meshes?.birds) {
-      const m = this._tmpMat;
-      const pos = this._tmpVecB;
-      for (let i = 0; i < eco.birdAgents.length; i++) {
+      const m = this._dmgTmpMat;
+      const pos = this._dmgAgentPos;
+      const birdMesh = eco.meshes.birds;
+      const maxBirds = Math.min(eco.birdAgents.length, birdMesh.count ?? eco.birdAgents.length);
+      for (let i = 0; i < maxBirds; i++) {
         if (this._deadBirds.has(i)) continue;
-        eco.meshes.birds.getMatrixAt(i, m);
+        birdMesh.getMatrixAt(i, m);
         pos.setFromMatrixPosition(m);
         if (pos.lengthSq() > 1 && pos.distanceTo(centerLocal) <= Math.max(radius * 1.45, 5.5)) {
           const b = eco.birdAgents[i];
+          if (!b) continue;
           b._destructHp = (b._destructHp ?? 40) - damage;
           hits++;
           if (b._destructHp <= 0) {
@@ -1615,14 +2220,17 @@ export class PlanetDestructionEngine {
       }
     }
     if (eco?.mantaAgents?.length && eco.meshes?.mantas) {
-      const m = this._tmpMat;
-      const pos = this._tmpVecB;
-      for (let i = 0; i < eco.mantaAgents.length; i++) {
+      const m = this._dmgTmpMat;
+      const pos = this._dmgAgentPos;
+      const mantaMesh = eco.meshes.mantas;
+      const maxMantas = Math.min(eco.mantaAgents.length, mantaMesh.count ?? eco.mantaAgents.length);
+      for (let i = 0; i < maxMantas; i++) {
         if (this._deadMantas.has(i)) continue;
-        eco.meshes.mantas.getMatrixAt(i, m);
+        mantaMesh.getMatrixAt(i, m);
         pos.setFromMatrixPosition(m);
         if (pos.lengthSq() > 1 && pos.distanceTo(centerLocal) <= Math.max(radius * 1.35, 5.0)) {
           const mt = eco.mantaAgents[i];
+          if (!mt) continue;
           mt._destructHp = (mt._destructHp ?? 70) - damage;
           hits++;
           if (mt._destructHp <= 0) {
@@ -1643,13 +2251,16 @@ export class PlanetDestructionEngine {
 
     // 4) Instanced trees / rocks / icebergs / coral / biolum via queryNearbyObstacles
     if (eco?.queryNearbyObstacles && eco.meshes) {
-      const cDir = this._tmpNormal.copy(centerLocal).normalize();
+      const cDir = safeNormalize(this._dmgObsDir.copy(centerLocal));
       const angRad = clamp((radius * 1.15) / Math.max(40, this._planetRadius), 0.03, 0.45);
       const buf = this._obsBuf;
+      buf.length = 0;
       eco.queryNearbyObstacles(cDir.x, cDir.y, cDir.z, angRad, buf);
       const maxObs = opts.maxObstacles ?? MAX_OBSTACLE_HITS_PER_BLAST;
       let obsDestroyed = 0;
-      const dirtyMeshes = new Set();
+      const dirtyMeshes = this._dmgDirtyMeshes;
+      dirtyMeshes.clear();
+      const allowObsFire = !opts.isSky && !opts.isWater && opts.fireChance > 0;
       for (let i = 0; i < buf.length && obsDestroyed < maxObs; i++) {
         const obs = buf[i];
         if (!obs || obs.destroyed) continue;
@@ -1660,7 +2271,7 @@ export class PlanetDestructionEngine {
         const d = Math.hypot(ox - centerLocal.x, oy - centerLocal.y, oz - centerLocal.z);
         if (d <= radius + (obs.radius ?? 0.4)) {
           const mesh = eco.meshes[obs.kind];
-          if (!mesh) continue;
+          if (!mesh || (mesh.count !== undefined && obs.index >= mesh.count)) continue;
           const key = `${obs.kind}:${obs.index}`;
           if (!this._destroyedObstacles.has(key)) {
             const orig = new THREE.Matrix4();
@@ -1674,45 +2285,52 @@ export class PlanetDestructionEngine {
           destroyed++;
           hits++;
           if (obsDestroyed <= 8) {
-            const opW = this._localToWorld(this._tmpVecC.set(ox, oy, oz), this._tmpWorldB);
+            const opW = this._localToWorld(this._dmgFirePos.set(ox, oy, oz), this._dmgWorldB);
             this._vfx?.spawnGibs?.(opW, normW, {
               kind: OBSTACLE_MAT_KIND[obs.kind] || 'wood',
               count: 4,
               speed: 7 + knockback * 0.25,
             });
           }
-          if (opts.fireChance && Math.random() < opts.fireChance && obsDestroyed <= 2) {
-            this._tryStartFire(new THREE.Vector3(ox, oy, oz), 'terrain', null);
+          if (allowObsFire && Math.random() < opts.fireChance && obsDestroyed <= 2) {
+            this._tryStartFire(this._dmgFirePos.set(ox, oy, oz), 'terrain', null);
           }
         }
       }
-      for (const mesh of dirtyMeshes) mesh.instanceMatrix.needsUpdate = true;
+      for (const mesh of dirtyMeshes) {
+        if (mesh.instanceMatrix) mesh.instanceMatrix.needsUpdate = true;
+      }
+      dirtyMeshes.clear();
     }
 
     // 5) Tribe Buildings (HP tracking + fracture + campfire cleanup)
     const r = this._renderer;
     if (r?.buildings?.size > 0) {
-      const toRemove = [];
+      const toRemove = this._dmgToRemove;
+      toRemove.length = 0;
       for (const [id, entry] of r.buildings) {
         if (!entry?.mesh) continue;
         const dist = entry.mesh.position.distanceTo(centerLocal);
         if (dist <= radius + 1.2) {
           if (!Number.isFinite(entry.health)) entry.health = 100;
-          const prevHp = entry.health;
+          if (!this._damagedBuildings.has(id)) {
+            this._damagedBuildings.set(id, { entry, origHealth: Math.max(entry.health, 1) });
+          }
           entry.health -= damage;
           hits++;
           if (entry.health <= 0) {
-            toRemove.push({ id, entry, origHealth: prevHp > 0 ? Math.max(prevHp, 100) : 100 });
+            const origHealth = this._damagedBuildings.get(id)?.origHealth ?? 100;
+            toRemove.push({ id, entry, origHealth });
           }
         }
       }
-      for (const item of toRemove) {
-        const { id, entry, origHealth } = item;
+      for (let i = 0; i < toRemove.length; i++) {
+        const { id, entry, origHealth } = toRemove[i];
         const parent = entry.mesh.parent || this._planetGroup;
         if (!this._destroyedBuildings.has(id)) {
           this._destroyedBuildings.set(id, { id, entry, parent, origHealth });
         }
-        const bw = this._localToWorld(entry.mesh.position, this._tmpWorldA);
+        const bw = this._localToWorld(entry.mesh.position, this._dmgWorldA);
         if (this._vfx?.fractureOrSliceObject) {
           try {
             this._vfx.fractureOrSliceObject(entry.mesh, {
@@ -1728,36 +2346,40 @@ export class PlanetDestructionEngine {
         }
         this._vfx?.spawnGibs?.(bw, normW, { kind: 'wood', count: 8, speed: 10 });
         this._vfx?.spawnGibs?.(bw, normW, { kind: 'stone', count: 6, speed: 9 });
-        this._tryStartFire(entry.mesh.position.clone(), 'building', id);
+        if (!opts.isWater) this._tryStartFire(entry.mesh.position, 'building', id);
         parent?.remove?.(entry.mesh);
         r.buildings.delete(id);
         r.visualEffects?.removeCampfireGlow?.(id);
         this._playAudio('wood_shatter', { intensity: 0.9 });
         destroyed++;
       }
+      toRemove.length = 0;
     }
 
     // 6) Resource nodes
     if (r?.resources?.size > 0) {
-      const toRemove = [];
+      const toRemove = this._dmgToRemoveRes;
+      toRemove.length = 0;
       for (const [id, entry] of r.resources) {
         if (!entry?.mesh) continue;
         if (entry.mesh.position.distanceTo(centerLocal) <= radius + 0.9) {
           toRemove.push({ id, entry });
         }
       }
-      for (const { id, entry } of toRemove) {
+      for (let i = 0; i < toRemove.length; i++) {
+        const { id, entry } = toRemove[i];
         const parent = entry.mesh.parent || this._planetGroup;
         if (!this._destroyedResources.has(id)) {
           this._destroyedResources.set(id, { id, entry, parent });
         }
-        const rw = this._localToWorld(entry.mesh.position, this._tmpWorldA);
+        const rw = this._localToWorld(entry.mesh.position, this._dmgWorldA);
         this._vfx?.spawnGibs?.(rw, normW, { kind: 'stone', count: 6, speed: 8 });
         parent?.remove?.(entry.mesh);
         r.resources.delete(id);
         destroyed++;
         hits++;
       }
+      toRemove.length = 0;
     }
 
     // 7) Biome landmarks (landmarkInfo is keyed by biome)
@@ -1766,18 +2388,23 @@ export class PlanetDestructionEngine {
         if (!info?.node || info.destroyed) continue;
         const dist = info.node.position.distanceTo(centerLocal);
         if (dist <= radius + (info.radius ?? 2.2)) {
+          if (!this._damagedLandmarks.has(biome)) {
+            this._damagedLandmarks.set(biome, { info, origHp: Number.isFinite(info._destructHp) ? info._destructHp : 260 });
+          }
           info._destructHp = (info._destructHp ?? 260) - damage;
           hits++;
           if (info._destructHp <= 0) {
+            const origHp = this._damagedLandmarks.get(biome)?.origHp ?? 260;
             if (!this._destroyedLandmarks.has(biome)) {
               this._destroyedLandmarks.set(biome, {
                 biome,
                 info,
                 origScale: info.node.scale.clone(),
                 origVisible: info.node.visible,
+                origHp,
               });
             }
-            const lw = this._localToWorld(info.node.position, this._tmpWorldA);
+            const lw = this._localToWorld(info.node.position, this._dmgWorldA);
             this._vfx?.spawnGibs?.(lw, normW, { kind: 'stone', count: 14, speed: 12 });
             this._vfx?.spawnExplosion?.(lw, normW, { radius: 4.5, color: info.glowColor ?? 0xff9a33, smoke: true, shockwave: true });
             info.node.visible = false;
@@ -1830,13 +2457,15 @@ export class PlanetDestructionEngine {
     const b = eco?.birdAgents?.[index];
     if (b) b.dead = true;
     this._deadBirds.add(index);
-    if (eco?.meshes?.birds) {
-      eco.meshes.birds.setMatrixAt(index, this._zeroMatrix);
-      eco.meshes.birds.instanceMatrix.needsUpdate = true;
+    const birdMesh = eco?.meshes?.birds;
+    if (birdMesh && (birdMesh.count === undefined || index < birdMesh.count)) {
+      birdMesh.setMatrixAt(index, this._zeroMatrix);
+      if (birdMesh.instanceMatrix) birdMesh.instanceMatrix.needsUpdate = true;
     }
-    if (localPos) {
-      const wp = this._localToWorld(localPos, this._tmpWorldA);
-      this._vfx?.spawnBloodBurst?.(wp, localPos.clone().normalize(), { count: 6, power: 7, color: 0xcc2222 });
+    if (localPos && this._getGoreMode() !== 'off') {
+      const wp = this._localToWorld(localPos, this._dmgWorldA);
+      const wn = this._localDirToWorld(localPos, this._dmgWorldN);
+      this._vfx?.spawnBloodBurst?.(wp, wn, { count: 6, power: 7, color: 0xcc2222 });
     }
   }
 
@@ -1845,13 +2474,15 @@ export class PlanetDestructionEngine {
     const m = eco?.mantaAgents?.[index];
     if (m) m.dead = true;
     this._deadMantas.add(index);
-    if (eco?.meshes?.mantas) {
-      eco.meshes.mantas.setMatrixAt(index, this._zeroMatrix);
-      eco.meshes.mantas.instanceMatrix.needsUpdate = true;
+    const mantaMesh = eco?.meshes?.mantas;
+    if (mantaMesh && (mantaMesh.count === undefined || index < mantaMesh.count)) {
+      mantaMesh.setMatrixAt(index, this._zeroMatrix);
+      if (mantaMesh.instanceMatrix) mantaMesh.instanceMatrix.needsUpdate = true;
     }
-    if (localPos) {
-      const wp = this._localToWorld(localPos, this._tmpWorldA);
-      this._vfx?.spawnBloodBurst?.(wp, localPos.clone().normalize(), { count: 8, power: 7, color: 0xaa1133 });
+    if (localPos && this._getGoreMode() !== 'off') {
+      const wp = this._localToWorld(localPos, this._dmgWorldA);
+      const wn = this._localDirToWorld(localPos, this._dmgWorldN);
+      this._vfx?.spawnBloodBurst?.(wp, wn, { count: 8, power: 7, color: 0xaa1133 });
     }
   }
 
@@ -1859,20 +2490,33 @@ export class PlanetDestructionEngine {
     const eco = this._eco;
     if (!eco) return;
     if (this._deadBirds.size > 0 && eco.meshes?.birds) {
+      const birdMesh = eco.meshes.birds;
+      const count = birdMesh.count ?? Infinity;
+      let dirty = false;
       for (const idx of this._deadBirds) {
-        if (idx < eco.meshes.birds.count) eco.meshes.birds.setMatrixAt(idx, this._zeroMatrix);
+        if (idx >= 0 && idx < count) {
+          birdMesh.setMatrixAt(idx, this._zeroMatrix);
+          dirty = true;
+        }
       }
-      eco.meshes.birds.instanceMatrix.needsUpdate = true;
+      if (dirty && birdMesh.instanceMatrix) birdMesh.instanceMatrix.needsUpdate = true;
     }
     if (this._deadMantas.size > 0 && eco.meshes?.mantas) {
+      const mantaMesh = eco.meshes.mantas;
+      const count = mantaMesh.count ?? Infinity;
+      let dirty = false;
       for (const idx of this._deadMantas) {
-        if (idx < eco.meshes.mantas.count) eco.meshes.mantas.setMatrixAt(idx, this._zeroMatrix);
+        if (idx >= 0 && idx < count) {
+          mantaMesh.setMatrixAt(idx, this._zeroMatrix);
+          dirty = true;
+        }
       }
-      eco.meshes.mantas.instanceMatrix.needsUpdate = true;
+      if (dirty && mantaMesh.instanceMatrix) mantaMesh.instanceMatrix.needsUpdate = true;
     }
   }
 
   _carveCrater(localPos, localNormal, radiusM = 2.4, opts = {}) {
+    if (!isFiniteVec3(localPos)) return;
     const vc = this._voxelCrust;
     if (vc?.applyCrater) {
       try {
@@ -1888,8 +2532,9 @@ export class PlanetDestructionEngine {
     const r = this._renderer;
     const craters = r?.terrainUniforms?.uCraters?.value;
     if (Array.isArray(craters) && craters.length > 0) {
-      const cursor = Number(r.craterCursor ?? 0) % craters.length;
-      const n = localNormal.clone().normalize();
+      const cursor = Math.abs(Number(r.craterCursor ?? 0) | 0) % craters.length;
+      const n = this._updNormal.copy(isFiniteVec3(localNormal) ? localNormal : localPos);
+      safeNormalize(n);
       craters[cursor]?.set?.(n.x, n.y, n.z, 1);
       r.craterCursor = (cursor + 1) % craters.length;
     }
@@ -1897,9 +2542,10 @@ export class PlanetDestructionEngine {
 
   _tryStartFire(localPos, targetType = 'terrain', targetId = null) {
     const r = this._renderer;
-    if (!r?.startFire) return;
+    if (!r?.startFire || !isFiniteVec3(localPos)) return;
     if (r.fires && r.fires.size >= MAX_ACTIVE_FIRES) return;
     try {
+      // Renderer stores the passed Vector3 reference, so clone only when starting a new fire
       r.startFire(targetId, targetType, localPos.clone());
     } catch {
       // Non-fatal
@@ -1908,7 +2554,8 @@ export class PlanetDestructionEngine {
 
   _spawnWaveRing(localPos, maxRadius, color = 0xff7722, duration = 0.8) {
     const grp = this._planetGroup;
-    if (!grp) return;
+    if (!grp || !isFiniteVec3(localPos)) return;
+    if (this._waves.length >= MAX_ACTIVE_WAVES) this._disposeOldestWave();
     const mat = new THREE.MeshBasicMaterial({
       color,
       transparent: true,
@@ -1917,13 +2564,12 @@ export class PlanetDestructionEngine {
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
-    const geom = new THREE.RingGeometry(0.76, 1.0, 32);
-    const mesh = new THREE.Mesh(geom, mat);
-    mesh.position.copy(localPos).addScaledVector(localPos.clone().normalize(), 0.25);
-    const n = localPos.clone().normalize();
-    this._tmpQuat.setFromUnitVectors(new THREE.Vector3(0, 0, 1), n);
+    const mesh = new THREE.Mesh(this._ensureWaveRingGeom(), mat);
+    const n = safeNormalize(this._updNormal.copy(localPos));
+    mesh.position.copy(localPos).addScaledVector(n, 0.25);
+    this._tmpQuat.setFromUnitVectors(this._zRef, n);
     mesh.quaternion.copy(this._tmpQuat);
     grp.add(mesh);
-    this._waves.push({ mesh, mat, age: 0, dur: duration, startScale: 0.5, maxScale: maxRadius });
+    this._waves.push({ mesh, mat, age: 0, dur: duration, startScale: 0.5, maxScale: maxRadius, baseScale: 1 });
   }
 }

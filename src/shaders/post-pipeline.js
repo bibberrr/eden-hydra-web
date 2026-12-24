@@ -260,7 +260,9 @@ export class VisualEffects {
     const softBloomSample = Fn(([sUv]) => {
       const c = sanitizeColor(sampleScene(sUv).rgb);
       const l = max(c.r, max(c.g, c.b));
-      return c.mul(smoothstep(float(0.72), float(1.08), l));
+      const mask = smoothstep(float(0.72), float(1.1), l);
+      const rolloff = float(1.0).div(float(1.0).add(max(float(0.0), l.sub(1.0)).mul(0.38)));
+      return c.mul(mask.mul(rolloff));
     });
 
     const outputNode = Fn(() => {
@@ -317,7 +319,7 @@ export class VisualEffects {
       const graded = color.add(uBrightness).toVar();
       graded.assign(graded.sub(0.5).mul(uContrast).add(0.5));
       graded.assign(adjustSaturation(graded, uSaturation));
-      graded.mulAssign(uTint);
+      graded.assign(max(graded.mul(uTint), vec3(0.0)));
 
       // Vignette (opaque mode) or straight-alpha halo un-premultiply (Hydra cutout mode)
       If(notCutout, () => {
@@ -338,23 +340,24 @@ export class VisualEffects {
       });
 
       // Screen-space radial crepuscular sun god-rays (convert bottom-up NDC uvY to top-down screen UV)
-      const sunUv = vec2(uSunScreenPos.x, float(1.0).sub(uSunScreenPos.y)).toVar();
       If(
         fullPath
           .and(uGodRayStrength.greaterThan(0.01))
           .and(notCutout)
           .and(uVisorMode.lessThan(0.5)),
         () => {
+          const sunUv = vec2(uSunScreenPos.x, float(1.0).sub(uSunScreenPos.y));
           const delta = sampleUv.sub(sunUv).mul(0.085).toVar();
           const rUv = sampleUv.toVar();
           const decay = float(1.0).toVar();
           const shaft = vec3(0.0).toVar();
           Loop(8, () => {
             rUv.subAssign(delta);
-            const sCol = sanitizeColor(
-              sampleScene(clamp(rUv, float(0.002), float(0.998))).rgb,
+            const sCol = min(
+              sanitizeColor(sampleScene(clamp(rUv, float(0.002), float(0.998))).rgb),
+              vec3(2.5),
             );
-            const sLum = dot(sCol, vec3(0.299, 0.587, 0.114));
+            const sLum = edenLuma(sCol);
             const mask = smoothstep(float(0.62), float(1.05), sLum);
             shaft.addAssign(sCol.mul(mask).mul(decay));
             decay.mulAssign(0.84);
@@ -379,7 +382,7 @@ export class VisualEffects {
           uwY.mul(28.0).sub(uTime.mul(1.9)).add(sin(sampleUv.x.mul(23.0).add(uTime.mul(1.7)))),
         );
         const caust = pow(
-          clamp(float(0.5).add(c1.mul(c2).mul(0.5)), float(0.0), float(1.0)),
+          max(float(0.0001), clamp(float(0.5).add(c1.mul(c2).mul(0.5)), float(0.0), float(1.0))),
           float(4.0),
         ).mul(smoothstep(float(0.12), float(0.95), uwY));
         const uwTint = vec3(0.06, 0.42, 0.54);
@@ -393,15 +396,21 @@ export class VisualEffects {
         graded.addAssign(vec3(0.32, 0.88, 0.96).mul(caust).mul(uUnderwaterAmt).mul(0.24));
       });
 
-      // ACES Filmic tone mapping blend (Orbit <-> Walk)
+      // ACES Filmic tone mapping blend (Orbit <-> Walk) with adaptive peak protection
+      // so explosions, lava, and sun glints retain hue gradients without dimming bioluminescence.
       If(uAcesStrength.greaterThan(0.01).and(notCutout), () => {
-        const filmic = edenAcesFilmic(max(graded, vec3(0.0)).mul(1.12));
+        const hdr = max(graded, vec3(0.0));
+        const filmic = edenAcesFilmic(hdr.mul(1.12));
         const amt = clamp(
           uAcesStrength.mul(mix(float(0.28), float(0.78), uSurfaceBlend)),
           float(0.0),
           float(0.88),
         );
-        graded.assign(mix(graded, filmic, amt));
+        const peak = max(hdr.r, max(hdr.g, hdr.b));
+        const peakBoost = smoothstep(float(0.95), float(2.2), peak)
+          .mul(float(1.0).sub(amt))
+          .mul(0.75);
+        graded.assign(mix(hdr, filmic, clamp(amt.add(peakBoost), float(0.0), float(0.96))));
       });
 
       // Qualcomm SGSR v1 edge-directed spatial sharpening with anti-ringing clamp
@@ -686,7 +695,7 @@ export class VisualEffects {
     this.updateColorGrading(dt);
     this.updateFlashEffects(dt);
     this.updateCampfireLights(dt);
-    this.applyEffects();
+    this.applyEffects(dt);
   }
 
   updateScreenShake(dt) {
@@ -752,7 +761,7 @@ export class VisualEffects {
     }
   }
 
-  applyEffects() {
+  applyEffects(dt = 0.016) {
     if (!this._nodes) return;
     const n = this._nodes;
     n.brightness.value = this.currentGrading.brightness;
@@ -768,7 +777,8 @@ export class VisualEffects {
     }
     n.brightness.value += flashBoost;
 
-    this._fxTime += 0.016;
+    const stepDt = Number.isFinite(dt) ? Math.min(0.1, Math.max(0.0, dt)) : 0.016;
+    this._fxTime += stepDt;
     n.time.value = this._fxTime;
     n.sgsrStrength.value = this.sgsrEnabled ? this.sgsrStrength : 0;
     n.visorPulse.value = this.visorPulse;

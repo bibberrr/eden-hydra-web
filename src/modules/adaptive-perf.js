@@ -15,8 +15,18 @@ const OVER_BUDGET_HOLD_MS = 2500;
 const UNDER_BUDGET_HOLD_MS = 5000;
 const COOLDOWN_MS = 2500;
 const MAX_FRAME_SAMPLE_MS = 250;
-const IGNORE_FRAME_OVER_MS = 1000;
+const IGNORE_FRAME_OVER_MS = 250;
 const DYNAMIC_SGSR_STRENGTH = 0.88;
+
+function _syncDestroyPerfConfig(profileId) {
+  if (typeof window !== 'undefined') {
+    try {
+      window.__edenDestroy?.vfx?.setPerfConfig?.(profileId);
+    } catch {
+      // Ignore transient teardown / non-browser errors.
+    }
+  }
+}
 
 export const PROFILE_ORDER = Object.freeze([
   'ultra-low',
@@ -396,8 +406,10 @@ export class AdaptivePerfManager {
     this._resetGovernorTimers();
     this._currentScale = this.getActiveConfig().resolutionScale;
     this._saveState();
+    const activeId = this.getActiveProfileId();
+    _syncDestroyPerfConfig(activeId);
     this._emit('mode');
-    return this.getActiveProfileId();
+    return activeId;
   }
 
   getActiveProfileId() {
@@ -456,6 +468,7 @@ export class AdaptivePerfManager {
    */
   applyToPipeline(pipeline) {
     const cfg = this.getActiveConfig();
+    _syncDestroyPerfConfig(cfg.id);
     if (!pipeline) return cfg;
 
     pipeline.setPerformanceMode?.(cfg.performanceMode);
@@ -478,6 +491,8 @@ export class AdaptivePerfManager {
    * Feed a rendered frame duration (in ms) into the rolling 30-frame EMA
    * dynamic-resolution governor.
    *
+   * - Ignores background-tab frames and spikes > 250ms so returning to a tab
+   *   never crushes resolution scale.
    * - Steps scale down by 0.1 (floor 0.45) and enables SGSR (0.88) when EMA
    *   stays above (1000 / targetFps) * 1.18 continuously for 2.5s.
    * - Steps scale back up by 0.05 (ceiling = profile resolutionScale) when EMA
@@ -490,6 +505,7 @@ export class AdaptivePerfManager {
    */
   recordFrameMs(frameMs, pipeline) {
     if (!this._autoDynamicRes) return null;
+    if (typeof document !== 'undefined' && document.hidden) return null;
     if (!Number.isFinite(frameMs) || frameMs <= 0 || frameMs > IGNORE_FRAME_OVER_MS) {
       return null;
     }

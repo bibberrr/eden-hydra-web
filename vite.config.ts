@@ -18,16 +18,39 @@ export default defineConfig({
     target: 'esnext',
     chunkSizeWarningLimit: 5000,
     assetsDir: 'assets',
-    rollupOptions: {
+    rolldownOptions: {
       output: {
-        manualChunks(id) {
-          const norm = id.replace(/\\/g, '/');
-          if (norm.includes('/node_modules/three/')) return 'three-webgpu';
-          if (norm.includes('/node_modules/@dgreenheck/three-pinata/') || norm.includes('/node_modules/plinkfx/')) return 'destroy-vendor';
-          if (norm.includes('/src/shaders/')) return 'eden-shaders';
-          if (norm.includes('/src/vendor/')) return 'hydra-vendor';
-          if (norm.includes('/src/modules/')) return 'eden-modules';
-          return undefined;
+        codeSplitting: {
+          includeDependenciesRecursively: false,
+          groups: [
+            {
+              // Keep Three.js WebGPU, TSL, core, addons, and Rolldown's CJS/ESM interop runtime
+              // together so module identity stays singular with zero extra runtime chunk.
+              name: 'three-webgpu',
+              test: /[\\/]node_modules[\\/]three[\\/]|^\0rolldown\/runtime\.js$/,
+              priority: 40,
+            },
+            {
+              name: 'destroy-vendor',
+              test: /[\\/]node_modules[\\/](@dgreenheck[\\/]three-pinata|plinkfx)[\\/]/,
+              priority: 30,
+            },
+            {
+              name: 'eden-shaders',
+              test: /[\\/]src[\\/]shaders[\\/]/,
+              priority: 20,
+            },
+            {
+              name: 'hydra-vendor',
+              test: /[\\/]src[\\/]vendor[\\/]/,
+              priority: 20,
+            },
+            {
+              name: 'eden-modules',
+              test: /[\\/]src[\\/]modules[\\/]/,
+              priority: 10,
+            },
+          ],
         },
       },
     },

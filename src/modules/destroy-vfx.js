@@ -17,6 +17,7 @@ const PERF_CAPS = Object.freeze({
     fragments: 24,
     decals: 16,
     explosions: 6,
+    singularities: 2,
     smoke: 28,
     beams: 8,
     tracers: 16,
@@ -28,6 +29,7 @@ const PERF_CAPS = Object.freeze({
     fragments: 36,
     decals: 28,
     explosions: 8,
+    singularities: 3,
     smoke: 44,
     beams: 10,
     tracers: 24,
@@ -39,6 +41,7 @@ const PERF_CAPS = Object.freeze({
     fragments: 56,
     decals: 48,
     explosions: 12,
+    singularities: 4,
     smoke: 72,
     beams: 14,
     tracers: 36,
@@ -50,6 +53,7 @@ const PERF_CAPS = Object.freeze({
     fragments: 84,
     decals: 76,
     explosions: 16,
+    singularities: 5,
     smoke: 100,
     beams: 18,
     tracers: 48,
@@ -61,6 +65,7 @@ const PERF_CAPS = Object.freeze({
     fragments: 112,
     decals: 110,
     explosions: 22,
+    singularities: 6,
     smoke: 140,
     beams: 24,
     tracers: 64,
@@ -72,6 +77,7 @@ const PERF_CAPS = Object.freeze({
     fragments: 42,
     decals: 34,
     explosions: 10,
+    singularities: 3,
     smoke: 52,
     beams: 12,
     tracers: 26,
@@ -87,12 +93,29 @@ const FWD_REF = new THREE.Vector3(0, 0, 1);
 const _tmpV1 = new THREE.Vector3();
 const _tmpV2 = new THREE.Vector3();
 const _tmpV3 = new THREE.Vector3();
+const _tmpV4 = new THREE.Vector3();
+const _tmpUp = new THREE.Vector3();
+const _tmpDir = new THREE.Vector3();
+const _tmpWPos = new THREE.Vector3();
+const _tmpWQuat = new THREE.Quaternion();
+const _tmpWScale = new THREE.Vector3(1, 1, 1);
+const _tmpImpact = new THREE.Vector3();
+const _tmpLocalImpact = new THREE.Vector3();
+const _tmpSliceN = new THREE.Vector3();
+const _tmpPieceW = new THREE.Vector3();
+const _tmpDecalPos = new THREE.Vector3();
+const _tmpDecalSize = new THREE.Vector3();
+const _tmpMid = new THREE.Vector3();
 const _tmpQuat = new THREE.Quaternion();
 const _tmpEuler = new THREE.Euler();
 const _tmpMat4 = new THREE.Matrix4();
 const _tmpScale = new THREE.Vector3();
 const _tmpColor = new THREE.Color();
 const _tmpBox = new THREE.Box3();
+const _tmpDefaultBox = new THREE.Box3(
+  new THREE.Vector3(-0.5, -0.5, -0.5),
+  new THREE.Vector3(0.5, 0.5, 0.5),
+);
 const _tmpSize = new THREE.Vector3();
 const _tmpCenter = new THREE.Vector3();
 const _tmpInvMat = new THREE.Matrix4();
@@ -199,13 +222,17 @@ function createSplatterCanvasTexture(kind) {
   return tex;
 }
 
-function getSafeColor(input, fallback) {
-  if (input && input.isColor) return input.clone();
+function setSafeColor(target, input, fallback) {
+  if (input && input.isColor) return target.copy(input);
   try {
-    return new THREE.Color(input ?? fallback);
+    return target.set(input ?? fallback);
   } catch {
-    return new THREE.Color(fallback);
+    return target.set(fallback);
   }
+}
+
+function getSafeColor(input, fallback) {
+  return setSafeColor(_tmpColor, input, fallback);
 }
 
 function makeFallbackMaterial(sourceMat, tintHex, doubleSide = true) {
@@ -255,7 +282,8 @@ export class DestroyVfxSystem {
     // Shared geometries (disposed on dispose())
     this._geoms = {
       gibChunk: new THREE.DodecahedronGeometry(0.14, 0),
-      shard: new THREE.OctahedronGeometry(0.28, 0),
+      box: new THREE.BoxGeometry(1, 1, 1),
+      shard: new THREE.OctahedronGeometry(0.5, 0),
       sphere: new THREE.SphereGeometry(1, 16, 12),
       sphereLow: new THREE.SphereGeometry(1, 10, 8),
       ring: new THREE.RingGeometry(0.76, 1.0, 28),
@@ -264,6 +292,7 @@ export class DestroyVfxSystem {
       plane: new THREE.PlaneGeometry(1, 1),
       flame: new THREE.ConeGeometry(0.32, 1.0, 6),
     };
+    this._sharedGeomSet = new Set(Object.values(this._geoms));
 
     // Active dynamic lists
     this._fragments = [];
@@ -351,16 +380,29 @@ export class DestroyVfxSystem {
   }
 
   setPerfConfig(cfg) {
-    const tierId = typeof cfg === 'string' ? cfg : cfg?.id || 'balanced';
-    const next = PERF_CAPS[tierId] || PERF_CAPS.balanced;
+    const tierId = typeof cfg === 'string' ? cfg : cfg?.id || cfg?.tier || 'balanced';
+    const base = PERF_CAPS[tierId] || PERF_CAPS.balanced;
     const prevGibs = this._gibMesh ? this._gibs.length : 0;
-    this._caps = { ...next };
+    const next = { ...base };
+    if (cfg && typeof cfg === 'object') {
+      for (const k of Object.keys(base)) {
+        const val = cfg[k];
+        if (typeof val === 'number' && Number.isFinite(val) && val >= 0) {
+          next[k] = Math.round(val);
+        }
+      }
+    }
+    this._caps = next;
     if (prevGibs !== this._caps.gibs) {
       this._buildGibPool();
     }
     this._trimList(this._fragments, this._caps.fragments, (it) => this._disposeFragment(it));
     this._trimList(this._decals, this._caps.decals, (it) => this._disposeDecal(it));
+    this._trimList(this._explosions, this._caps.explosions, (it) => this._disposeExplosion(it));
+    this._trimList(this._singularities, this._caps.singularities, (it) => this._removeAndDispose(it.group));
     this._trimList(this._smoke, this._caps.smoke, (it) => this._removeAndDispose(it.mesh));
+    this._trimList(this._tracers, this._caps.tracers, (it) => this._removeAndDispose(it.mesh));
+    this._trimList(this._beams, this._caps.beams, (it) => this._removeAndDispose(it.group));
     this._trimList(this._fires, this._caps.fires, (it) => this._removeAndDispose(it.group));
   }
 
@@ -371,6 +413,15 @@ export class DestroyVfxSystem {
     }
   }
 
+  _disposeExplosion(it) {
+    if (!it) return;
+    this._removeAndDispose(it.core);
+    this._removeAndDispose(it.shell);
+    this._removeAndDispose(it.ring);
+    this._removeAndDispose(it.mushroomStem);
+    this._removeAndDispose(it.mushroomCap);
+  }
+
   _removeAndDispose(obj) {
     if (!obj) return;
     if (obj.parent) obj.parent.remove(obj);
@@ -378,7 +429,8 @@ export class DestroyVfxSystem {
       if (obj.geometry && !this._isSharedGeom(obj.geometry)) obj.geometry.dispose();
       if (obj.material) {
         const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-        for (const m of mats) {
+        for (let i = 0; i < mats.length; i++) {
+          const m = mats[i];
           if (m && typeof m.dispose === 'function') m.dispose();
         }
       }
@@ -388,7 +440,8 @@ export class DestroyVfxSystem {
           if (child.geometry && !this._isSharedGeom(child.geometry)) child.geometry.dispose();
           if (child.material) {
             const mats = Array.isArray(child.material) ? child.material : [child.material];
-            for (const m of mats) {
+            for (let i = 0; i < mats.length; i++) {
+              const m = mats[i];
               if (m && typeof m.dispose === 'function') m.dispose();
             }
           }
@@ -398,7 +451,7 @@ export class DestroyVfxSystem {
   }
 
   _isSharedGeom(geom) {
-    return Object.values(this._geoms).includes(geom);
+    return this._sharedGeomSet.has(geom);
   }
 
   _disposeFragment(item) {
@@ -408,7 +461,8 @@ export class DestroyVfxSystem {
       item.mesh.geometry.dispose();
     }
     if (item.materials) {
-      for (const m of item.materials) {
+      for (let i = 0; i < item.materials.length; i++) {
+        const m = item.materials[i];
         if (m && typeof m.dispose === 'function') m.dispose();
       }
     }
@@ -423,6 +477,32 @@ export class DestroyVfxSystem {
     if (item.mesh.material && typeof item.mesh.material.dispose === 'function') {
       item.mesh.material.dispose();
     }
+  }
+
+  _canUsePinataGeometry(geom) {
+    if (!geom || !geom.attributes) return false;
+    const pos = geom.attributes.position;
+    if (!pos || pos.itemSize < 3 || pos.count < 3 || pos.count > 2500) return false;
+    if (geom.index) {
+      if (geom.index.count < 3 || geom.index.count % 3 !== 0 || geom.index.count > 7500) return false;
+    } else if (pos.count % 3 !== 0) {
+      return false;
+    }
+    return true;
+  }
+
+  _canUseDecalGeometry(targetMesh) {
+    if (!targetMesh || !targetMesh.isMesh || targetMesh.isInstancedMesh) return false;
+    const geom = targetMesh.geometry;
+    if (!geom || !geom.attributes) return false;
+    const pos = geom.attributes.position;
+    if (!pos || pos.itemSize < 3 || pos.count < 3 || pos.count > 4500) return false;
+    if (geom.index) {
+      if (geom.index.count < 3 || geom.index.count % 3 !== 0 || geom.index.count > 13500) return false;
+    } else if (pos.count % 3 !== 0) {
+      return false;
+    }
+    return true;
   }
 
   /**
@@ -445,84 +525,99 @@ export class DestroyVfxSystem {
     if (!mesh || !mesh.geometry) return [];
 
     mesh.updateWorldMatrix?.(true, false);
-    const worldPos = new THREE.Vector3();
-    const worldQuat = new THREE.Quaternion();
-    const worldScale = new THREE.Vector3(1, 1, 1);
     if (mesh.matrixWorld) {
-      mesh.matrixWorld.decompose(worldPos, worldQuat, worldScale);
+      mesh.matrixWorld.decompose(_tmpWPos, _tmpWQuat, _tmpWScale);
+    } else {
+      _tmpWPos.set(0, 0, 0);
+      _tmpWQuat.identity();
+      _tmpWScale.set(1, 1, 1);
     }
 
     const srcMat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
-    const outerMat = makeFallbackMaterial(srcMat, outerColor ?? srcMat?.color ?? 0x8f8a82, true);
-    const innerMat = makeFallbackMaterial(null, innerColor, true);
-
     const cappedCount = Math.max(
       2,
       Math.min(Math.round(fragmentCount), Math.round(maxFragments), this._caps.maxFragPerObj),
     );
 
-    const impactCenter = impactWorldPoint
-      ? _tmpCenter.copy(impactWorldPoint).clone()
-      : worldPos.clone();
+    if (impactWorldPoint) _tmpImpact.copy(impactWorldPoint);
+    else _tmpImpact.copy(_tmpWPos);
 
     let created = [];
     let usedPinata = false;
 
-    const _posCount = mesh.geometry?.attributes?.position?.count ?? 0;
-    if (_posCount > 0 && _posCount <= 2500) try {
-      const geomClone = mesh.geometry.clone();
-      const destMesh = new DestructibleMesh(geomClone, outerMat, innerMat);
-      destMesh.position.copy(worldPos);
-      destMesh.quaternion.copy(worldQuat);
-      destMesh.scale.copy(worldScale);
-      destMesh.updateMatrixWorld(true);
+    if (this._canUsePinataGeometry(mesh.geometry)) {
+      let geomClone = null;
+      let outerMat = null;
+      let innerMat = null;
+      try {
+        geomClone = mesh.geometry.clone();
+        if (!geomClone.attributes.normal || geomClone.attributes.normal.count < geomClone.attributes.position.count) {
+          geomClone.computeVertexNormals();
+        }
+        outerMat = makeFallbackMaterial(srcMat, outerColor ?? srcMat?.color ?? 0x8f8a82, true);
+        innerMat = makeFallbackMaterial(null, innerColor, true);
 
-      if (mode === 'slice') {
-        const normal = (sliceNormal ? new THREE.Vector3().copy(sliceNormal) : new THREE.Vector3(0, 1, 0)).normalize();
-        const pieces = destMesh.sliceWorld(normal, impactCenter, new SliceOptions());
-        if (Array.isArray(pieces) && pieces.length > 0) {
-          created = pieces.filter((p) => p?.geometry?.attributes?.position?.count > 0);
-        }
-      } else {
-        let localImpact = undefined;
-        if (impactWorldPoint) {
-          _tmpInvMat.copy(destMesh.matrixWorld).invert();
-          localImpact = new THREE.Vector3().copy(impactWorldPoint).applyMatrix4(_tmpInvMat);
-        }
-        const opts = new FractureOptions({
-          fractureMethod: 'voronoi',
-          fragmentCount: cappedCount,
-          voronoiOptions: {
-            mode: '3D',
-            impactPoint: localImpact,
-            impactRadius: 2.2,
-          },
-        });
-        const pieces = destMesh.fracture(opts);
-        if (Array.isArray(pieces) && pieces.length > 0) {
-          created = pieces.filter((p) => p?.geometry?.attributes?.position?.count > 0);
-        }
-      }
+        const destMesh = new DestructibleMesh(geomClone, outerMat, innerMat);
+        destMesh.position.copy(_tmpWPos);
+        destMesh.quaternion.copy(_tmpWQuat);
+        destMesh.scale.copy(_tmpWScale);
+        destMesh.updateMatrixWorld(true);
 
-      if (created.length > 0) {
-        usedPinata = true;
+        let pieces = null;
+        if (mode === 'slice') {
+          _tmpSliceN.copy(sliceNormal || UP_REF);
+          if (_tmpSliceN.lengthSq() < 1e-6) _tmpSliceN.copy(UP_REF);
+          _tmpSliceN.normalize();
+          pieces = destMesh.sliceWorld(_tmpSliceN, _tmpImpact, new SliceOptions());
+        } else {
+          let localImpact = undefined;
+          if (impactWorldPoint) {
+            _tmpInvMat.copy(destMesh.matrixWorld).invert();
+            localImpact = _tmpLocalImpact.copy(impactWorldPoint).applyMatrix4(_tmpInvMat);
+          }
+          const opts = new FractureOptions({
+            fractureMethod: 'voronoi',
+            fragmentCount: cappedCount,
+            voronoiOptions: {
+              mode: '3D',
+              impactPoint: localImpact,
+              impactRadius: 2.2,
+            },
+          });
+          pieces = destMesh.fracture(opts);
+        }
+
+        if (Array.isArray(pieces) && pieces.length > 0) {
+          for (let i = 0; i < pieces.length; i++) {
+            const p = pieces[i];
+            if (p?.geometry?.attributes?.position?.count > 0) {
+              created.push(p);
+            } else if (p?.geometry && typeof p.geometry.dispose === 'function' && !this._isSharedGeom(p.geometry)) {
+              p.geometry.dispose();
+            }
+          }
+          if (created.length > 0) {
+            usedPinata = true;
+          }
+        }
+      } catch {
+        for (let i = 0; i < created.length; i++) {
+          const g = created[i]?.geometry;
+          if (g && typeof g.dispose === 'function' && !this._isSharedGeom(g)) g.dispose();
+        }
+        created = [];
+        usedPinata = false;
+      } finally {
+        if (geomClone && typeof geomClone.dispose === 'function') geomClone.dispose();
+        if (outerMat && typeof outerMat.dispose === 'function') outerMat.dispose();
+        if (innerMat && typeof innerMat.dispose === 'function') innerMat.dispose();
       }
-      geomClone.dispose();
-    } catch {
-      created = [];
-      usedPinata = false;
     }
 
-    // Dispose temporary template materials used during DestructibleMesh construction
-    outerMat.dispose();
-    innerMat.dispose();
-
-    // Fallback: jagged octahedral shards fitted to mesh bounding box
+    // Fallback: shared-geometry jagged shards fitted to mesh bounding box (zero geom/mat leaks)
     if (!usedPinata || created.length === 0) {
-      created = this._createShardFallback(mesh, worldPos, worldQuat, worldScale, {
+      created = this._createShardFallback(mesh, _tmpWPos, _tmpWQuat, _tmpWScale, {
         count: cappedCount,
-        outerColor: outerColor ?? srcMat?.color ?? 0x8a8279,
-        innerColor,
       });
     }
 
@@ -531,37 +626,48 @@ export class DestroyVfxSystem {
       const piece = created[i];
       if (!piece) continue;
 
-      const matOuter = makeFallbackMaterial(srcMat, outerColor ?? srcMat?.color ?? 0x8c877f, true);
-      const matInner = makeFallbackMaterial(null, innerColor, true);
-      const pieceMats = usedPinata ? [matOuter, matInner] : [matOuter];
-      piece.material = usedPinata ? [matOuter, matInner] : matOuter;
+      const matOuter = makeFallbackMaterial(
+        usedPinata ? srcMat : null,
+        usedPinata ? (outerColor ?? srcMat?.color ?? 0x8c877f) : (i % 2 === 0 ? (outerColor ?? srcMat?.color ?? 0x8a8279) : innerColor),
+        true,
+      );
+      let pieceMats;
+      if (usedPinata) {
+        const matInner = makeFallbackMaterial(null, innerColor, true);
+        pieceMats = [matOuter, matInner];
+        piece.material = pieceMats;
+      } else {
+        pieceMats = [matOuter];
+        piece.material = matOuter;
+      }
 
       piece.castShadow = false;
       piece.receiveShadow = false;
 
       // Compute fragment center in world space (sliced halves share origin until centered)
       piece.updateMatrixWorld?.(true);
-      let pieceWorld = piece.position.clone();
+      _tmpPieceW.copy(piece.position);
       if (mode === 'slice' && usedPinata && piece.geometry) {
         try {
           if (!piece.geometry.boundingBox) piece.geometry.computeBoundingBox();
           if (piece.geometry.boundingBox) {
             piece.geometry.boundingBox.getCenter(_tmpCenter);
-            pieceWorld.copy(_tmpCenter).applyMatrix4(piece.matrixWorld);
+            _tmpPieceW.copy(_tmpCenter).applyMatrix4(piece.matrixWorld);
           }
         } catch {
           // Keep piece.position
         }
       }
-      const dir = pieceWorld.sub(impactCenter);
-      if (dir.lengthSq() < 1e-4) {
-        dir.set(Math.random() - 0.5, Math.random() * 0.7 + 0.3, Math.random() - 0.5);
+      _tmpDir.copy(_tmpPieceW).sub(_tmpImpact);
+      if (_tmpDir.lengthSq() < 1e-4) {
+        _tmpDir.set(Math.random() - 0.5, Math.random() * 0.7 + 0.3, Math.random() - 0.5);
       }
-      dir.normalize();
-      const up = this._gravityAt(piece.position, _tmpV1).clone().negate();
+      _tmpDir.normalize();
+      _tmpUp.copy(this._gravityAt(piece.position, _tmpV1)).negate();
 
-      const vel = dir.multiplyScalar(impulse * (0.55 + Math.random() * 0.75))
-        .addScaledVector(up, impulse * (0.28 + Math.random() * 0.45));
+      const vel = _tmpDir.multiplyScalar(impulse * (0.55 + Math.random() * 0.75))
+        .addScaledVector(_tmpUp, impulse * (0.28 + Math.random() * 0.45))
+        .clone();
 
       this.root.add(piece);
       const entry = {
@@ -585,10 +691,10 @@ export class DestroyVfxSystem {
     return spawned;
   }
 
-  _createShardFallback(mesh, worldPos, worldQuat, worldScale, { count, outerColor, innerColor }) {
+  _createShardFallback(mesh, worldPos, worldQuat, worldScale, { count }) {
     try {
       if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
-      _tmpBox.copy(mesh.geometry.boundingBox || new THREE.Box3(new THREE.Vector3(-0.5, -0.5, -0.5), new THREE.Vector3(0.5, 0.5, 0.5)));
+      _tmpBox.copy(mesh.geometry.boundingBox || _tmpDefaultBox);
       _tmpBox.getSize(_tmpSize).multiply(worldScale);
       _tmpBox.getCenter(_tmpCenter).applyQuaternion(worldQuat).multiply(worldScale).add(worldPos);
     } catch {
@@ -600,15 +706,17 @@ export class DestroyVfxSystem {
     const out = [];
     for (let i = 0; i < count; i++) {
       const useBox = i % 3 === 0;
-      const geom = useBox
-        ? new THREE.BoxGeometry(
-            minDim * (0.28 + Math.random() * 0.35),
-            minDim * (0.22 + Math.random() * 0.42),
-            minDim * (0.24 + Math.random() * 0.36),
-          )
-        : new THREE.OctahedronGeometry(minDim * (0.25 + Math.random() * 0.28), 0);
-
-      const shard = new THREE.Mesh(geom, makeFallbackMaterial(null, i % 2 === 0 ? outerColor : innerColor, true));
+      const geom = useBox ? this._geoms.box : this._geoms.shard;
+      const shard = new THREE.Mesh(geom);
+      if (useBox) {
+        shard.scale.set(
+          minDim * (0.28 + Math.random() * 0.35),
+          minDim * (0.22 + Math.random() * 0.42),
+          minDim * (0.24 + Math.random() * 0.36),
+        );
+      } else {
+        shard.scale.setScalar(minDim * (0.5 + Math.random() * 0.56));
+      }
       shard.position.set(
         _tmpCenter.x + (Math.random() - 0.5) * _tmpSize.x * 0.55,
         _tmpCenter.y + (Math.random() - 0.5) * _tmpSize.y * 0.55,
@@ -656,10 +764,15 @@ export class DestroyVfxSystem {
    */
   spawnGibs(pos, normal, { kind = 'flesh', count = 10, speed = 11 } = {}) {
     if (!pos || !this._gibMesh || this._gibs.length === 0) return;
-    const palette = GIB_PALETTES[kind] || GIB_PALETTES.stone;
+    let effectiveKind = kind;
+    if (kind === 'flesh' || kind === 'bone') {
+      if (this._goreMode === 'off') return;
+      if (this._goreMode === 'stylized') effectiveKind = 'spark';
+    }
+    const palette = GIB_PALETTES[effectiveKind] || GIB_PALETTES.stone;
     const n = normal ? _tmpV2.copy(normal).normalize() : UP_REF;
     const cap = this._gibs.length;
-    const isLight = kind === 'spark' || kind === 'molten';
+    const isLight = effectiveKind === 'spark' || effectiveKind === 'molten';
 
     for (let i = 0; i < count; i++) {
       const idx = this._gibCursor;
@@ -669,7 +782,7 @@ export class DestroyVfxSystem {
       g.active = true;
       g.age = 0;
       g.life = isLight ? 0.45 + Math.random() * 0.55 : 1.6 + Math.random() * 2.2;
-      g.gravityScale = kind === 'spark' ? 0.35 : kind === 'molten' ? 0.75 : 1.0;
+      g.gravityScale = effectiveKind === 'spark' ? 0.35 : effectiveKind === 'molten' ? 0.75 : 1.0;
       g.glow = isLight;
 
       g.pos.set(
@@ -687,13 +800,13 @@ export class DestroyVfxSystem {
       g.rot.set(Math.random() * Math.PI, Math.random() * Math.PI, Math.random() * Math.PI);
       g.angVel.set((Math.random() - 0.5) * 14, (Math.random() - 0.5) * 14, (Math.random() - 0.5) * 14);
 
-      const base = kind === 'spark' ? 0.28 + Math.random() * 0.28 : 0.6 + Math.random() * 0.95;
+      const base = effectiveKind === 'spark' ? 0.28 + Math.random() * 0.28 : 0.6 + Math.random() * 0.95;
       g.baseScale = base;
-      if (kind === 'wood') {
+      if (effectiveKind === 'wood') {
         g.scaleVec.set(base * 0.45, base * 1.9, base * 0.32);
-      } else if (kind === 'bone') {
+      } else if (effectiveKind === 'bone') {
         g.scaleVec.set(base * 0.35, base * 1.65, base * 0.35);
-      } else if (kind === 'metal') {
+      } else if (effectiveKind === 'metal') {
         g.scaleVec.set(base * 1.3, base * 0.35, base * 0.95);
       } else {
         g.scaleVec.set(base, base * (0.7 + Math.random() * 0.6), base * (0.7 + Math.random() * 0.6));
@@ -714,7 +827,10 @@ export class DestroyVfxSystem {
     if (!worldPos || this._caps.decals <= 0) return null;
     if (this._goreMode === 'off' && (kind === 'blood' || kind === 'pool')) return null;
 
-    const n = (worldNormal ? _tmpV2.copy(worldNormal) : UP_REF.clone()).normalize();
+    _tmpV2.copy(worldNormal || UP_REF);
+    if (_tmpV2.lengthSq() < 1e-6) _tmpV2.copy(UP_REF);
+    const n = _tmpV2.normalize();
+
     let texKey = kind;
     let tint = color;
     if (kind === 'blood' || kind === 'pool') {
@@ -742,22 +858,17 @@ export class DestroyVfxSystem {
       side: THREE.DoubleSide,
     });
 
-    const pos = new THREE.Vector3().copy(worldPos);
+    _tmpDecalPos.copy(worldPos);
     let geom = null;
     let usedDecalGeo = false;
 
-    if (
-      targetMesh &&
-      targetMesh.isMesh &&
-      targetMesh.geometry?.attributes?.position?.count > 0 &&
-      targetMesh.geometry.attributes.position.count <= 4500
-    ) {
+    if (this._canUseDecalGeometry(targetMesh)) {
       try {
         _tmpQuat.setFromUnitVectors(FWD_REF, n);
         _tmpEuler.setFromQuaternion(_tmpQuat);
         _tmpEuler.z += Math.random() * Math.PI * 2;
-        const sizeVec = new THREE.Vector3(scale, scale, Math.max(0.35, scale * 0.7));
-        const proj = new DecalGeometry(targetMesh, pos, _tmpEuler, sizeVec);
+        _tmpDecalSize.set(scale, scale, Math.max(0.35, scale * 0.7));
+        const proj = new DecalGeometry(targetMesh, _tmpDecalPos, _tmpEuler, _tmpDecalSize);
         if (proj.attributes?.position?.count >= 3) {
           geom = proj;
           usedDecalGeo = true;
@@ -774,7 +885,7 @@ export class DestroyVfxSystem {
     mesh.renderOrder = 2;
 
     if (!usedDecalGeo) {
-      mesh.position.copy(pos).addScaledVector(n, 0.025 + Math.random() * 0.015);
+      mesh.position.copy(_tmpDecalPos).addScaledVector(n, 0.025 + Math.random() * 0.015);
       _tmpQuat.setFromUnitVectors(FWD_REF, n);
       mesh.quaternion.copy(_tmpQuat);
       mesh.rotateZ(Math.random() * Math.PI * 2);
@@ -830,8 +941,14 @@ export class DestroyVfxSystem {
    * Fireball + shockwave ring + rising smoke puffs (or towering mushroom cloud for nuke).
    */
   spawnExplosion(pos, normal, { radius = 5, color = 0xff6a1a, smoke = true, shockwave = true, isNuke = false } = {}) {
-    if (!pos) return;
-    const n = (normal ? _tmpV2.copy(normal).clone() : this._gravityAt(pos, _tmpV2).clone().negate()).normalize();
+    if (!pos || this._caps.explosions <= 0) return;
+    if (normal) {
+      _tmpV4.copy(normal);
+      if (_tmpV4.lengthSq() < 1e-6) _tmpV4.copy(UP_REF);
+    } else {
+      this._gravityAt(pos, _tmpV4).negate();
+    }
+    const n = _tmpV4.normalize();
     const r = Math.max(0.8, radius);
 
     // Core fireball
@@ -920,13 +1037,7 @@ export class DestroyVfxSystem {
       life: isNuke ? 2.6 : 0.72 + Math.min(0.6, r * 0.045),
       isNuke,
     });
-    this._trimList(this._explosions, this._caps.explosions, (it) => {
-      this._removeAndDispose(it.core);
-      this._removeAndDispose(it.shell);
-      this._removeAndDispose(it.ring);
-      this._removeAndDispose(it.mushroomStem);
-      this._removeAndDispose(it.mushroomCap);
-    });
+    this._trimList(this._explosions, this._caps.explosions, (it) => this._disposeExplosion(it));
 
     if (smoke) {
       const puffs = isNuke ? 10 : Math.min(6, Math.max(2, Math.round(r * 0.7)));
@@ -952,7 +1063,7 @@ export class DestroyVfxSystem {
    * Fast luminous projectile tracer line segment (uses thin cylinder for WebGPU consistency).
    */
   spawnTracer(from, to, { color = 0xffdf7a, width = 0.04, life = 0.09 } = {}) {
-    if (!from || !to) return;
+    if (!from || !to || this._caps.tracers <= 0) return;
     _tmpV1.subVectors(to, from);
     const len = _tmpV1.length();
     if (len < 0.05) return;
@@ -980,16 +1091,16 @@ export class DestroyVfxSystem {
    * Core + additive glow beam cylinder (Railgun, Plasma, Orbital Ion-Beam).
    */
   spawnBeam(from, to, { color = 0x4ef6ff, radius = 0.14, life = 0.25 } = {}) {
-    if (!from || !to) return;
+    if (!from || !to || this._caps.beams <= 0) return;
     _tmpV1.subVectors(to, from);
     const len = _tmpV1.length();
     if (len < 0.05) return;
-    const mid = new THREE.Vector3().copy(from).addScaledVector(_tmpV1, 0.5);
+    _tmpMid.copy(from).addScaledVector(_tmpV1, 0.5);
     const dir = _tmpV1.normalize();
     _tmpQuat.setFromUnitVectors(UP_REF, dir);
 
     const group = new THREE.Group();
-    group.position.copy(mid);
+    group.position.copy(_tmpMid);
     group.quaternion.copy(_tmpQuat);
 
     const coreMat = new THREE.MeshBasicMaterial({
@@ -1032,7 +1143,7 @@ export class DestroyVfxSystem {
    * Invokes `onTick(center, radius, dt)` each frame and `onImplode(center, radius)` on collapse.
    */
   spawnSingularity(pos, { radius = 14, duration = 3.2, onTick = null, onImplode = null } = {}) {
-    if (!pos) return null;
+    if (!pos || this._caps.singularities <= 0) return null;
     const group = new THREE.Group();
     group.position.copy(pos);
 
@@ -1079,6 +1190,7 @@ export class DestroyVfxSystem {
       onImplode: typeof onImplode === 'function' ? onImplode : null,
     };
     this._singularities.push(entry);
+    this._trimList(this._singularities, this._caps.singularities, (it) => this._removeAndDispose(it.group));
     return entry;
   }
 
@@ -1087,7 +1199,13 @@ export class DestroyVfxSystem {
    */
   spawnFireCluster(pos, normal, { radius = 2.5, duration = 5 } = {}) {
     if (!pos || this._caps.fires <= 0) return;
-    const n = (normal ? _tmpV2.copy(normal).clone() : this._gravityAt(pos, _tmpV2).clone().negate()).normalize();
+    if (normal) {
+      _tmpV4.copy(normal);
+      if (_tmpV4.lengthSq() < 1e-6) _tmpV4.copy(UP_REF);
+    } else {
+      this._gravityAt(pos, _tmpV4).negate();
+    }
+    const n = _tmpV4.normalize();
     const group = new THREE.Group();
     group.position.copy(pos);
     _tmpQuat.setFromUnitVectors(UP_REF, n);
@@ -1196,11 +1314,7 @@ export class DestroyVfxSystem {
       ex.age += step;
       const t = ex.age / ex.life;
       if (t >= 1) {
-        this._removeAndDispose(ex.core);
-        this._removeAndDispose(ex.shell);
-        this._removeAndDispose(ex.ring);
-        this._removeAndDispose(ex.mushroomStem);
-        this._removeAndDispose(ex.mushroomCap);
+        this._disposeExplosion(ex);
         this._explosions.splice(i, 1);
         continue;
       }
@@ -1373,13 +1487,7 @@ export class DestroyVfxSystem {
     for (const d of this._decals) this._disposeDecal(d);
     this._decals.length = 0;
 
-    for (const ex of this._explosions) {
-      this._removeAndDispose(ex.core);
-      this._removeAndDispose(ex.shell);
-      this._removeAndDispose(ex.ring);
-      this._removeAndDispose(ex.mushroomStem);
-      this._removeAndDispose(ex.mushroomCap);
-    }
+    for (const ex of this._explosions) this._disposeExplosion(ex);
     this._explosions.length = 0;
 
     for (const s of this._smoke) this._removeAndDispose(s.mesh);
@@ -1405,11 +1513,17 @@ export class DestroyVfxSystem {
       this._gibMesh.material.dispose();
       this._gibMesh = null;
     }
-    for (const geom of Object.values(this._geoms)) {
+    this._gibs.length = 0;
+    for (const key of Object.keys(this._geoms)) {
+      const geom = this._geoms[key];
       if (geom && typeof geom.dispose === 'function') geom.dispose();
+      this._geoms[key] = null;
     }
-    for (const tex of Object.values(this._textures)) {
+    this._sharedGeomSet.clear();
+    for (const key of Object.keys(this._textures)) {
+      const tex = this._textures[key];
       if (tex && typeof tex.dispose === 'function') tex.dispose();
+      this._textures[key] = null;
     }
     if (this.root.parent) this.root.parent.remove(this.root);
   }

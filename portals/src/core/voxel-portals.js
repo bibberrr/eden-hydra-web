@@ -231,6 +231,7 @@ export class VoxelPortalsManager {
     this._shatteredCount = 0;
     this._shatteredMeshes = [];
     this._hiddenMeshes = this._shatteredMeshes;
+    this._shatteredMeshSet = new Set();
     this._customStamp = null;
 
     // Scratch math objects
@@ -333,6 +334,7 @@ export class VoxelPortalsManager {
       this.storage.clearHistory();
       this._shatteredMeshes = [];
       this._hiddenMeshes = this._shatteredMeshes;
+      this._shatteredMeshSet.clear();
       this._hasLastPlayerPos = false;
     }
 
@@ -807,17 +809,34 @@ export class VoxelPortalsManager {
 
   _restoreShatteredMeshes() {
     let restored = 0;
+    const seen = new Set();
+    const activeBvh = this.engine?.fpsRig?.getBvh?.() || null;
     for (const rec of this._shatteredMeshes) {
-      if (rec?.bvh && rec.meshId >= 0 && rec.bvh.meshTable?.[rec.meshId]) {
-        rec.bvh.meshTable[rec.meshId].hidden = false;
+      const mesh = rec?.mesh;
+      if (!mesh || seen.has(mesh)) continue;
+      seen.add(mesh);
+
+      const bvh = rec.bvh || activeBvh;
+      if (bvh?.meshTable) {
+        const idx = Number.isInteger(rec.meshId) ? rec.meshId : -1;
+        if (idx >= 0 && bvh.meshTable[idx]?.mesh === mesh) {
+          bvh.meshTable[idx].hidden = false;
+        } else {
+          for (let i = 0; i < bvh.meshTable.length; i++) {
+            if (bvh.meshTable[i]?.mesh === mesh) {
+              bvh.meshTable[i].hidden = false;
+              break;
+            }
+          }
+        }
       }
-      if (rec?.mesh) {
-        rec.mesh.visible = rec.wasVisible !== undefined ? !!rec.wasVisible : true;
-        restored++;
-      }
+      mesh.visible = rec.wasVisible !== undefined ? !!rec.wasVisible : true;
+      restored++;
     }
-    this._shatteredMeshes = [];
+    this._shatteredMeshes.length = 0;
     this._hiddenMeshes = this._shatteredMeshes;
+    this._shatteredMeshSet.clear();
+    this._shatteredCount = 0;
     return restored;
   }
 
@@ -1285,12 +1304,26 @@ export class VoxelPortalsManager {
       }
 
       if (canHideWhole) {
-        const wasVisible = mesh.visible;
-        if (hit.bvh && Number.isInteger(hit.meshId) && hit.meshId >= 0) {
-          hit.bvh.hideMesh(hit.meshId);
+        if (!this._shatteredMeshSet.has(mesh)) {
+          const wasVisible = mesh.visible;
+          const bvh = hit.bvh || this.engine?.fpsRig?.getBvh?.() || null;
+          let resolvedId = Number.isInteger(hit.meshId) ? hit.meshId : -1;
+          if (bvh?.meshTable) {
+            if (resolvedId < 0 || bvh.meshTable[resolvedId]?.mesh !== mesh) {
+              resolvedId = -1;
+              for (let mi = 0; mi < bvh.meshTable.length; mi++) {
+                if (bvh.meshTable[mi]?.mesh === mesh) {
+                  resolvedId = mi;
+                  break;
+                }
+              }
+            }
+            if (resolvedId >= 0) bvh.hideMesh(resolvedId);
+          }
+          mesh.visible = false;
+          this._shatteredMeshSet.add(mesh);
+          this._shatteredMeshes.push({ mesh, bvh, meshId: resolvedId, wasVisible });
         }
-        mesh.visible = false;
-        this._shatteredMeshes.push({ mesh, bvh: hit.bvh || null, meshId: hit.meshId ?? -1, wasVisible });
       }
 
       this._shatteredCount++;

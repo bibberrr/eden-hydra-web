@@ -405,7 +405,7 @@ export function createSurfaceInstancedMaterial(baseOpts = {}, uniforms = {}) {
 
     // Subsurface sunlight translucency through leafy canopies
     If(uFastPath.lessThan(0.5).and(vEcoCanopy.greaterThan(0.32)).and(dayMask.greaterThan(0.01)), () => {
-      const backLit = pow(clamp(dot(eView, sDir.negate()), float(0.0), float(1.0)), float(2.8));
+      const backLit = pow(clamp(dot(eView, sDir.negate()), float(0.0001), float(1.0)), float(2.8));
       const topRim = smoothstep(float(0.45), float(1.15), vEcoLocalY);
       outEmissive.addAssign(
         diffuseColor.rgb
@@ -791,7 +791,7 @@ export function createGroundCarpetMaterial(baseOpts = {}, uniforms = {}) {
 
     If(uFastPath.lessThan(0.5).and(gDay.greaterThan(0.01)), () => {
       const gv = normalize(cameraPosition.sub(vGrassWorldPos));
-      const sss = pow(clamp(dot(gv, gs.negate()), float(0.0), float(1.0)), float(2.5));
+      const sss = pow(clamp(dot(gv, gs.negate()), float(0.0001), float(1.0)), float(2.5));
       outEm.addAssign(
         diffuseColor.rgb
           .mul(vec3(1.22, 1.14, 0.56))
@@ -913,7 +913,7 @@ export function createPortalGunFluidMaterial(uniforms = {}) {
         ),
       )
       .mul(step(float(0.45), rnd));
-    const fres = pow(float(1.0).sub(abs(vNorm.z)).max(0.0), float(1.8));
+    const fres = pow(float(1.0).sub(abs(vNorm.z)).max(0.0001), float(1.8));
     const baseCol = mix(
       uFluidCol.mul(0.62),
       uFluidBright,
@@ -1181,8 +1181,8 @@ export function createVoxelSurfaceMaterial(translucent = false, hydraTex = null)
     const ndl = max(float(0.0), dot(N, L));
     const wrap = max(float(0.0), dot(N, L).mul(0.55).add(0.45));
     const H = normalize(L.add(V));
-    const spec = pow(max(float(0.0), dot(N, H)), float(28.0));
-    const fres = pow(float(1.0).sub(max(float(0.0), dot(N, V))), float(3.2));
+    const spec = pow(max(float(0.0001), dot(N, H)), float(28.0));
+    const fres = pow(max(float(0.0001), float(1.0).sub(max(float(0.0), dot(N, V)))), float(3.2));
 
     // Micro-voxel bevel edge crispness along greedy tiled UV
     const f = fract(vUv);
@@ -1434,8 +1434,8 @@ export function createVoxelDdaMaterial(uniforms = {}, tex3d = null, dummyHydraTe
 
     const ndl = max(float(0.0), dot(N, L)).mul(shadow);
     const H = normalize(L.add(V));
-    const spec = pow(max(float(0.0), dot(N, H)), float(32.0)).mul(shadow);
-    const fres = pow(float(1.0).sub(max(float(0.0), dot(N, V))), float(3.0));
+    const spec = pow(max(float(0.0001), dot(N, H)), float(32.0)).mul(shadow);
+    const fres = pow(max(float(0.0001), float(1.0).sub(max(float(0.0), dot(N, V)))), float(3.0));
 
     const col = base
       .mul(ao)

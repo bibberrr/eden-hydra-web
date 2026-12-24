@@ -31,11 +31,25 @@ body.genesis-mode-active #vj-dock {
   display: none !important;
 }
 
+/* Shift #toast-stack clear of the 340px right-side Genesis drawer (desktop) and above .genesis-quickbar */
+body.eden-genesis-mode #toast-stack {
+  top: auto !important;
+  bottom: max(76px, calc(env(safe-area-inset-bottom, 0px) + 72px)) !important;
+  right: calc(max(14px, env(safe-area-inset-right, 0px)) + 378px) !important;
+  max-width: min(390px, calc(100vw - 416px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px))) !important;
+  z-index: 750 !important;
+}
+
+/* Keep right-edge Studio hotbar clear of the open Genesis drawer on desktop */
+body.eden-genesis-mode:not(.fps-explorer-mode) #fps-hotbar {
+  right: calc(max(14px, env(safe-area-inset-right, 0px)) + 356px);
+}
+
 /* Toggle Pill (top-right / collapsible anchor cleanly below #top-bar) */
 .genesis-toggle-pill {
   position: fixed;
-  top: max(54px, calc(env(safe-area-inset-top) + 52px));
-  right: max(14px, env(safe-area-inset-right));
+  top: max(54px, calc(env(safe-area-inset-top, 0px) + 52px));
+  right: max(14px, env(safe-area-inset-right, 0px));
   z-index: 640;
   display: inline-flex;
   align-items: center;
@@ -91,9 +105,9 @@ body.genesis-mode-active #vj-dock {
 /* Main Side Drawer (Desktop: 340px right-side glass panel) */
 .genesis-panel {
   position: fixed;
-  top: max(96px, calc(env(safe-area-inset-top) + 94px));
-  right: max(14px, env(safe-area-inset-right));
-  bottom: max(68px, calc(env(safe-area-inset-bottom) + 64px));
+  top: max(96px, calc(env(safe-area-inset-top, 0px) + 94px));
+  right: max(14px, env(safe-area-inset-right, 0px));
+  bottom: max(68px, calc(env(safe-area-inset-bottom, 0px) + 64px));
   width: 340px;
   max-width: calc(100vw - 28px);
   z-index: 650;
@@ -783,13 +797,13 @@ body.genesis-mode-active #vj-dock {
 .genesis-quickbar {
   position: fixed;
   left: 50%;
-  bottom: max(14px, env(safe-area-inset-bottom));
+  bottom: max(14px, env(safe-area-inset-bottom, 0px));
   transform: translateX(-50%);
   z-index: 645;
   display: flex;
   align-items: center;
   gap: 4px;
-  max-width: calc(100vw - 24px);
+  max-width: calc(100vw - 24px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
   padding: 6px;
   border-radius: 999px;
   border: 1px solid var(--gen-border-mid);
@@ -839,25 +853,26 @@ body.genesis-mode-active #vj-dock {
   font-size: 13px;
 }
 
-/* Floating Return-to-Genesis Pill (shown only while in FPS dive) */
+/* Floating Return-to-Genesis Pill (shown only while in FPS dive, top-right clear of #fps-game-hud) */
 .genesis-return-pill {
   position: fixed;
-  top: max(14px, env(safe-area-inset-top));
-  left: 50%;
-  transform: translateX(-50%);
+  top: max(14px, env(safe-area-inset-top, 0px));
+  right: max(14px, env(safe-area-inset-right, 0px));
+  left: auto;
+  transform: none;
   z-index: 720;
   display: inline-flex;
   align-items: center;
   gap: 8px;
   min-height: 40px;
-  padding: 0 18px;
+  padding: 0 16px;
   border-radius: 999px;
   border: 1px solid var(--gen-accent);
   background: var(--gen-bg-strong);
   backdrop-filter: blur(18px) saturate(145%);
   -webkit-backdrop-filter: blur(18px) saturate(145%);
   color: var(--gen-text);
-  font: 700 12px/1 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font: 700 11.5px/1 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   letter-spacing: 0.06em;
   text-transform: uppercase;
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55), 0 0 18px rgba(56, 217, 192, 0.24);
@@ -866,7 +881,7 @@ body.genesis-mode-active #vj-dock {
 }
 
 .genesis-return-pill:hover {
-  transform: translateX(-50%) translateY(-1px);
+  transform: translateY(-1px);
   background: rgba(56, 217, 192, 0.22);
 }
 
@@ -898,15 +913,31 @@ body.genesis-mode-active #vj-dock {
 
 /* Mobile Bottom Sheet (<= 860px) */
 @media (max-width: 860px) {
+  body.eden-genesis-mode #toast-stack {
+    top: max(108px, calc(env(safe-area-inset-top, 0px) + 104px)) !important;
+    bottom: auto !important;
+    left: max(12px, env(safe-area-inset-left, 0px)) !important;
+    right: max(12px, env(safe-area-inset-right, 0px)) !important;
+    max-width: none !important;
+  }
+
+  .genesis-return-pill {
+    top: max(56px, calc(env(safe-area-inset-top, 0px) + 52px));
+    right: max(10px, env(safe-area-inset-right, 0px));
+    min-height: 44px;
+    padding: 0 14px;
+    font-size: 11px;
+  }
+
   .genesis-panel {
     top: auto;
-    left: max(8px, env(safe-area-inset-left));
-    right: max(8px, env(safe-area-inset-right));
-    bottom: max(68px, calc(env(safe-area-inset-bottom) + 64px));
+    left: max(8px, env(safe-area-inset-left, 0px));
+    right: max(8px, env(safe-area-inset-right, 0px));
+    bottom: max(68px, calc(env(safe-area-inset-bottom, 0px) + 64px));
     width: auto;
     max-width: none;
     height: min(62dvh, 520px);
-    max-height: calc(100dvh - 110px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    max-height: calc(100dvh - 110px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
     border-radius: 18px;
   }
 
@@ -959,9 +990,9 @@ body.genesis-mode-active #vj-dock {
   }
 
   .genesis-quickbar {
-    bottom: max(10px, env(safe-area-inset-bottom));
-    left: max(8px, env(safe-area-inset-left));
-    right: max(8px, env(safe-area-inset-right));
+    bottom: max(10px, env(safe-area-inset-bottom, 0px));
+    left: max(8px, env(safe-area-inset-left, 0px));
+    right: max(8px, env(safe-area-inset-right, 0px));
     transform: none;
     max-width: none;
     border-radius: 14px;
@@ -979,6 +1010,52 @@ body.genesis-mode-active #vj-dock {
   .genesis-crack-btn,
   .genesis-restore-btn {
     min-height: 44px;
+  }
+}
+
+/* Landscape Phone (e.g. 844x390): keep Genesis panel as a sleek right-side drawer so planet stays visible */
+@media (max-height: 520px) and (orientation: landscape) {
+  .genesis-panel {
+    top: max(92px, calc(env(safe-area-inset-top, 0px) + 88px));
+    right: max(10px, env(safe-area-inset-right, 0px));
+    bottom: max(58px, calc(env(safe-area-inset-bottom, 0px) + 54px));
+    left: auto;
+    width: min(320px, 44vw);
+    max-width: calc(100vw - 20px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
+    height: auto;
+    max-height: none;
+    border-radius: 14px;
+  }
+
+  .genesis-panel.is-closed {
+    transform: translateX(calc(100% + 28px));
+  }
+
+  .genesis-sheet-handle {
+    display: none;
+  }
+
+  body.eden-genesis-mode #toast-stack {
+    top: auto !important;
+    bottom: max(62px, calc(env(safe-area-inset-bottom, 0px) + 58px)) !important;
+    left: auto !important;
+    right: calc(max(10px, env(safe-area-inset-right, 0px)) + min(320px, 44vw) + 12px) !important;
+    max-width: min(360px, calc(100vw - min(320px, 44vw) - 36px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px))) !important;
+  }
+
+  .genesis-quickbar {
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+    bottom: max(6px, env(safe-area-inset-bottom, 0px));
+    max-width: calc(100vw - 20px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
+    border-radius: 999px;
+    padding: 3px 5px;
+  }
+
+  .genesis-power-chip {
+    min-height: 36px;
+    padding: 0 10px;
   }
 }
 

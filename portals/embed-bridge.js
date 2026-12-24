@@ -183,6 +183,10 @@ let _cachedHydraCanvas = null;
 let _destroy = null;
 let _arsenalHoldPrimary = !1;
 let _arsenalHoldAlt = !1;
+const stopArsenalHold = () => {
+  _arsenalHoldPrimary = !1;
+  _arsenalHoldAlt = !1;
+};
 const J = (e) => {
     if (!t) return;
     if (_destroy?.isArsenalMode?.() && (e.button === 0 || e.button === 2)) {
@@ -191,7 +195,10 @@ const J = (e) => {
         const isAlt = e.button === 2;
         if (isAlt) _arsenalHoldAlt = !0;
         else _arsenalHoldPrimary = !0;
-        _destroy.fireWeapon(null, { alt: isAlt });
+        const res = _destroy.fireWeapon(null, { alt: isAlt });
+        if (res?.fired) {
+          try { t?.exosuitRig?.triggerArsenalFire?.(res.index, isAlt); } catch {}
+        }
         return;
       }
       if (e.button === 0) {
@@ -313,8 +320,11 @@ const U = (e) => {
       (r || o) && t.addLookDelta(-r * I, -o * I * ySign));
   },
   B = (e) => {
-    if (e.button === 0) _arsenalHoldPrimary = !1;
-    if (e.button === 2) _arsenalHoldAlt = !1;
+    if (e.type === "pointercancel") stopArsenalHold();
+    else {
+      if (e.button === 0) _arsenalHoldPrimary = !1;
+      if (e.button === 2) _arsenalHoldAlt = !1;
+    }
     if (_rmbGrapple && (e.button === 2 || e.button === 1)) {
       _rmbGrapple = !1;
       t?.releaseGrapple?.(!0);
@@ -584,10 +594,15 @@ const U = (e) => {
     r && ((t.flyKeys[r] = !1), r === "crouch" && (t.flyKeys.down = !1));
   },
   re = () => {
-    _arsenalHoldPrimary = !1;
-    _arsenalHoldAlt = !1;
+    stopArsenalHold();
     if (((V = !1), (A = -1), !!t))
       for (const e of Object.keys(t.flyKeys)) t.flyKeys[e] = !1;
+  },
+  onVisChange = () => {
+    if (document.hidden) re();
+  },
+  onPtrLockChange = () => {
+    if (document.pointerLockElement !== m) stopArsenalHold();
   };
 (m.addEventListener("pointerdown", J),
   m.addEventListener("pointermove", U),
@@ -598,7 +613,9 @@ const U = (e) => {
   m.addEventListener("wheel", Z, { passive: !1 }),
   window.addEventListener("keydown", ee),
   window.addEventListener("keyup", te),
-  window.addEventListener("blur", re));
+  window.addEventListener("blur", re),
+  document.addEventListener("visibilitychange", onVisChange),
+  document.addEventListener("pointerlockchange", onPtrLockChange));
 function ne(e) {
   const r = String(e || "auto").toLowerCase();
   return r === "med"
@@ -863,7 +880,12 @@ const l = {
               if (_destroy) {
                 if (_destroy.isArsenalMode() && (_arsenalHoldPrimary || _arsenalHoldAlt)) {
                   const curW = _destroy.getArsenalWeapon();
-                  if (curW?.hold) _destroy.fireWeapon(curW.id, { alt: _arsenalHoldAlt });
+                  if (curW?.hold) {
+                    const res = _destroy.fireWeapon(curW.id, { alt: _arsenalHoldAlt });
+                    if (res?.fired) {
+                      try { t?.exosuitRig?.triggerArsenalFire?.(res.index, _arsenalHoldAlt); } catch {}
+                    }
+                  }
                 }
                 _destroy.update(w);
               }
@@ -976,6 +998,7 @@ const l = {
             (s?.setHydraCanvas?.(_cachedHydraCanvas),
             t?.setHydraCanvas?.(_cachedHydraCanvas)),
           (t.events.world = (i) => {
+            stopArsenalHold();
             _destroy?.onWorldChange?.(i?.scene || null);
             F && f && f.world(i);
             const n = S.edenFrequency || "rare",
@@ -1041,6 +1064,7 @@ const l = {
   },
   setActive(e) {
     const r = !!e;
+    if (!r) stopArsenalHold();
     ((X = r),
       t?.setActive(r),
       r
@@ -1066,6 +1090,8 @@ const l = {
       window.removeEventListener("keydown", ee),
       window.removeEventListener("keyup", te),
       window.removeEventListener("blur", re),
+      document.removeEventListener("visibilitychange", onVisChange),
+      document.removeEventListener("pointerlockchange", onPtrLockChange),
       (F = !1),
       (C = !1),
       f)
@@ -1105,12 +1131,12 @@ const l = {
       } catch {}
       _destroy = null;
     }
-    _arsenalHoldPrimary = !1;
-    _arsenalHoldAlt = !1;
+    stopArsenalHold();
     ((v = !1), t && (t.dispose(), (t = null)), (L = null));
   },
   async jumpToWorld(e, r) {
     if (!t) return !1;
+    stopArsenalHold();
     const ok = await t.jumpToWorld(e, r);
     if (ok) _destroy?.onWorldChange?.(t.cur?.scene || null);
     return ok;
@@ -1486,6 +1512,7 @@ const l = {
     return !0;
   },
   enterEdenWorld() {
+    stopArsenalHold();
     if (s?.getState()?.presenting) return s.enterEdenWorld();
     if (!t || !p) return !1;
     ((v = !0),
@@ -1505,6 +1532,7 @@ const l = {
     return !0;
   },
   exitEdenWorld() {
+    stopArsenalHold();
     if (s?.getState()?.presenting) return s.exitEdenWorld();
     if (!v) return !1;
     ((v = !1), y?.triggerWarp(0.95, !1));
@@ -1716,22 +1744,34 @@ const l = {
   },
   setArsenalMode(bool) {
     const on = !!bool;
-    if (!on) {
-      _arsenalHoldPrimary = !1;
-      _arsenalHoldAlt = !1;
-    }
+    if (!on) stopArsenalHold();
     const res = _destroy ? _destroy.setArsenalMode(on) : !1;
+    try {
+      t?.exosuitRig?.setArsenalMode?.(res);
+      if (res && _destroy) {
+        const w = _destroy.getArsenalWeapon();
+        if (w) t?.exosuitRig?.setArsenalWeapon?.(w.index);
+      }
+    } catch {}
     try { l.onWorldChange?.(P()); } catch {}
     return res;
   },
   setArsenalWeapon(indexOrId) {
-    return _destroy ? _destroy.setArsenalWeapon(indexOrId) : null;
+    const w = _destroy ? _destroy.setArsenalWeapon(indexOrId) : null;
+    if (w) {
+      try { t?.exosuitRig?.setArsenalWeapon?.(w.index); } catch {}
+    }
+    return w;
   },
   setGoreMode(mode) {
     return _destroy ? _destroy.setGoreMode(mode) : "brutal";
   },
   fireArsenalWeapon(weaponId, opts) {
-    return _destroy ? _destroy.fireWeapon(weaponId, opts) : { fired: !1, reason: "not-ready" };
+    const res = _destroy ? _destroy.fireWeapon(weaponId, opts) : { fired: !1, reason: "not-ready" };
+    if (res?.fired) {
+      try { t?.exosuitRig?.triggerArsenalFire?.(res.index, !!res.alt); } catch {}
+    }
+    return res;
   },
   populateTargets(count = 20) {
     return _destroy ? _destroy.populateTargets(count) : 0;

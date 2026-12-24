@@ -119,6 +119,12 @@ export class MobileTouchFpsHud {
     this._portalsBar = null;
     this._portalsRailFpsBtn = null;
     this._coarseMq = null;
+
+    // Cached sync state to skip redundant DOM writes
+    this._lastBarShown = null;
+    this._lastWithTouch = null;
+    this._lastFreeFly = null;
+    this._lastLocMode = null;
   }
 
   _emptyKeys() {
@@ -188,11 +194,12 @@ export class MobileTouchFpsHud {
       // ignore unsupported addEventListener on MediaQueryList
     }
 
-    // Light periodic label sync for Rail/FPS toggle only while Portals bar is active
+    // Light periodic label sync for Rail/FPS toggle only while tab is visible and Portals bar/touch HUD is active
     this._syncTimerId = window.setInterval(() => {
-      if (this._isPortals || this._isPortalsModeFn) {
-        this._syncPortalsBarState();
-      }
+      if (!this._mounted || document.hidden) return;
+      const isPortals = this._resolveIsPortals();
+      if (!isPortals && !this._visible && this._lastBarShown === false) return;
+      this._syncPortalsBarState();
     }, 500);
 
     this._syncDom();
@@ -203,9 +210,7 @@ export class MobileTouchFpsHud {
     if (!this._mounted) return;
     this._mounted = false;
 
-    this._stopAllHolds();
-    this._resetJoystick();
-    this._lookPointerId = null;
+    this._clearStuckInputs();
     this._clearAllTargetsFlyKeys();
 
     if (this._syncTimerId !== null) {
@@ -232,6 +237,10 @@ export class MobileTouchFpsHud {
     this._portalsBar = null;
     this._portalsRailFpsBtn = null;
     this._coarseMq = null;
+    this._lastBarShown = null;
+    this._lastWithTouch = null;
+    this._lastFreeFly = null;
+    this._lastLocMode = null;
   }
 
   setMode({ visible, isPortals } = {}) {
@@ -245,8 +254,7 @@ export class MobileTouchFpsHud {
     }
     if (prevPortals !== this._isPortals || (prevVisible && !this._visible)) {
       // Prevent stuck movement keys or auto-fire when hopping worlds or hiding HUD
-      this._stopAllHolds();
-      this._resetJoystick();
+      this._clearStuckInputs();
       this._clearAllTargetsFlyKeys();
     }
     this._syncDom();
@@ -254,7 +262,12 @@ export class MobileTouchFpsHud {
 
   setArsenalActive(active) {
     const next = !!active;
+    const changed = this._arsenalActive !== next;
     this._arsenalActive = next;
+    if (changed) {
+      // Ensure hold-to-fire ACT/ALT captures & firing state always release cleanly on loadout switch
+      this._stopAllHolds();
+    }
     this._touchRoot?.classList.toggle('is-arsenal-active', next);
     if (this._arsenalBtn) {
       this._arsenalBtn.classList.toggle('is-active', next);
@@ -585,26 +598,24 @@ export class MobileTouchFpsHud {
       );
     });
 
-    // Clear stuck keys and holds when tab loses focus or becomes hidden
-    window.addEventListener(
-      'blur',
-      () => {
-        this._stopAllHolds();
-        this._resetJoystick();
-        this._lookPointerId = null;
-        this._lookZone?.classList.remove('is-looking');
-      },
+    // Prevent long-press context menus from swallowing pointerup during hold-to-fire on mobile
+    this._touchRoot?.addEventListener(
+      'contextmenu',
+      (ev) => ev.preventDefault(),
       { signal },
     );
+
+    // Clear stuck keys, captures, and holds when tab loses focus, hides, or unloads
+    window.addEventListener('blur', () => this._clearStuckInputs(), { signal });
+    window.addEventListener('pagehide', () => this._clearStuckInputs(), { signal });
 
     document.addEventListener(
       'visibilitychange',
       () => {
         if (document.hidden) {
-          this._stopAllHolds();
-          this._resetJoystick();
-          this._lookPointerId = null;
-          this._lookZone?.classList.remove('is-looking');
+          this._clearStuckInputs();
+        } else if (this._mounted) {
+          this._syncPortalsBarState();
         }
       },
       { signal },
@@ -652,14 +663,44 @@ export class MobileTouchFpsHud {
   }
 
   _resetJoystick() {
+    const pid = this._joyPointerId;
     this._joyPointerId = null;
     this._joySprinting = false;
     this._joyKeys = this._emptyKeys();
     this._joyBase?.classList.remove('is-active', 'is-sprinting');
+    if (pid !== null && this._joyBase?.hasPointerCapture?.(pid)) {
+      try {
+        this._joyBase.releasePointerCapture(pid);
+      } catch {
+        // ignore release errors
+      }
+    }
     if (this._joyThumb) {
       this._joyThumb.style.transform = 'translate3d(0px, 0px, 0)';
     }
     this._clearAllTargetsFlyKeys();
+  }
+
+  _resetLook() {
+    const pid = this._lookPointerId;
+    this._lookPointerId = null;
+    this._lookZone?.classList.remove('is-looking');
+    if (pid !== null && this._lookZone?.hasPointerCapture?.(pid)) {
+      try {
+        this._lookZone.releasePointerCapture(pid);
+      } catch {
+        // ignore release errors
+      }
+    }
+  }
+
+  _clearStuckInputs() {
+    this._stopAllHolds();
+    this._resetJoystick();
+    this._resetLook();
+    this._actionCluster?.querySelectorAll('.m-btn.is-pressed').forEach((btn) => {
+      btn.classList.remove('is-pressed');
+    });
   }
 
   _pushFlyKeys() {
@@ -925,21 +966,35 @@ export class MobileTouchFpsHud {
     if (!this._portalsBar) return;
     const isPortals = this._resolveIsPortals();
     const shouldShowBar = isPortals && !!this.pipeline?.portals;
-    this._portalsBar.classList.toggle('hidden', !shouldShowBar);
-    this._portalsBar.classList.toggle('with-touch-hud', shouldShowBar && this._visible && this._shouldShowTouchControls());
+    const withTouch = shouldShowBar && this._visible && this._shouldShowTouchControls();
+
+    if (shouldShowBar !== this._lastBarShown) {
+      this._lastBarShown = shouldShowBar;
+      this._portalsBar.classList.toggle('hidden', !shouldShowBar);
+    }
+    if (withTouch !== this._lastWithTouch) {
+      this._lastWithTouch = withTouch;
+      this._portalsBar.classList.toggle('with-touch-hud', withTouch);
+    }
 
     if (this._portalsRailFpsBtn) {
       const freeFly = !!this.pipeline?.portals?.state?.freeFly;
-      this._portalsRailFpsBtn.classList.toggle('is-fps', freeFly);
-      const lbl = this._portalsRailFpsBtn.querySelector('.pfb-lbl');
-      if (lbl) lbl.textContent = freeFly ? 'FPS Free-Fly' : 'Rail Tour';
-      this._portalsRailFpsBtn.setAttribute('aria-pressed', String(freeFly));
+      if (freeFly !== this._lastFreeFly) {
+        this._lastFreeFly = freeFly;
+        this._portalsRailFpsBtn.classList.toggle('is-fps', freeFly);
+        const lbl = this._portalsRailFpsBtn.querySelector('.pfb-lbl');
+        if (lbl) lbl.textContent = freeFly ? 'FPS Free-Fly' : 'Rail Tour';
+        this._portalsRailFpsBtn.setAttribute('aria-pressed', String(freeFly));
+      }
     }
 
     if (this._flyBtn) {
       const target = this._getActiveTarget();
       const locMode = target?.getLocomotionMode?.() ?? target?.state?.locomotionMode ?? 'fly';
-      this._flyBtn.classList.toggle('is-active', locMode === 'fly');
+      if (locMode !== this._lastLocMode) {
+        this._lastLocMode = locMode;
+        this._flyBtn.classList.toggle('is-active', locMode === 'fly');
+      }
     }
   }
 

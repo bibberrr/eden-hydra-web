@@ -11,6 +11,8 @@
 
 /* ── Safe-area awareness for notched phones & Dynamic Island ─────────────── */
 #top-bar {
+  min-height: calc(var(--top-bar-h) + var(--safe-top));
+  height: auto;
   padding-top: max(0px, var(--safe-top));
   padding-left: max(8px, var(--safe-left));
   padding-right: max(8px, var(--safe-right));
@@ -480,7 +482,7 @@
   padding: 0 7px;
   font-size: 9.5px;
   border-radius: 12px;
-  background: rgba(7, 12, 20, 0.72);
+  background: rgba(7, 12, 20, 0.82);
 }
 
 .m-btn-q {
@@ -609,19 +611,20 @@
   left: 50%;
   bottom: max(12px, calc(var(--safe-bottom) + 10px));
   transform: translateX(-50%);
-  z-index: 28;
+  z-index: 36;
   display: inline-flex;
   align-items: center;
   gap: 5px;
   max-width: calc(100vw - 16px - var(--safe-left) - var(--safe-right));
   padding: 6px;
   border-radius: 14px;
-  background: rgba(7, 11, 19, 0.92);
+  background: rgba(7, 11, 19, 0.94);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
-  border: 1px solid rgba(56, 217, 192, 0.34);
+  border: 1px solid rgba(56, 217, 192, 0.36);
   box-shadow: 0 12px 34px rgba(0, 0, 0, 0.65);
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
   scrollbar-width: none;
 }
 
@@ -631,11 +634,11 @@
 
 .mct-btn {
   appearance: none;
-  min-height: 40px;
-  padding: 6px 11px;
+  min-height: 44px;
+  padding: 6px 12px;
   border-radius: 9px;
-  border: 1px solid rgba(255, 255, 255, 0.13);
-  background: rgba(255, 255, 255, 0.055);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
   color: var(--text-primary);
   font-size: 11px;
   font-weight: 600;
@@ -732,8 +735,13 @@
   }
 
   .pfb-btn {
-    min-height: 40px;
+    min-height: 44px;
     padding: 6px 13px;
+  }
+
+  .portals-gallery-close {
+    min-width: 44px;
+    min-height: 44px;
   }
 }
 
@@ -810,16 +818,96 @@
   }
 
   .portals-fps-bar {
-    top: max(76px, calc(var(--safe-top) + 74px));
+    top: max(112px, calc(var(--safe-top) + 106px));
     padding: 4px 5px;
-    gap: 3px;
+    gap: 4px;
+  }
+
+  /* Constrain FPS top HUD pill inside narrow portrait screens (390x844) with zero left/right clipping */
+  .fps-game-hud {
+    top: max(8px, calc(var(--safe-top) + 6px));
+    width: calc(100vw - 12px - var(--safe-left) - var(--safe-right));
+    max-width: calc(100vw - 12px - var(--safe-left) - var(--safe-right));
+  }
+
+  .fps-top-pill {
+    width: 100%;
+    max-width: 100%;
+    justify-content: space-between;
+    padding: 4px 8px;
+    gap: 4px;
+    font-size: 9.5px;
+    box-sizing: border-box;
+    overflow: hidden;
+  }
+
+  .fps-top-sep,
+  .fps-top-alt {
+    display: none;
+  }
+
+  .fps-top-heading {
+    min-width: 0;
+    font-size: 9px;
+    letter-spacing: 0.02em;
+    flex: 0 0 auto;
+  }
+
+  .fps-top-place {
+    flex: 1 1 0;
+    min-width: 0;
+    max-width: none;
+    font-size: 9.5px;
+    letter-spacing: 0.02em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    text-align: center;
+  }
+
+  .fps-top-mode {
+    padding: 2px 5px;
+    font-size: 8.5px;
+    letter-spacing: 0.03em;
+    flex: 0 0 auto;
+  }
+
+  .fps-top-fps {
+    padding: 2px 4px;
+    font-size: 8.5px;
+    flex: 0 0 auto;
+  }
+
+  .fps-top-visor {
+    padding: 2px 4px;
+    font-size: 8.5px;
+    flex: 0 0 auto;
+  }
+
+  .fps-top-vr-btn {
+    margin-left: 0;
+    padding: 2px 5px;
+    font-size: 9px;
+    flex: 0 0 auto;
+  }
+
+  .fps-top-icon-btn {
+    padding: 2px 5px;
+    font-size: 10px;
+    flex: 0 0 auto;
+  }
+
+  .fps-top-menu-btn {
+    margin-left: 0;
+    padding: 2px 6px;
+    font-size: 8.5px;
+    flex: 0 0 auto;
   }
 
   .pfb-btn {
-    min-height: 36px;
-    padding: 4px 8px;
-    font-size: 9.5px;
-    gap: 3px;
+    min-height: 44px;
+    padding: 4px 10px;
+    font-size: 10px;
+    gap: 4px;
   }
 
   .mobile-joystick {
@@ -899,8 +987,13 @@
 
   .portals-gallery-search {
     flex: 1 1 auto;
-    min-height: 40px;
+    min-height: 44px;
     font-size: 14px;
+  }
+
+  .portals-gallery-close {
+    min-width: 44px;
+    min-height: 44px;
   }
 
   .portals-gallery-toolbar {
@@ -928,8 +1021,8 @@
   }
 
   .portals-card-play-fps {
-    min-height: 26px;
-    padding: 3px 6px;
+    min-height: 28px;
+    padding: 4px 7px;
     font-size: 9px;
     left: 4px;
     bottom: 4px;
@@ -938,7 +1031,7 @@
   .portals-card-fly {
     right: 4px;
     bottom: 4px;
-    padding: 3px 6px;
+    padding: 4px 7px;
     font-size: 9px;
   }
 
@@ -1044,8 +1137,8 @@
   }
 
   .pfb-btn {
-    min-height: 30px;
-    padding: 3px 8px;
+    min-height: 36px;
+    padding: 3px 9px;
     font-size: 10px;
   }
 
@@ -1055,9 +1148,9 @@
   }
 
   .mct-btn {
-    min-height: 34px;
-    padding: 4px 8px;
-    font-size: 10px;
+    min-height: 40px;
+    padding: 4px 10px;
+    font-size: 10.5px;
   }
 }
 

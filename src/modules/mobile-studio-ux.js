@@ -34,7 +34,11 @@ export class MobileStudioUx {
     this._codeObserver = null;
     this._galleryObserver = null;
     this._thumbObserver = null;
+    this._thumbObserverRoot = null;
+    this._observedImgs = new WeakSet();
+    this._galleryRafId = null;
     this._pulseTimerId = null;
+    this._pulseTargetEl = null;
   }
 
   mount() {
@@ -59,10 +63,17 @@ export class MobileStudioUx {
     if (!this._mounted) return;
     this._mounted = false;
 
+    if (this._galleryRafId !== null) {
+      window.cancelAnimationFrame(this._galleryRafId);
+      this._galleryRafId = null;
+    }
+
     if (this._pulseTimerId !== null) {
       window.clearTimeout(this._pulseTimerId);
       this._pulseTimerId = null;
     }
+    this._pulseTargetEl?.classList.remove('mct-highlight-pulse');
+    this._pulseTargetEl = null;
 
     this._codeObserver?.disconnect();
     this._codeObserver = null;
@@ -70,6 +81,8 @@ export class MobileStudioUx {
     this._galleryObserver = null;
     this._thumbObserver?.disconnect();
     this._thumbObserver = null;
+    this._thumbObserverRoot = null;
+    this._observedImgs = new WeakSet();
 
     this._ac?.abort();
     this._ac = null;
@@ -77,6 +90,8 @@ export class MobileStudioUx {
     this._toolbarEl?.remove();
     this._toolbarEl = null;
     this._langBtn = null;
+    this._codeOverlayEl = null;
+    this._galleryModalEl = null;
     document.body.classList.remove('mobile-code-toolbar-visible');
   }
 
@@ -86,8 +101,11 @@ export class MobileStudioUx {
     this._codeOverlayEl = overlay;
 
     const launcher = document.getElementById('launcher-screen');
-    const launcherOpen =
-      launcher && !launcher.classList.contains('launcher-hidden') && launcher.offsetParent !== null;
+    let launcherOpen = false;
+    if (launcher && !launcher.classList.contains('launcher-hidden') && !launcher.classList.contains('hidden')) {
+      const style = window.getComputedStyle(launcher);
+      launcherOpen = style.display !== 'none' && style.visibility !== 'hidden' && style.opacity !== '0';
+    }
 
     const overlayVisible =
       !!overlay &&
@@ -131,6 +149,26 @@ export class MobileStudioUx {
         { signal },
       );
     });
+
+    // Single delegated click listener avoids accumulating 477+ listeners across gallery re-renders
+    this._galleryModalEl?.addEventListener(
+      'click',
+      (ev) => {
+        const playBtn = ev.target?.closest?.('.portals-card-play-fps');
+        if (!playBtn) return;
+        const card = playBtn.closest('[data-world-id]');
+        const worldId = playBtn.dataset.playWorldId || card?.dataset?.worldId;
+        if (!worldId) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        const worldName =
+          playBtn.dataset.playWorldName ||
+          card?.querySelector?.('.portals-card-name')?.textContent?.trim() ||
+          worldId;
+        void this._playWorldInFps(worldId, worldName);
+      },
+      { signal },
+    );
 
     window.addEventListener('resize', () => this.syncVisibility(), { signal });
     window.addEventListener('orientationchange', () => this.syncVisibility(), { signal });
@@ -181,8 +219,11 @@ export class MobileStudioUx {
           presetGrid.scrollIntoView?.({ behavior: 'smooth', block: 'nearest', inline: 'center' });
           presetGrid.classList.add('mct-highlight-pulse');
           if (this._pulseTimerId !== null) window.clearTimeout(this._pulseTimerId);
+          this._pulseTargetEl?.classList.remove('mct-highlight-pulse');
+          this._pulseTargetEl = presetGrid;
           this._pulseTimerId = window.setTimeout(() => {
             presetGrid.classList.remove('mct-highlight-pulse');
+            if (this._pulseTargetEl === presetGrid) this._pulseTargetEl = null;
             this._pulseTimerId = null;
           }, 900);
         } else {
@@ -260,11 +301,19 @@ export class MobileStudioUx {
     if (!modal || typeof MutationObserver === 'undefined') return;
 
     this._initThumbObserver(modal);
-    this._enhanceGallery(modal);
+    if (!modal.classList.contains('hidden')) {
+      this._enhanceGallery(modal);
+    }
 
     this._galleryObserver = new MutationObserver(() => {
-      this._initThumbObserver(modal);
-      this._enhanceGallery(modal);
+      if (!this._mounted || modal.classList.contains('hidden')) return;
+      if (this._galleryRafId !== null) return;
+      this._galleryRafId = window.requestAnimationFrame(() => {
+        this._galleryRafId = null;
+        if (!this._mounted || modal.classList.contains('hidden')) return;
+        this._initThumbObserver(modal);
+        this._enhanceGallery(modal);
+      });
     });
     this._galleryObserver.observe(modal, {
       childList: true,
@@ -275,8 +324,14 @@ export class MobileStudioUx {
   }
 
   _initThumbObserver(modal) {
-    if (this._thumbObserver || typeof IntersectionObserver === 'undefined') return;
+    if (typeof IntersectionObserver === 'undefined') return;
     const grid = modal.querySelector('#portals-gallery-grid') ?? modal;
+    if (this._thumbObserver && this._thumbObserverRoot === grid && grid.isConnected) {
+      return;
+    }
+    this._thumbObserver?.disconnect();
+    this._thumbObserverRoot = grid;
+    this._observedImgs = new WeakSet();
     this._thumbObserver = new IntersectionObserver(
       (entries, observer) => {
         for (const entry of entries) {
@@ -307,13 +362,13 @@ export class MobileStudioUx {
       if (img.getAttribute('decoding') !== 'async') {
         img.setAttribute('decoding', 'async');
       }
-      if (img.dataset?.src && !img.dataset.edenThumbObserved && this._thumbObserver) {
-        img.dataset.edenThumbObserved = '1';
+      if (img.dataset?.src && this._thumbObserver && !this._observedImgs.has(img)) {
+        this._observedImgs.add(img);
         this._thumbObserver.observe(img);
       }
     }
 
-    // 2. Add a direct "▶ Play FPS" button to every world card
+    // 2. Add a direct "▶ Play FPS" button to every world card (handled via single delegated click listener)
     const cards = modal.querySelectorAll('[data-world-id]');
     for (const card of cards) {
       if (card.querySelector('.portals-card-play-fps')) continue;
@@ -327,19 +382,11 @@ export class MobileStudioUx {
       const playBtn = document.createElement('button');
       playBtn.type = 'button';
       playBtn.className = 'portals-card-play-fps mono-num';
+      playBtn.dataset.playWorldId = worldId;
+      playBtn.dataset.playWorldName = worldName;
       playBtn.textContent = '▶ Play FPS';
       playBtn.title = `Launch ${worldName} directly in FPS Free-Fly mode`;
       playBtn.setAttribute('aria-label', `Play ${worldName} in FPS mode`);
-
-      playBtn.addEventListener(
-        'click',
-        (ev) => {
-          ev.preventDefault();
-          ev.stopPropagation();
-          void this._playWorldInFps(worldId, worldName);
-        },
-        this._ac ? { signal: this._ac.signal } : undefined,
-      );
 
       thumb.appendChild(playBtn);
     }
