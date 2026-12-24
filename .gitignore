@@ -3,3 +3,8 @@ dist/
 .devtools/
 .npm-cache/
 *.log
+native/build-cache/
+native/*/target/
+native/*/build/
+native/keystore/*.jks
+releases/

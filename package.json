@@ -8,7 +8,11 @@
     "dev": "vite --host 127.0.0.1 --port 5173",
     "build": "vite build && node scripts/publish-dist.mjs",
     "preview": "vite preview --host 127.0.0.1 --port 4173",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "build:android": "node scripts/prepare-native-assets.mjs && node scripts/ensure-keystore.mjs && node scripts/build-android-apk.mjs",
+    "build:quest3": "node scripts/prepare-native-assets.mjs && node scripts/ensure-keystore.mjs && node scripts/build-quest3-apk.mjs",
+    "build:windows": "node scripts/prepare-native-assets.mjs && node scripts/build-windows-rust.mjs",
+    "build:native": "node scripts/build-native.mjs"
   },
   "dependencies": {
     "@dgreenheck/three-pinata": "^2.0.1",

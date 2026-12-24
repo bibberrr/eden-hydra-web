@@ -1,0 +1,32 @@
+#include <winver.h>
+
+1 ICON "../../icons/eden-hydra.ico"
+
+1 VERSIONINFO
+FILEVERSION     7,0,0,0
+PRODUCTVERSION  7,0,0,0
+FILEFLAGSMASK   VS_FFI_FILEFLAGSMASK
+FILEFLAGS       0
+FILEOS          VOS_NT_WINDOWS32
+FILETYPE        VFT_APP
+FILESUBTYPE     VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName",      "bibberrr\0"
+            VALUE "FileDescription",  "EDEN // HYDRA Standalone Desktop App\0"
+            VALUE "FileVersion",      "7.0.0.0\0"
+            VALUE "InternalName",     "eden-hydra-windows\0"
+            VALUE "LegalCopyright",   "Copyright (c) 2026 bibberrr\0"
+            VALUE "OriginalFilename", "EDEN-HYDRA-Windows-x64.exe\0"
+            VALUE "ProductName",      "EDEN // HYDRA\0"
+            VALUE "ProductVersion",   "7.0.0.0\0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END

@@ -1,0 +1,16 @@
+[package]
+name = "eden-hydra-windows"
+version = "7.0.0"
+edition = "2021"
+description = "EDEN // HYDRA standalone Windows desktop host (pure Rust HTTP server + Chromium WebGPU app window)"
+build = "build.rs"
+
+[dependencies]
+zip = { version = "2", default-features = false, features = ["deflate"] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+strip = true
+codegen-units = 1
+panic = "abort"

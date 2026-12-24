@@ -90,6 +90,27 @@ npm run preview  # Preview dist/ locally
 
 The Vite source root is `src/`. `npm run build` outputs to `dist/` and runs `scripts/publish-dist.mjs` to publish `index.html`, `assets/`, `wasm/`, icons, manifests, licenses, and `.nojekyll` to the repository root for GitHub Pages (`main` `/`).
 
+## Native Builds (Android, Meta Quest 3 & Windows Rust)
+
+All three native standalone targets bundle the full latest offline web build (Planet Eden WebGPU + WASM biosphere/voxel engines + Crush, Kill, Destroy arsenal + Eden Genesis + all 477 AI Portals — 1,765 files, ~39.2 MB compressed):
+
+| Target | Artifact | Details |
+| --- | --- | --- |
+| **Android (Phone & Tablet)** | `EDEN-HYDRA-Android.apk` | `com.bibberrr.edenhydra`, `minSdk 26`, `targetSdk 35`, offline `https://eden-hydra.local/` secure-context WebView, immersive edge-to-edge, v2/v3 signed. |
+| **Meta Quest 3 / 3S / Pro / 2** | `EDEN-HYDRA-Quest3.apk` | `com.bibberrr.edenhydra.quest3`, `minSdk 29`, `targetSdk 34`, Horizon OS VR & Hand-Tracking manifest, persistent offline `127.0.0.1:41877` service + 1-tap **6DoF WebXR VR/MR** launch into Meta Quest Browser + 2D Spatial Panel. |
+| **Windows Standalone (Rust)** | `EDEN-HYDRA-Windows-x64.exe` / `.zip` | Pure-Rust `x86_64-pc-windows-gnu` single-file PE32+ executable with embedded ZIP-appended offline bundle (zero extraction), embedded HTTP/1.1 loopback server, `.ico`/PE `VERSIONINFO`, and Win32 Chromium `--app` host (`--vr`, `--webgl`, `--server-only`, `--port`). |
+
+Rebuild locally (requires Android SDK build-tools `35.0.0` + JDK 21 for APKs, and Rust `x86_64-pc-windows-gnu` + `gcc-mingw-w64-x86-64` for Windows):
+
+```bash
+npm run build:android
+npm run build:quest3
+npm run build:windows
+npm run build:native   # Build all 3 targets
+```
+
+Prebuilt signed binaries and `SHA256SUMS.txt` are published on [GitHub Releases](https://github.com/bibberrr/eden-hydra-web/releases).
+
 ## Deployment
 
 Live on GitHub Pages: https://bibberrr.github.io/eden-hydra-web/
