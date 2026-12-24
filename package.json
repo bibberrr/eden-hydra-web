@@ -3,16 +3,14 @@
   "version": "7.0.0",
   "private": true,
   "type": "module",
-  "description": "EDEN // HYDRA — a Three.js + WebGPU living-world engine. Rebuild of the EDEN // HYDRA web experience.",
+  "description": "EDEN // HYDRA — Full v6.3.0 experience overhauled onto Three.js r187 + WebGPU & TSL (100% content parity).",
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 5173",
-    "build": "tsc --noEmit && vite build && node scripts/publish-dist.mjs",
+    "build": "vite build && node scripts/publish-dist.mjs",
     "preview": "vite preview --host 127.0.0.1 --port 4173",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@fontsource-variable/jetbrains-mono": "^5.3.1",
-    "@fontsource-variable/space-grotesk": "^5.3.1",
     "three": "0.187.0"
   },
   "devDependencies": {

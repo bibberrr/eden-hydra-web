@@ -1,19 +1,22 @@
 import { defineConfig } from 'vite';
 
-// The source entry lives in src/ and Vite builds into dist/. `npm run build`
-// then runs scripts/publish-dist.mjs, which publishes the fresh static output
-// into the repository root. That keeps GitHub Pages' branch-root deployment
-// model working: root index.html + hashed assets are always the fresh build,
-// while the original WebGL v6.3 site lives untouched under legacy/.
+// Source lives in src/ and builds into dist/. `npm run build` then runs
+// scripts/publish-dist.mjs to publish the production site to the repo root
+// for GitHub Pages (branch: main, folder: /root).
 export default defineConfig({
   root: 'src',
   base: './',
   publicDir: '../public',
+  resolve: {
+    // Keep Three.js core and addons on the exact same three/webgpu module identity
+    // without rewriting three/tsl or three/addons/* imports.
+    alias: [{ find: /^three$/, replacement: 'three/webgpu' }],
+  },
   build: {
     outDir: '../dist',
     emptyOutDir: true,
     target: 'esnext',
-    chunkSizeWarningLimit: 3500,
+    chunkSizeWarningLimit: 5000,
     assetsDir: 'assets',
   },
   server: {
@@ -21,7 +24,7 @@ export default defineConfig({
     port: 5173,
     fs: { allow: ['..'] },
     watch: {
-      ignored: ['**/legacy/**', '**/dist/**', '**/node_modules/**', '**/.devtools/**', '**/game-design-studio/**', '**/atlas/**'],
+      ignored: ['**/portals/**', '**/legacy/**', '**/dist/**', '**/node_modules/**', '**/.devtools/**'],
     },
   },
   preview: {

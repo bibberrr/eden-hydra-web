@@ -1,12 +1,14 @@
 {
-  "name": "EDEN // HYDRA — WebGPU Living-World Engine",
-  "short_name": "EDEN // HYDRA",
-  "description": "A Three.js + WebGPU rebuild of the EDEN // HYDRA living-world engine: procedural Planet Eden, 477 portal seeds, a TSL visual instrument and a generative synth.",
-  "start_url": "./",
-  "display": "standalone",
-  "background_color": "#04090b",
-  "theme_color": "#061318",
-  "icons": [
-    { "src": "./favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  "name": "EDEN // HYDRA — AI Portals × PlanetSynth XR",
+  "short_name": "EDEN HYDRA",
+  "description": "Audio-reactive PlanetSynth + Breakcore + Hydra + 471 AI Portals for Desktop & Meta Quest 3 WebXR / Mixed Reality.",
+  "start_url": "./index.html",
+  "display": "fullscreen",
+  "background_color": "#05070b",
+  "theme_color": "#05070b",
+  "categories": [
+    "music",
+    "entertainment",
+    "vr"
   ]
 }
