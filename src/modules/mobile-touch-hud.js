@@ -244,15 +244,21 @@ export class MobileTouchFpsHud {
   }
 
   setMode({ visible, isPortals } = {}) {
-    const prevPortals = this._isPortals;
+    const prevPortals = this._lastResolvedPortals ?? this._resolveIsPortals();
     const prevVisible = this._visible;
     if (typeof visible === 'boolean') {
       this._visible = visible;
     }
-    if (typeof isPortals === 'boolean') {
+    if (typeof isPortals === 'function') {
+      this._isPortalsModeFn = isPortals;
+      this._isPortals = !!isPortals();
+    } else if (typeof isPortals === 'boolean') {
       this._isPortals = isPortals;
     }
-    if (prevPortals !== this._isPortals || (prevVisible && !this._visible)) {
+    const nextPortals = this._resolveIsPortals();
+    this._isPortals = nextPortals;
+    this._lastResolvedPortals = nextPortals;
+    if (prevPortals !== nextPortals || (prevVisible && !this._visible)) {
       // Prevent stuck movement keys or auto-fire when hopping worlds or hiding HUD
       this._clearStuckInputs();
       this._clearAllTargetsFlyKeys();
@@ -286,7 +292,7 @@ export class MobileTouchFpsHud {
     }
     if (!this._shouldShowTouchControls()) {
       this._stopAllHolds();
-      this._resetJoystick();
+      this._resetJoystick(false);
     }
     this._syncDom();
     return this._visibilityMode;
@@ -383,8 +389,8 @@ export class MobileTouchFpsHud {
       <button type="button" class="pfb-btn pfb-btn-targets mono-num" data-pfb="targets" title="Spawn living targets and tribes in this AI Portal world">
         <span class="pfb-ico" aria-hidden="true">☠</span><span class="pfb-lbl">Targets</span>
       </button>
-      <button type="button" class="pfb-btn pfb-btn-restore mono-num" data-pfb="restore" title="Herstel wereld (reset destruction)">
-        <span class="pfb-ico" aria-hidden="true">↺</span><span class="pfb-lbl">Herstel</span>
+      <button type="button" class="pfb-btn pfb-btn-restore mono-num" data-pfb="restore" title="Restore world (reset destruction)">
+        <span class="pfb-ico" aria-hidden="true">↺</span><span class="pfb-lbl">Restore</span>
       </button>
       <button type="button" class="pfb-btn pfb-btn-mode mono-num" data-pfb="rail-fps" title="Toggle between automatic Rail tour and free FPS mode">
         <span class="pfb-dot" aria-hidden="true"></span><span class="pfb-lbl">Rail / FPS</span>
@@ -662,11 +668,15 @@ export class MobileTouchFpsHud {
     this._pushFlyKeys();
   }
 
-  _resetJoystick() {
+  _resetJoystick(preserveJump = true) {
     const pid = this._joyPointerId;
     this._joyPointerId = null;
     this._joySprinting = false;
+    const keepJump = preserveJump && !!this._joyKeys.jump;
+    const keepUp = preserveJump && !!this._joyKeys.up;
     this._joyKeys = this._emptyKeys();
+    if (keepJump) this._joyKeys.jump = true;
+    if (keepUp) this._joyKeys.up = true;
     this._joyBase?.classList.remove('is-active', 'is-sprinting');
     if (pid !== null && this._joyBase?.hasPointerCapture?.(pid)) {
       try {
@@ -678,7 +688,11 @@ export class MobileTouchFpsHud {
     if (this._joyThumb) {
       this._joyThumb.style.transform = 'translate3d(0px, 0px, 0)';
     }
-    this._clearAllTargetsFlyKeys();
+    if (keepJump || keepUp) {
+      this._pushFlyKeys();
+    } else {
+      this._clearAllTargetsFlyKeys();
+    }
   }
 
   _resetLook() {
@@ -696,7 +710,7 @@ export class MobileTouchFpsHud {
 
   _clearStuckInputs() {
     this._stopAllHolds();
-    this._resetJoystick();
+    this._resetJoystick(false);
     this._resetLook();
     this._actionCluster?.querySelectorAll('.m-btn.is-pressed').forEach((btn) => {
       btn.classList.remove('is-pressed');
@@ -857,6 +871,8 @@ export class MobileTouchFpsHud {
       case 'menu': {
         if (this.onOpenPause) {
           this.onOpenPause();
+        } else if (this.modePanels?.toggleFpsPauseMenu) {
+          this.modePanels.toggleFpsPauseMenu();
         } else {
           this.modePanels?.openFpsPauseMenu?.();
         }
@@ -937,7 +953,7 @@ export class MobileTouchFpsHud {
           this.onRestoreWorld();
         } else if (typeof portals?.restoreWorld === 'function') {
           portals.restoreWorld();
-          this.toasts?.show?.('↺ Wereld hersteld!', 'ok', 1600);
+          this.toasts?.show?.('↺ World restored!', 'ok', 1600);
         }
         break;
       }
@@ -965,6 +981,15 @@ export class MobileTouchFpsHud {
   _syncPortalsBarState() {
     if (!this._portalsBar) return;
     const isPortals = this._resolveIsPortals();
+    if (this._lastResolvedPortals !== undefined && this._lastResolvedPortals !== isPortals) {
+      this._isPortals = isPortals;
+      this._lastResolvedPortals = isPortals;
+      this._clearStuckInputs();
+      this._clearAllTargetsFlyKeys();
+    } else {
+      this._isPortals = isPortals;
+      this._lastResolvedPortals = isPortals;
+    }
     const shouldShowBar = isPortals && !!this.pipeline?.portals;
     const withTouch = shouldShowBar && this._visible && this._shouldShowTouchControls();
 

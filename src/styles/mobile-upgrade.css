@@ -11,6 +11,7 @@
 
 /* ── Safe-area awareness for notched phones & Dynamic Island ─────────────── */
 #top-bar {
+  z-index: 55;
   min-height: calc(var(--top-bar-h) + var(--safe-top));
   height: auto;
   padding-top: max(0px, var(--safe-top));
@@ -287,7 +288,7 @@
 .mobile-fps-hud {
   position: fixed;
   inset: 0;
-  z-index: 31;
+  z-index: 450;
   pointer-events: none;
   user-select: none;
   -webkit-user-select: none;
@@ -611,7 +612,7 @@
   left: 50%;
   bottom: max(12px, calc(var(--safe-bottom) + 10px));
   transform: translateX(-50%);
-  z-index: 36;
+  z-index: 38;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -704,8 +705,69 @@
   outline: none;
 }
 
+/* Keep #eden-world-title-card clear of .portals-fps-bar in FPS mode */
+body.fps-explorer-mode #eden-world-title-card {
+  top: max(142px, calc(var(--safe-top) + 138px));
+}
+
+body.fps-explorer-mode.destroy-arsenal-active #eden-world-title-card {
+  top: max(164px, calc(var(--safe-top) + 160px));
+}
+
+/* Touch HUD active: hide pointer-lock prompt, enforce >=44px FPS top/hotbar targets, and keep toasts clear of thumb controls */
+body.mobile-touch-hud-active #fps-lock-prompt {
+  display: none !important;
+}
+
+body.mobile-touch-hud-active #btn-fps-top-vr,
+body.mobile-touch-hud-active #btn-fps-top-settings,
+body.mobile-touch-hud-active #btn-fps-open-menu,
+body.mobile-touch-hud-active #btn-hotbar-loadout-toggle {
+  min-height: 44px;
+  min-width: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+body.mobile-touch-hud-active:not(.eden-genesis-mode) #toast-stack,
+body.fps-explorer-mode.mobile-touch-hud-active #toast-stack {
+  top: max(184px, calc(var(--safe-top) + 180px)) !important;
+  bottom: auto !important;
+  left: 50% !important;
+  right: auto !important;
+  transform: translateX(-50%);
+  width: min(340px, calc(100vw - 24px - var(--safe-left) - var(--safe-right)));
+  max-width: min(340px, calc(100vw - 24px - var(--safe-left) - var(--safe-right))) !important;
+  pointer-events: none !important;
+}
+
+body.mobile-touch-hud-active.destroy-arsenal-active:not(.eden-genesis-mode) #toast-stack,
+body.fps-explorer-mode.mobile-touch-hud-active.destroy-arsenal-active #toast-stack {
+  top: max(234px, calc(var(--safe-top) + 230px)) !important;
+}
+
+body.mobile-touch-hud-active #toast-stack .toast {
+  pointer-events: none !important;
+}
+
 /* ── Coarse pointer (touch) ergonomic upgrades ───────────────────────────── */
 @media (pointer: coarse) {
+  #fps-lock-prompt {
+    display: none !important;
+  }
+
+  #btn-fps-top-vr,
+  #btn-fps-top-settings,
+  #btn-fps-open-menu,
+  #btn-hotbar-loadout-toggle {
+    min-height: 44px;
+    min-width: 44px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
   .portals-card-play-fps {
     min-height: 32px;
     padding: 5px 10px;
@@ -791,8 +853,8 @@
     justify-content: flex-start;
   }
 
-  /* Compact horizontal scroll FPS hotbar safe-area anchored */
-  #fps-hotbar {
+  /* Compact horizontal scroll FPS hotbar safe-area anchored (scoped to FPS Explorer mode so Studio right-edge hotbar stays intact) */
+  body.fps-explorer-mode #fps-hotbar {
     max-width: calc(100vw - 12px - var(--safe-left) - var(--safe-right));
     bottom: max(8px, calc(var(--safe-bottom) + 6px));
     padding: 4px 5px;
@@ -800,32 +862,42 @@
     overflow-x: auto;
     scroll-snap-type: x proximity;
     scrollbar-width: none;
-    transform: translateX(-50%) scale(0.92);
+    transform: translateX(-50%);
   }
 
-  #fps-hotbar::-webkit-scrollbar {
+  body.fps-explorer-mode #fps-hotbar::-webkit-scrollbar {
     display: none;
   }
 
-  #fps-hotbar .fps-slot-btn {
-    min-width: 46px;
-    padding: 5px 6px;
+  body.fps-explorer-mode #fps-hotbar .fps-slot-btn {
+    min-width: 44px;
+    height: 46px;
+    padding: 4px 5px;
     scroll-snap-align: center;
   }
 
-  #fps-hotbar .fps-slot-name {
+  body.fps-explorer-mode #fps-hotbar .fps-slot-name {
     font-size: 9px;
   }
 
   .portals-fps-bar {
-    top: max(112px, calc(var(--safe-top) + 106px));
+    top: max(122px, calc(var(--safe-top) + 120px));
     padding: 4px 5px;
     gap: 4px;
   }
 
+  body.fps-explorer-mode #eden-world-title-card {
+    top: max(186px, calc(var(--safe-top) + 182px));
+    max-width: calc(100vw - 24px - var(--safe-left) - var(--safe-right));
+  }
+
+  body.fps-explorer-mode.destroy-arsenal-active #eden-world-title-card {
+    top: max(236px, calc(var(--safe-top) + 232px));
+  }
+
   /* Constrain FPS top HUD pill inside narrow portrait screens (390x844) with zero left/right clipping */
   .fps-game-hud {
-    top: max(8px, calc(var(--safe-top) + 6px));
+    top: max(6px, calc(var(--safe-top) + 4px));
     width: calc(100vw - 12px - var(--safe-left) - var(--safe-right));
     max-width: calc(100vw - 12px - var(--safe-left) - var(--safe-right));
   }
@@ -834,7 +906,7 @@
     width: 100%;
     max-width: 100%;
     justify-content: space-between;
-    padding: 4px 8px;
+    padding: 2px 6px;
     gap: 4px;
     font-size: 9.5px;
     box-sizing: border-box;
@@ -885,13 +957,13 @@
 
   .fps-top-vr-btn {
     margin-left: 0;
-    padding: 2px 5px;
+    padding: 2px 6px;
     font-size: 9px;
     flex: 0 0 auto;
   }
 
   .fps-top-icon-btn {
-    padding: 2px 5px;
+    padding: 2px 6px;
     font-size: 10px;
     flex: 0 0 auto;
   }
@@ -1035,8 +1107,21 @@
     font-size: 9px;
   }
 
+  /* Full Studio Mobile: clamp #vj-dock below #top-bar and keep #code-overlay above #vj-dock */
   #vj-dock {
+    max-height: calc(100dvh - var(--top-bar-h, 48px) - 16px);
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
     padding-bottom: var(--safe-bottom);
+  }
+
+  body.mobile-code-toolbar-visible #vj-dock {
+    bottom: max(76px, calc(var(--safe-bottom) + 72px));
+    max-height: calc(100dvh - var(--top-bar-h, 48px) - 88px);
+  }
+
+  #code-overlay {
+    z-index: 33;
   }
 }
 
@@ -1052,9 +1137,17 @@
     padding: 10px 12px;
   }
 
+  .fps-game-hud {
+    top: max(2px, calc(var(--safe-top) + 2px));
+  }
+
+  .fps-top-pill {
+    padding: 1px 8px;
+  }
+
   .mobile-joystick-wrap {
     left: max(12px, calc(var(--safe-left) + 10px));
-    bottom: max(56px, calc(var(--safe-bottom) + 48px));
+    bottom: max(64px, calc(var(--safe-bottom) + 58px));
   }
 
   .mobile-joystick {
@@ -1069,7 +1162,7 @@
 
   .mobile-action-cluster {
     right: max(12px, calc(var(--safe-right) + 10px));
-    bottom: max(56px, calc(var(--safe-bottom) + 48px));
+    bottom: max(64px, calc(var(--safe-bottom) + 58px));
     gap: 5px;
   }
 
@@ -1125,21 +1218,53 @@
     min-height: 48px;
   }
 
-  #fps-hotbar {
+  body.fps-explorer-mode #fps-hotbar {
     bottom: max(4px, var(--safe-bottom));
-    transform: translateX(-50%) scale(0.84);
+    padding: 3px 5px;
+    gap: 3px;
+    max-width: calc(100vw - 12px - var(--safe-left) - var(--safe-right));
+    overflow-x: auto;
+    scrollbar-width: none;
+    transform: translateX(-50%);
+  }
+
+  body.fps-explorer-mode #fps-hotbar .fps-slot-btn {
+    min-width: 44px;
+    height: 44px;
+    padding: 2px 4px;
   }
 
   .portals-fps-bar {
-    top: max(62px, calc(var(--safe-top) + 60px));
-    padding: 3px 5px;
+    top: max(111px, calc(var(--safe-top) + 111px));
+    padding: 2px 5px;
     gap: 4px;
   }
 
   .pfb-btn {
-    min-height: 36px;
-    padding: 3px 9px;
+    min-height: 44px;
+    padding: 2px 8px;
     font-size: 10px;
+  }
+
+  body.fps-explorer-mode #eden-world-title-card,
+  body.fps-explorer-mode.destroy-arsenal-active #eden-world-title-card {
+    top: max(166px, calc(var(--safe-top) + 166px));
+    padding: 6px 14px;
+    max-width: min(360px, calc(100vw - 340px));
+  }
+
+  body.mobile-touch-hud-active:not(.eden-genesis-mode) #toast-stack,
+  body.fps-explorer-mode.mobile-touch-hud-active #toast-stack,
+  body.mobile-touch-hud-active.destroy-arsenal-active:not(.eden-genesis-mode) #toast-stack,
+  body.fps-explorer-mode.mobile-touch-hud-active.destroy-arsenal-active #toast-stack {
+    top: max(166px, calc(var(--safe-top) + 166px)) !important;
+    bottom: auto !important;
+    left: 50% !important;
+    right: auto !important;
+    transform: translateX(-50%);
+    width: min(340px, calc(100vw - 380px));
+    max-width: min(340px, calc(100vw - 380px)) !important;
+    pointer-events: none !important;
   }
 
   .mobile-code-toolbar {
@@ -1148,9 +1273,24 @@
   }
 
   .mct-btn {
-    min-height: 40px;
+    min-height: 44px;
     padding: 4px 10px;
     font-size: 10.5px;
+  }
+
+  #vj-dock {
+    max-height: calc(100dvh - var(--top-bar-h, 48px) - 16px);
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  body.mobile-code-toolbar-visible #vj-dock {
+    bottom: max(62px, calc(var(--safe-bottom) + 58px));
+    max-height: calc(100dvh - var(--top-bar-h, 48px) - 74px);
+  }
+
+  #code-overlay {
+    z-index: 33;
   }
 }
 

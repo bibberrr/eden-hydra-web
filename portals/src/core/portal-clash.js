@@ -311,6 +311,7 @@ export class PortalDimensionClash {
 
       if (!built?.scene || engine.cur !== cur) {
         built?.dispose?.();
+        this._disposeObjectTree(built?.scene);
         return null;
       }
 
@@ -391,15 +392,65 @@ export class PortalDimensionClash {
     }
   }
 
+  _disposeObjectTree(root) {
+    if (!root) return;
+    const geos = new Set();
+    const mats = new Set();
+    const texs = new Set();
+    try {
+      root.traverse((obj) => {
+        if (obj.geometry && typeof obj.geometry.dispose === "function") {
+          geos.add(obj.geometry);
+        }
+        if (obj.material) {
+          const list = Array.isArray(obj.material) ? obj.material : [obj.material];
+          for (const m of list) {
+            if (!m || typeof m !== "object") continue;
+            mats.add(m);
+            for (const val of Object.values(m)) {
+              if (val && val.isTexture && !val.userData?.sharedVoxelTex) texs.add(val);
+            }
+            if (m.uniforms && typeof m.uniforms === "object") {
+              for (const u of Object.values(m.uniforms)) {
+                const uv = u && u.value;
+                if (uv && uv.isTexture && !uv.userData?.sharedVoxelTex) texs.add(uv);
+              }
+            }
+          }
+        }
+      });
+    } catch {}
+    for (const tex of texs) {
+      try {
+        tex.dispose();
+      } catch {}
+    }
+    for (const mat of mats) {
+      try {
+        mat.dispose();
+      } catch {}
+    }
+    for (const geo of geos) {
+      try {
+        geo.dispose();
+      } catch {}
+    }
+  }
+
   _removeEntry(entry) {
     if (!entry) return;
     if (this._baseScene) {
       this._baseScene.remove(entry.holder);
       if (entry.bubble) this._baseScene.remove(entry.bubble.group);
+    } else {
+      entry.holder?.parent?.remove?.(entry.holder);
+      entry.bubble?.group?.parent?.remove?.(entry.bubble.group);
     }
     try {
       entry.world?.dispose?.();
     } catch {}
+    this._disposeObjectTree(entry.holder);
+    this._disposeObjectTree(entry.world?.scene);
     if (entry.bubble) {
       entry.bubble.shell.geometry.dispose();
       entry.bubble.shellMat.dispose();
@@ -412,8 +463,9 @@ export class PortalDimensionClash {
   clear() {
     this._loadSeq++;
     while (this.entries.length) this._removeEntry(this.entries.pop());
-    if (this._splitCurtain && this._baseScene) {
-      this._baseScene.remove(this._splitCurtain.group);
+    if (this._splitCurtain) {
+      if (this._baseScene) this._baseScene.remove(this._splitCurtain.group);
+      else this._splitCurtain.group?.parent?.remove?.(this._splitCurtain.group);
       this._splitCurtain.mesh.geometry.dispose();
       this._splitCurtain.mat.dispose();
     }
@@ -430,6 +482,10 @@ export class PortalDimensionClash {
     this._savedBgColor = null;
     this._baseScene = null;
     if (this.engine?.renderer) this.engine.renderer.localClippingEnabled = false;
+  }
+
+  dispose() {
+    this.clear();
   }
 
   update(dt, camera, audioKick = 0) {

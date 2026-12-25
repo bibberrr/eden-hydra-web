@@ -64,9 +64,13 @@ const VISOR_TO_INT = {
   flir: 2,
   sonar: 3,
   scan: 3,
+  heatmap: 4,
+  heat: 4,
+  inferno: 4,
+  magma: 4,
 };
 
-const INT_TO_VISOR = ["off", "nvg", "thermal", "sonar"];
+const INT_TO_VISOR = ["off", "nvg", "thermal", "sonar", "heatmap"];
 
 const FINAL_SHADER = {
   uniforms: {
@@ -146,20 +150,37 @@ const FINAL_SHADER = {
       return mix(c3, c4, (t - 0.78) / 0.22);
     }
 
+    vec3 inferno(float t) {
+      t = clamp(t, 0.0, 1.0);
+      vec3 c0 = vec3(0.001, 0.000, 0.014);
+      vec3 c1 = vec3(0.160, 0.045, 0.340);
+      vec3 c2 = vec3(0.490, 0.115, 0.415);
+      vec3 c3 = vec3(0.835, 0.285, 0.250);
+      vec3 c4 = vec3(0.980, 0.625, 0.115);
+      vec3 c5 = vec3(0.988, 0.996, 0.650);
+      if (t < 0.2) return mix(c0, c1, t * 5.0);
+      if (t < 0.4) return mix(c1, c2, (t - 0.2) * 5.0);
+      if (t < 0.6) return mix(c2, c3, (t - 0.4) * 5.0);
+      if (t < 0.8) return mix(c3, c4, (t - 0.6) * 5.0);
+      return mix(c4, c5, (t - 0.8) * 5.0);
+    }
+
     void main(){
       vec2 c = vUv - 0.5;
       float r2 = dot(c, c);
       float totalAb = uAberration + uTrauma * uTrauma * 0.022;
+      vec3 rawCenter = texture2D(tDiffuse, vUv).rgb;
+      float rawLum = luma(max(rawCenter, 0.0));
       vec3 col;
       if (totalAb > 0.0001) {
         vec2 o = c * r2 * totalAb;
         col = vec3(
           texture2D(tDiffuse, vUv + o).r,
-          texture2D(tDiffuse, vUv).g,
+          rawCenter.g,
           texture2D(tDiffuse, vUv - o).b
         );
       } else {
-        col = texture2D(tDiffuse, vUv).rgb;
+        col = rawCenter;
       }
 
       if (uSgsrStrength > 0.01) {
@@ -178,7 +199,7 @@ const FINAL_SHADER = {
       float grainNoise = hash(gl_FragCoord.xy + fract(uTime) * 311.7) - 0.5;
       col += grainNoise * uGrain;
 
-      // Tactical Visor Modes (ShaderExperiment-inspired NVG / Thermal FLIR / 3D Sonar Pulse)
+      // Tactical Visor Modes (1: NVG, 2: Thermal FLIR, 3: 3D Sonar Pulse, 4: Thermal Heatmap)
       if (uVisorMode > 0.5) {
         float lum = luma(col);
         if (uVisorMode < 1.5) {
@@ -194,10 +215,10 @@ const FINAL_SHADER = {
           float bino = smoothstep(0.54, 0.44, min(dL, dR));
           col = nvg * mix(0.06, 1.0, bino);
         } else if (uVisorMode < 2.5) {
-          // 2: Thermal / FLIR ironbow heat-map with gradient contour highlight
-          vec3 rx = texture2D(tDiffuse, vUv + vec2(uTexel.x * 1.6, 0.0)).rgb;
-          vec3 ry = texture2D(tDiffuse, vUv + vec2(0.0, uTexel.y * 1.6)).rgb;
-          float edge = clamp(abs(luma(rx) - l) + abs(luma(ry) - l), 0.0, 1.0);
+          // 2: Thermal / FLIR ironbow heat-map with linear-space gradient contour highlight
+          vec3 rx = max(texture2D(tDiffuse, vUv + vec2(uTexel.x * 1.6, 0.0)).rgb, 0.0);
+          vec3 ry = max(texture2D(tDiffuse, vUv + vec2(0.0, uTexel.y * 1.6)).rgb, 0.0);
+          float edge = clamp(abs(luma(rx) - rawLum) + abs(luma(ry) - rawLum), 0.0, 1.0);
           float heat = clamp(lum * 0.85 + edge * 0.9 + uAudioEnergy * 0.14 + sin(vUv.y * 120.0 - uTime * 6.0) * 0.015, 0.0, 1.0);
           col = ironbow(heat);
           // Subtle central FLIR crosshair brackets
@@ -205,7 +226,7 @@ const FINAL_SHADER = {
           float ret = (step(dc.x, 0.022) * step(0.008, dc.x) * step(dc.y, 0.0018))
                     + (step(dc.y, 0.032) * step(0.012, dc.y) * step(dc.x, 0.0012));
           col = mix(col, vec3(0.95, 1.0, 0.92), clamp(ret * 0.7, 0.0, 0.7));
-        } else {
+        } else if (uVisorMode < 3.5) {
           // 3: 3D Sonar Pulse — Sobel architectural edge detection + expanding scan ring
           vec2 tx = uTexel * 1.5;
           float tl = luma(texture2D(tDiffuse, vUv + vec2(-tx.x,  tx.y)).rgb);
@@ -225,6 +246,28 @@ const FINAL_SHADER = {
           vec3 baseDark = vec3(0.01, 0.04, 0.07) + col * 0.16;
           vec3 wireCol = mix(vec3(0.10, 0.85, 0.78), vec3(0.98, 0.72, 0.25), ring);
           col = baseDark + wireCol * (sobel * (0.85 + ring * 1.45) + ring * 0.35);
+        } else {
+          // 4: Scientific Inferno/Magma Thermal Heatmap with animated iso-thermal contours & hotspots
+          vec3 rx = max(texture2D(tDiffuse, vUv + vec2(uTexel.x * 1.4, 0.0)).rgb, 0.0);
+          vec3 ry = max(texture2D(tDiffuse, vUv + vec2(0.0, uTexel.y * 1.4)).rgb, 0.0);
+          float edge = clamp(abs(luma(rx) - rawLum) + abs(luma(ry) - rawLum), 0.0, 1.0);
+          float heat = clamp(lum * 0.95 + edge * 0.48 + uAudioEnergy * 0.08, 0.0, 1.0);
+          vec3 heatCol = inferno(heat);
+          float contourPhase = fract(heat * 10.0 - uTime * 0.18);
+          float contourDist = min(contourPhase, 1.0 - contourPhase);
+          float contourLine = 1.0 - smoothstep(0.014, 0.062, contourDist);
+          vec3 contourTint = mix(vec3(0.94, 0.98, 1.0), vec3(0.24, 0.94, 1.0), step(0.65, heat));
+          heatCol = mix(heatCol, contourTint, contourLine * 0.44);
+          float hotMask = smoothstep(0.72, 0.98, heat);
+          float hotSq = hotMask * hotMask;
+          float hotPulse = 0.55 + sin(uTime * 6.5 + heat * 14.0) * 0.45;
+          heatCol += vec3(1.0, 0.96, 0.72) * (hotSq * hotPulse * 0.48);
+          float scan = 0.95 + sin(gl_FragCoord.y * 1.5 + uTime * 6.0) * 0.05;
+          vec2 dc = abs(vUv - 0.5);
+          float ret = (step(dc.x, 0.03) * step(0.01, dc.x) * step(dc.y, 0.0016))
+                    + (step(dc.y, 0.04) * step(0.012, dc.y) * step(dc.x, 0.0012));
+          vec3 finalHeat = clamp(heatCol * scan, 0.0, 1.0);
+          col = mix(finalHeat, vec3(0.98, 1.0, 0.95), clamp(ret * 0.65, 0.0, 0.65));
         }
       }
 

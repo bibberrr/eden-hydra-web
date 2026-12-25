@@ -263,6 +263,7 @@ export function createSurfaceInstancedMaterial(baseOpts = {}, uniforms = {}) {
   const uSkyHorizonCol = toUniformNode(uniforms, 'uSkyHorizonCol', new Color(0x88bbee));
   const uFogIntensity = toUniformNode(uniforms, 'uFogIntensity', 1);
   const uFastPath = toUniformNode(uniforms, 'uFastPath', 0.0);
+  const uCpuExactSeated = toUniformNode(uniforms, 'uCpuExactSeated', 0.0);
 
   const aCanopy = attribute('aCanopy', 'float');
   const aBaseH = attribute('aBaseH', 'float');
@@ -290,7 +291,6 @@ export function createSurfaceInstancedMaterial(baseOpts = {}, uniforms = {}) {
     vEcoCanopy.assign(aCanopy);
     vEcoPhase.assign(aPhase);
     vEcoLocalY.assign(positionLocal.y);
-    vEcoFaceNorm.assign(modelWorldMatrix.mul(vec4(normalLocal, 0.0)).xyz.normalize());
 
     if (hasSway) {
       const windAmp = float(0.55).add(uWind.mul(0.45));
@@ -322,14 +322,15 @@ export function createSurfaceInstancedMaterial(baseOpts = {}, uniforms = {}) {
       positionLocal.z.addAssign(swayZ);
     }
 
-    // Standard instancing / morphing / skinning
+    // Standard instancing / morphing / skinning (transforms positionLocal & normalLocal by instanceMatrix)
     baseSetupPosition.call(this, builder);
 
     // Post-instance terrain relief / iceberg waterline offset (#include <project_vertex>)
     if (isIceberg) {
       positionLocal.addAssign(aSurfDir.mul(uWaterHeight.sub(0.3)));
     } else {
-      positionLocal.addAssign(aSurfDir.mul(aBaseH.mul(uRelief.sub(1.0))));
+      const legacyReliefScale = float(1.0).sub(clamp(uCpuExactSeated, float(0.0), float(1.0)));
+      positionLocal.addAssign(aSurfDir.mul(aBaseH.mul(uRelief.sub(1.0)).mul(legacyReliefScale)));
     }
 
     if (hasSway) {
@@ -349,6 +350,7 @@ export function createSurfaceInstancedMaterial(baseOpts = {}, uniforms = {}) {
 
     vEcoWorldNorm.assign(modelWorldMatrix.mul(vec4(aSurfDir, 0.0)).xyz.normalize());
     vEcoWorldPos.assign(modelWorldMatrix.mul(vec4(positionLocal, 1.0)).xyz);
+    vEcoFaceNorm.assign(modelWorldMatrix.mul(vec4(normalLocal, 0.0)).xyz.normalize());
 
     return positionLocal;
   };

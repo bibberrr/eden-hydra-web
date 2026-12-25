@@ -530,6 +530,7 @@ export class PortalsPortalGun {
       this.twinB = null;
     }
     this.clearAnomaly();
+    this.engine?.setGravity?.(21);
     this.clash?.clear?.();
   }
 

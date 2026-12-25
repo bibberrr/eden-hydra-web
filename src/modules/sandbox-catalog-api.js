@@ -5,6 +5,126 @@ import { VOXEL_RIG_CATALOG } from './voxel-rigs.js';
 
 const EVO_PRESETS = ['oersoep', 'stam', 'kardashev1'];
 const COSMOS_BODY_IDS = ['eden', 'luna', 'ares', 'boreas', 'orbital_ring', 'dyson_swarm'];
+const VALID_WEATHERS = ['clear', 'cloudy', 'rain', 'storm'];
+
+function countActiveVec4(arr) {
+  if (!Array.isArray(arr)) return 0;
+  let count = 0;
+  for (let i = 0; i < arr.length; i++) {
+    if (Number(arr[i]?.w ?? 0) > 0.05) count++;
+  }
+  return count;
+}
+
+function computeFallbackDiagnostics(ctx) {
+  const p = ctx.planet;
+  const r = ctx.renderer ?? p?.renderer ?? null;
+  const w = p?.wasm ?? null;
+  const pd = ctx.planetDestruction ?? null;
+  if (!p && !pd) return null;
+
+  const s = p?.state ?? {};
+  const vp = p?.getVisualParams?.() ?? {};
+  const toNum = (v, fb) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? n : fb;
+  };
+  const clampN = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
+
+  const temp = toNum(vp.temperature ?? s.temperature, 0);
+  const moist = toNum(vp.moisture ?? s.moisture, 0.08);
+  const water = toNum(vp.water ?? s.waterLevel, 0.5);
+  const biodiversity = toNum(vp.biodiversity ?? s.biodiversity, 1);
+  const volcanoes = !!(vp.volcanoes ?? s.volcanoes);
+  const craters = countActiveVec4(r?.terrainUniforms?.uCraters?.value);
+  const hotspots = countActiveVec4(r?.terrainUniforms?.uHotspots?.value);
+  const fires = r?.fires && typeof r.fires.size === 'number' ? r.fires.size : 0;
+  const coreCracked = !!(
+    (typeof pd?.isCoreCracked === 'function' && pd.isCoreCracked())
+    || pd?.coreCracked
+    || pd?._coreCracked
+    || r?.coreCracked
+  );
+
+  let tribesList = [];
+  try {
+    const rawTribes = w?.getAllTribes?.(false);
+    if (Array.isArray(rawTribes)) tribesList = rawTribes;
+  } catch {
+    tribesList = [];
+  }
+  const stats = w?.getStats?.() ?? null;
+  const plantData = w?.getPlantData?.() ?? null;
+  const tribes = Math.max(0, Math.floor(toNum(s.tribes ?? stats?.tribeCount ?? tribesList.length, 0)));
+  const alive = Math.max(0, Math.floor(toNum(s.alive ?? stats?.aliveCount, 0)));
+  const floraCount = Math.max(0, Math.floor(toNum(plantData?.count, 0)));
+  const wars = Math.max(0, Math.floor(toNum(s.wars ?? w?.getActiveWarCount?.(), 0)));
+  const buildings = Math.max(0, Math.floor(toNum(s.buildings ?? stats?.buildingCount, 0)));
+
+  let tempScore = 100;
+  if (temp > 0.24) tempScore = clampN(Math.round(100 - ((temp - 0.24) / 0.61) * 95), 5, 100);
+  else if (temp < -0.20) tempScore = clampN(Math.round(100 - ((-0.20 - temp) / 0.65) * 95), 5, 100);
+
+  let moistScore = 100;
+  if (moist < 0) moistScore = clampN(Math.round(100 - ((-moist) / 0.85) * 95), 5, 100);
+  else if (moist > 0.52) moistScore = clampN(Math.round(100 - ((moist - 0.52) / 0.33) * 42), 50, 100);
+
+  let waterScore = 100;
+  if (water < 0.40) waterScore = clampN(Math.round(100 - ((0.40 - water) / 0.15) * 65), 25, 100);
+  else if (water > 0.60) waterScore = clampN(Math.round(100 - ((water - 0.60) / 0.30) * 85), 10, 100);
+
+  let bioScore = clampN(Math.round((biodiversity / 1.05) * 92 + (biodiversity > 1.05 ? Math.min(8, (biodiversity - 1.05) * 12) : 0)), 5, 100);
+  if (plantData && floraCount === 0 && alive < 6) bioScore = Math.min(bioScore, 25);
+
+  let stabilityScore = 100;
+  if (volcanoes) stabilityScore -= 28;
+  if (craters > 0) stabilityScore -= Math.min(48, craters * 12);
+  if (hotspots > 1) stabilityScore -= Math.min(20, (hotspots - 1) * 5);
+  if (fires > 0) stabilityScore -= Math.min(24, fires * 6);
+  if (coreCracked) stabilityScore -= 42;
+  stabilityScore = clampN(Math.round(stabilityScore), 0, 100);
+
+  let lifeScore = tribes >= 2 && alive >= 16 ? 100 : tribes >= 1 && alive >= 8 ? 84 : tribes >= 1 ? 66 : alive >= 8 ? 54 : alive > 0 ? 38 : 18;
+  if (wars >= 2) lifeScore -= 14;
+  else if (wars === 1) lifeScore -= 5;
+  lifeScore = clampN(Math.round(lifeScore), 0, 100);
+
+  let score = Math.round(clampN(
+    tempScore * 0.24 + moistScore * 0.18 + waterScore * 0.14 + bioScore * 0.16 + stabilityScore * 0.16 + lifeScore * 0.12,
+    0,
+    100,
+  ));
+  if (coreCracked) score = Math.min(score, 22);
+
+  const grade = score < 42 ? 'Stagnant' : score < 62 ? 'Kwetsbaar' : score < 82 ? 'Stabiel' : 'Bloeiend';
+  const tone = score < 42 ? 'crit' : score < 62 ? 'warn' : 'good';
+
+  return {
+    source: 'planet-fallback',
+    score,
+    grade,
+    tone,
+    seed: Number(s.seed ?? p?.currentSeed ?? 42071),
+    epoch: clampN(toNum(s.epoch, 0), 0, 1),
+    eraName: String(s.eraName ?? 'Stone'),
+    summary: {
+      temp,
+      moist,
+      water,
+      biodiversity,
+      volcanoes,
+      craters,
+      hotspots,
+      fires,
+      tribes,
+      alive,
+      floraCount,
+      wars,
+      buildings,
+      coreCracked,
+    },
+  };
+}
 
 function createMulberry32(seed) {
   let a = (seed >>> 0) || 1;
@@ -48,22 +168,50 @@ const TOOL_DEFS = [
       required: [],
     },
     handler(ctx, args) {
-      const fn = ctx.setVoxelMode;
-      const planet = ctx.planet;
-      const targetStrength = Number.isFinite(args?.strength)
-        ? Math.max(0, Math.min(1, Number(args.strength)))
-        : (args?.mode === 'smooth' ? 0 : args?.mode === 'hybrid' ? 0.5 : 1);
-      if (typeof fn === 'function') {
-        const res = fn(args?.mode ?? (targetStrength > 0.01 ? 'voxel' : 'smooth'), targetStrength);
-        return { ok: true, mode: args?.mode ?? (targetStrength > 0.01 ? 'voxel' : 'smooth'), strength: targetStrength, result: res };
+      const rawStrength = args?.strength;
+      const hasStrength = rawStrength !== null && rawStrength !== undefined && rawStrength !== '' && Number.isFinite(Number(rawStrength));
+      const modeStr = typeof args?.mode === 'string' ? args.mode.trim().toLowerCase() : null;
+      let targetStrength;
+      if (hasStrength) {
+        targetStrength = Math.max(0, Math.min(1, Number(rawStrength)));
+      } else if (modeStr === 'smooth' || modeStr === 'off' || modeStr === 'false') {
+        targetStrength = 0;
+      } else if (modeStr === 'hybrid') {
+        targetStrength = 0.5;
+      } else if (modeStr === 'voxel' || modeStr === 'on' || modeStr === 'true') {
+        targetStrength = 1;
+      } else if (typeof args?.mode === 'boolean') {
+        targetStrength = args.mode ? 1 : 0;
+      } else {
+        targetStrength = 1;
       }
-      if (planet && typeof planet.setVoxelStrength === 'function') {
-        planet.setVoxelStrength(targetStrength);
-        return { ok: true, mode: targetStrength > 0.01 ? 'voxel' : 'smooth', strength: targetStrength };
+
+      if (typeof ctx.setVoxelStrength === 'function') {
+        const applied = ctx.setVoxelStrength(targetStrength);
+        const finalStrength = Number.isFinite(Number(applied)) ? Math.max(0, Math.min(1, Number(applied))) : targetStrength;
+        return {
+          ok: true,
+          mode: finalStrength >= 0.5 ? 'voxel' : 'smooth',
+          strength: finalStrength,
+          result: applied,
+        };
+      }
+      if (typeof ctx.setVoxelMode === 'function') {
+        const res = ctx.setVoxelMode(targetStrength);
+        return {
+          ok: true,
+          mode: targetStrength >= 0.5 ? 'voxel' : 'smooth',
+          strength: targetStrength,
+          result: res,
+        };
+      }
+      if (ctx.planet && typeof ctx.planet.setVoxelStrength === 'function') {
+        ctx.planet.setVoxelStrength(targetStrength);
+        return { ok: true, mode: targetStrength >= 0.5 ? 'voxel' : 'smooth', strength: targetStrength };
       }
       if (ctx.voxelCore && typeof ctx.voxelCore.setMode === 'function') {
-        const res = ctx.voxelCore.setMode(args?.mode ?? targetStrength);
-        return { ok: true, mode: args?.mode ?? targetStrength, strength: targetStrength, result: res };
+        const res = ctx.voxelCore.setMode(targetStrength);
+        return { ok: true, mode: targetStrength >= 0.5 ? 'voxel' : 'smooth', strength: targetStrength, result: res };
       }
       return { ok: false, error: 'Voxel mode controller unavailable' };
     },
@@ -74,17 +222,36 @@ const TOOL_DEFS = [
     description: 'Query current Planet Eden voxelization mode and strength.',
     inputSchema: { type: 'object', properties: {}, required: [] },
     handler(ctx) {
+      if (typeof ctx.getVoxelStrength === 'function') {
+        const raw = Number(ctx.getVoxelStrength());
+        const strength = Number.isFinite(raw) ? Math.max(0, Math.min(1, raw)) : 1;
+        return { ok: true, mode: strength >= 0.5 ? 'voxel' : 'smooth', strength };
+      }
       if (typeof ctx.getVoxelMode === 'function') {
         const res = ctx.getVoxelMode();
-        return { ok: true, mode: res?.mode ?? res, strength: res?.strength ?? null };
+        if (res && typeof res === 'object') {
+          const rawS = Number(res.strength);
+          const strength = Number.isFinite(rawS)
+            ? Math.max(0, Math.min(1, rawS))
+            : (res.mode === 'smooth' || res.mode === false ? 0 : 1);
+          return { ok: true, mode: strength >= 0.5 ? 'voxel' : 'smooth', strength };
+        }
+        const strength = typeof res === 'number' && Number.isFinite(res)
+          ? Math.max(0, Math.min(1, res))
+          : (res === false || res === 'smooth' ? 0 : 1);
+        return { ok: true, mode: strength >= 0.5 ? 'voxel' : 'smooth', strength };
       }
       if (ctx.planet && typeof ctx.planet.getVoxelStrength === 'function') {
-        const strength = ctx.planet.getVoxelStrength();
-        return { ok: true, mode: strength > 0.01 ? 'voxel' : 'smooth', strength };
+        const raw = Number(ctx.planet.getVoxelStrength());
+        const strength = Number.isFinite(raw) ? Math.max(0, Math.min(1, raw)) : 1;
+        return { ok: true, mode: strength >= 0.5 ? 'voxel' : 'smooth', strength };
       }
       if (ctx.voxelCore && typeof ctx.voxelCore.getMode === 'function') {
         const res = ctx.voxelCore.getMode();
-        return { ok: true, mode: res };
+        const strength = typeof res === 'number' && Number.isFinite(res)
+          ? Math.max(0, Math.min(1, res))
+          : (res === false || res === 'smooth' ? 0 : 1);
+        return { ok: true, mode: strength >= 0.5 ? 'voxel' : 'smooth', strength };
       }
       return { ok: false, error: 'Voxel mode controller unavailable' };
     },
@@ -106,19 +273,28 @@ const TOOL_DEFS = [
       required: ['x', 'y', 'z'],
     },
     handler(ctx, args) {
-      const target = ctx.voxelCore?.carveSubvoxel
-        ? ctx.voxelCore
-        : (ctx.portals?.carveSubvoxel ? ctx.portals : null);
-      if (!target) return { ok: false, error: 'Sub-voxel carving subsystem unavailable' };
-      const res = target.carveSubvoxel(
-        Number(args.x) | 0,
-        Number(args.y) | 0,
-        Number(args.z) | 0,
-        Number(args.sx ?? 0) | 0,
-        Number(args.sy ?? 0) | 0,
-        Number(args.sz ?? 0) | 0,
-      );
-      return { ok: true, result: res };
+      const gx = Number(args.x ?? args.gx ?? 0) | 0;
+      const gy = Number(args.y ?? args.gy ?? 0) | 0;
+      const gz = Number(args.z ?? args.gz ?? 0) | 0;
+      const subX = Number(args.sx ?? args.subX ?? 0) | 0;
+      const subY = Number(args.sy ?? args.subY ?? 0) | 0;
+      const subZ = Number(args.sz ?? args.subZ ?? 0) | 0;
+
+      if (ctx.voxelCore && typeof ctx.voxelCore.carveSubvoxel === 'function') {
+        const res = ctx.voxelCore.carveSubvoxel(gx, gy, gz, subX, subY, subZ);
+        if (res === null || res === undefined || res?.ok === false) {
+          return { ok: false, error: res?.error ?? 'Sub-voxel carve failed' };
+        }
+        return { ok: true, result: res };
+      }
+      if (ctx.portals && typeof ctx.portals.carveSubvoxel === 'function') {
+        const res = ctx.portals.carveSubvoxel({ gx, gy, gz, subX, subY, subZ });
+        if (res === null || res === undefined || res?.ok === false) {
+          return { ok: false, error: res?.error ?? 'Sub-voxel carving unavailable (portals not booted)' };
+        }
+        return { ok: true, result: res };
+      }
+      return { ok: false, error: 'Sub-voxel carving subsystem unavailable' };
     },
   },
   {
@@ -159,11 +335,13 @@ const TOOL_DEFS = [
     description: 'List all registered greedy-meshed voxel entity kinds.',
     inputSchema: { type: 'object', properties: {}, required: [] },
     handler(ctx) {
-      if (ctx.voxelCore && Array.isArray(ctx.voxelCore.entityKinds)) {
-        return { ok: true, entities: ctx.voxelCore.entityKinds.slice() };
+      const kinds = ctx.voxelCore?.VOXEL_ENTITY_KINDS ?? ctx.voxelCore?.entityKinds ?? null;
+      if (Array.isArray(kinds)) {
+        return { ok: true, count: kinds.length, entities: kinds.slice() };
       }
       if (ctx.voxelCore && typeof ctx.voxelCore.listEntities === 'function') {
-        return { ok: true, entities: ctx.voxelCore.listEntities() };
+        const entities = ctx.voxelCore.listEntities();
+        return { ok: true, count: Array.isArray(entities) ? entities.length : 0, entities };
       }
       return { ok: false, error: 'Voxel entity catalog unavailable' };
     },
@@ -292,12 +470,20 @@ const TOOL_DEFS = [
     description: 'List active tribes with archetype profiles and stats.',
     inputSchema: { type: 'object', properties: {}, required: [] },
     handler(ctx) {
-      const tribes = ctx.genesis?.getState?.()?.tribes ?? ctx.planet?.getTribes?.() ?? null;
-      if (!tribes && !ctx.civEngine?.getAllProfiles) {
+      const fromGenesis = typeof ctx.genesis?.getTribes === 'function' ? ctx.genesis.getTribes() : null;
+      const fromWasm = typeof ctx.planet?.wasm?.getAllTribes === 'function' ? ctx.planet.wasm.getAllTribes(false) : null;
+      const fromPlanet = typeof ctx.planet?.getTribes === 'function' ? ctx.planet.getTribes() : null;
+      const fromGenesisState = Array.isArray(ctx.genesis?.getState?.()?.tribes) ? ctx.genesis.getState().tribes : null;
+      const rawTribes = (Array.isArray(fromGenesis) ? fromGenesis : null)
+        ?? (Array.isArray(fromWasm) ? fromWasm : null)
+        ?? (Array.isArray(fromPlanet) ? fromPlanet : null)
+        ?? fromGenesisState;
+      if (!rawTribes && !ctx.civEngine?.getAllProfiles) {
         return { ok: false, error: 'Civilization/tribe subsystem unavailable' };
       }
-      const list = Array.isArray(tribes) ? tribes : [];
-      const profiles = ctx.civEngine?.getAllProfiles ? ctx.civEngine.getAllProfiles(list) : list;
+      const list = Array.isArray(rawTribes) ? rawTribes : [];
+      const seed = Number(ctx.planet?.state?.seed ?? ctx.planet?.currentSeed ?? 42071);
+      const profiles = ctx.civEngine?.getAllProfiles ? ctx.civEngine.getAllProfiles(list, seed) : list;
       return { ok: true, count: profiles.length, tribes: profiles };
     },
   },
@@ -383,11 +569,14 @@ const TOOL_DEFS = [
     },
     handler(ctx, args) {
       const eras = Math.max(1, Math.min(200, Math.floor(Number(args?.eras) || 45)));
+      const hasSeed = args?.seed !== null && args?.seed !== undefined && args?.seed !== '' && Number.isFinite(Number(args.seed));
+      const seed = hasSeed ? Math.floor(Number(args.seed)) : undefined;
       if (ctx.genesis && typeof ctx.genesis.runSweep === 'function') {
-        return { ok: true, sweep: ctx.genesis.runSweep(eras, args?.seed) };
+        return { ok: true, sweep: ctx.genesis.runSweep(eras, seed) };
       }
       if (ctx.civEngine && typeof ctx.civEngine.runDeterminismSweep === 'function') {
-        return { ok: true, sweep: ctx.civEngine.runDeterminismSweep(args?.seed ?? 42071, eras) };
+        const fallbackSeed = seed ?? Number(ctx.planet?.state?.seed ?? ctx.planet?.currentSeed ?? 42071);
+        return { ok: true, sweep: ctx.civEngine.runDeterminismSweep(fallbackSeed, eras) };
       }
       return { ok: false, error: 'Determinism sweep subsystem unavailable' };
     },
@@ -425,10 +614,13 @@ const TOOL_DEFS = [
     description: 'Compute live Planet Eden ecosystem, biome, and civilization diagnostics.',
     inputSchema: { type: 'object', properties: {}, required: [] },
     handler(ctx) {
-      if (!ctx.genesis) return { ok: false, error: 'Genesis controller unavailable' };
-      const diag = ctx.genesis.getDiagnostics?.() ?? ctx.genesis.computeDiagnostics?.();
-      if (!diag) return { ok: false, error: 'Diagnostics method unavailable' };
-      return { ok: true, diagnostics: diag };
+      if (ctx.genesis) {
+        const diag = ctx.genesis.getDiagnostics?.() ?? ctx.genesis.computeDiagnostics?.();
+        if (diag) return { ok: true, diagnostics: diag };
+      }
+      const fallback = computeFallbackDiagnostics(ctx);
+      if (fallback) return { ok: true, diagnostics: fallback };
+      return { ok: false, error: 'Diagnostics subsystem unavailable' };
     },
   },
   {
@@ -454,11 +646,11 @@ const TOOL_DEFS = [
   {
     name: 'world.setWeather',
     category: 'world',
-    description: 'Set Planet Eden weather state (clear, cloudy, rain, storm, fog).',
+    description: 'Set Planet Eden weather state (clear, cloudy, rain, storm).',
     inputSchema: {
       type: 'object',
       properties: {
-        weather: { type: 'string', enum: ['clear', 'cloudy', 'rain', 'storm', 'fog'] },
+        weather: { type: 'string', enum: VALID_WEATHERS },
       },
       required: ['weather'],
     },
@@ -466,8 +658,15 @@ const TOOL_DEFS = [
       if (!ctx.planet || typeof ctx.planet.setWeather !== 'function') {
         return { ok: false, error: 'Planet weather controller unavailable' };
       }
-      const weather = String(args.weather || 'clear');
+      const weather = String(args.weather || 'clear').trim().toLowerCase();
+      if (!VALID_WEATHERS.includes(weather)) {
+        return { ok: false, error: `Unsupported weather: ${weather}. Expected one of ${VALID_WEATHERS.join(', ')}.` };
+      }
       ctx.planet.setWeather(weather);
+      if (ctx.genesis) {
+        ctx.genesis._weather = weather;
+        if (ctx.genesis._refs?.weatherSel) ctx.genesis._refs.weatherSel.value = weather;
+      }
       return { ok: true, weather };
     },
   },
@@ -532,18 +731,25 @@ const TOOL_DEFS = [
   {
     name: 'arsenal.setLoadout',
     category: 'arsenal',
-    description: 'Switch the FPS arsenal loadout mode (classic / extreme).',
+    description: 'Switch the FPS arsenal loadout mode (explorer / arsenal; legacy aliases classic / extreme accepted).',
     inputSchema: {
       type: 'object',
-      properties: { mode: { type: 'string' } },
+      properties: { mode: { type: 'string', enum: ['explorer', 'arsenal', 'classic', 'extreme'] } },
       required: ['mode'],
     },
     handler(ctx, args) {
       if (!ctx.arsenal || typeof ctx.arsenal.setLoadout !== 'function') {
         return { ok: false, error: 'Arsenal subsystem unavailable' };
       }
-      ctx.arsenal.setLoadout(args.mode);
-      return { ok: true, mode: args.mode };
+      const raw = String(args?.mode ?? '').trim().toLowerCase();
+      const normalized = raw === 'arsenal' || raw === 'extreme'
+        ? 'arsenal'
+        : (raw === 'explorer' || raw === 'classic' ? 'explorer' : null);
+      if (!normalized) {
+        return { ok: false, error: `Invalid loadout mode: ${args?.mode}. Expected "explorer" or "arsenal".` };
+      }
+      const applied = ctx.arsenal.setLoadout(normalized) ?? ctx.arsenal.loadout ?? normalized;
+      return { ok: true, mode: applied };
     },
   },
   {
@@ -646,12 +852,17 @@ const TOOL_DEFS = [
       required: ['frozen'],
     },
     handler(ctx, args) {
-      if (!ctx.planetDestruction || typeof ctx.planetDestruction.setTimeFrozen !== 'function') {
-        return { ok: false, error: 'Time-Stop subsystem unavailable' };
-      }
       const frozen = Boolean(args.frozen);
-      ctx.planetDestruction.setTimeFrozen(frozen);
-      return { ok: true, frozen };
+      if (typeof ctx.setTimeFrozen === 'function') {
+        const applied = Boolean(ctx.setTimeFrozen(frozen));
+        return { ok: true, frozen: applied };
+      }
+      if (ctx.planetDestruction && typeof ctx.planetDestruction.setTimeFrozen === 'function') {
+        ctx.planetDestruction.setTimeFrozen(frozen);
+        ctx.portals?.setTimeFrozen?.(frozen);
+        return { ok: true, frozen };
+      }
+      return { ok: false, error: 'Time-Stop subsystem unavailable' };
     },
   },
 
@@ -667,12 +878,15 @@ const TOOL_DEFS = [
     },
     handler(ctx, args) {
       const enabled = Boolean(args.enabled);
-      if (ctx.observerCamera && typeof ctx.observerCamera.setEnabled === 'function') {
-        ctx.observerCamera.setEnabled(enabled);
-        return { ok: true, enabled };
+      const obsCam = ctx.observerCamera ?? ctx.genesis?.getObserverCamera?.() ?? null;
+      if (obsCam && typeof obsCam.setEnabled === 'function') {
+        obsCam.setEnabled(enabled);
+        ctx.genesis?._syncDirectorUi?.();
+        ctx.genesis?._syncObserverTimer?.();
+        return { ok: true, enabled: typeof obsCam.isEnabled === 'function' ? Boolean(obsCam.isEnabled()) : enabled };
       }
       if (ctx.genesis && typeof ctx.genesis.toggleObserverCamera === 'function') {
-        const current = Boolean(ctx.genesis.getEmergentCiv?.()?.observerCamera?.isEnabled?.());
+        const current = Boolean(ctx.genesis.getObserverCamera?.()?.isEnabled?.());
         if (current !== enabled) ctx.genesis.toggleObserverCamera();
         return { ok: true, enabled };
       }
@@ -712,12 +926,16 @@ const TOOL_DEFS = [
       required: ['mode'],
     },
     handler(ctx, args) {
-      if (!ctx.visualEffects || typeof ctx.visualEffects.setVisor !== 'function') {
-        return { ok: false, error: 'VisualEffects visor subsystem unavailable' };
+      const mode = String(args.mode || 'off').trim().toLowerCase();
+      if (ctx.pipeline && typeof ctx.pipeline.setVisor === 'function') {
+        const applied = ctx.pipeline.setVisor(mode) ?? mode;
+        return { ok: true, mode: applied };
       }
-      const mode = String(args.mode || 'off');
-      ctx.visualEffects.setVisor(mode);
-      return { ok: true, mode };
+      if (ctx.visualEffects && typeof ctx.visualEffects.setVisor === 'function') {
+        const applied = ctx.visualEffects.setVisor(mode) ?? mode;
+        return { ok: true, mode: applied };
+      }
+      return { ok: false, error: 'VisualEffects visor subsystem unavailable' };
     },
   },
   {
@@ -803,6 +1021,9 @@ const TOOL_DEFS = [
         return { ok: false, error: 'AI Portals blueprint import unavailable' };
       }
       const res = ctx.portals.importBlueprintCode(String(args.code || ''));
+      if (!res || res.ok === false) {
+        return { ok: false, error: res?.error ?? 'Blueprint import failed', result: res ?? null };
+      }
       return { ok: true, result: res };
     },
   },
@@ -977,7 +1198,11 @@ const TOOL_DEFS = [
         return { ok: false, error: 'ExponentialEvolutionEngine unavailable' };
       }
       const tree = evo.getPhylogeneticTree();
-      const count = Array.isArray(tree) ? tree.length : (Array.isArray(tree?.nodes) ? tree.nodes.length : 0);
+      const count = Array.isArray(tree)
+        ? tree.length
+        : (Number.isFinite(Number(tree?.totalSpecies))
+          ? Number(tree.totalSpecies)
+          : (Array.isArray(tree?.nodes) ? tree.nodes.length : (Array.isArray(tree?.roots) ? tree.roots.length : 0)));
       return { ok: true, count, tree };
     },
   },
@@ -1041,7 +1266,13 @@ const TOOL_DEFS = [
       if (!COSMOS_BODY_IDS.includes(bodyId)) {
         return { ok: false, error: `Invalid bodyId: ${bodyId}` };
       }
-      const result = cosmos.focusBody(bodyId, ctx.renderer ?? null);
+      const ev = ctx.pipeline?.evaluator;
+      if (ev && typeof ev.clearBinding === 'function') {
+        ev.clearBinding('zoom');
+        ev.clearBinding('orbit');
+        ev.clearBinding('focus');
+      }
+      const result = cosmos.focusBody(bodyId, ctx.planet ?? ctx.renderer ?? null, ctx.renderer ?? null);
       if (result && typeof result === 'object' && result.ok === false) {
         return { ok: false, bodyId, error: result.error ?? 'Failed to focus body', result };
       }
@@ -1068,7 +1299,13 @@ const TOOL_DEFS = [
       if (!COSMOS_BODY_IDS.includes(bodyId)) {
         return { ok: false, error: `Invalid bodyId: ${bodyId}` };
       }
-      const result = cosmos.diveToBody(bodyId, ctx.renderer ?? null);
+      const ev = ctx.pipeline?.evaluator;
+      if (ev && typeof ev.clearBinding === 'function') {
+        ev.clearBinding('zoom');
+        ev.clearBinding('orbit');
+        ev.clearBinding('focus');
+      }
+      const result = cosmos.diveToBody(bodyId, ctx.planet ?? ctx.renderer ?? null, ctx.renderer ?? null);
       if (result && typeof result === 'object' && result.ok === false) {
         return { ok: false, bodyId, error: result.error ?? 'Failed to dive to body', result };
       }
@@ -1227,7 +1464,7 @@ export class EdenSandboxApi {
     const destroyWin = win?.__edenDestroy ?? null;
     const expWin = win?.__edenGenesisExp ?? null;
     const genesis = this._deps.genesis ?? win?.__edenGenesis ?? settingsRt?.genesis ?? null;
-    const pipeline = settingsRt?.pipeline ?? null;
+    const pipeline = this._deps.pipeline ?? settingsRt?.pipeline ?? null;
 
     const evolution = this._deps.evolution
       ?? expWin?.evolution
@@ -1245,7 +1482,19 @@ export class EdenSandboxApi {
       ?? win?.__edenGenesis?.getGeopolitics?.()
       ?? null;
 
+    const setVoxelStrength = this._deps.setVoxelStrength
+      ?? (this._deps.setVoxelMode && this._deps.setVoxelMode !== phase3?.setVoxelMode ? null : phase3?.setVoxelStrength)
+      ?? pipeline?.planet?.renderer?.setVoxelStrength
+      ?? pipeline?.planet?.setVoxelStrength
+      ?? null;
+    const getVoxelStrength = this._deps.getVoxelStrength
+      ?? (this._deps.getVoxelMode && this._deps.getVoxelMode !== phase3?.getVoxelMode ? null : phase3?.getVoxelStrength)
+      ?? pipeline?.planet?.renderer?.getVoxelStrength
+      ?? pipeline?.planet?.getVoxelStrength
+      ?? null;
+
     return {
+      pipeline,
       voxelCore: this._deps.voxelCore ?? phase3?.voxelCore ?? null,
       rigManager: this._deps.rigManager ?? phase3?.rigManager ?? null,
       civEngine: this._deps.civEngine ?? phase3?.civEngine ?? genesis?.getEmergentCiv?.() ?? null,
@@ -1258,11 +1507,14 @@ export class EdenSandboxApi {
       planetDestruction: this._deps.planetDestruction ?? destroyWin?.planetDestruction ?? pipeline?.planetDestruction ?? null,
       arsenal: this._deps.arsenal ?? destroyWin?.arsenal ?? null,
       visualEffects: this._deps.visualEffects ?? pipeline?.planet?.renderer?.visualEffects ?? pipeline?.planet?.renderer?.vfx ?? pipeline ?? null,
-      observerCamera: this._deps.observerCamera ?? phase3?.observerCamera ?? genesis?.getEmergentCiv?.()?.observerCamera ?? null,
+      observerCamera: this._deps.observerCamera ?? phase3?.observerCamera ?? genesis?.getObserverCamera?.() ?? null,
       logicBay: this._deps.logicBay ?? phase2?.logicBay ?? null,
       portals: this._deps.portals ?? win?.__edenPortals ?? null,
       camera: this._deps.camera ?? pipeline?.camera ?? null,
       getTelemetry: this._deps.getTelemetry ?? null,
+      setTimeFrozen: this._deps.setTimeFrozen ?? phase2?.setTimeFrozen ?? null,
+      setVoxelStrength,
+      getVoxelStrength,
       setVoxelMode: this._deps.setVoxelMode ?? null,
       getVoxelMode: this._deps.getVoxelMode ?? null,
     };
@@ -1345,7 +1597,7 @@ export class EdenSandboxApi {
 }
 
 const RIVAL_RIG_KINDS = ['voxel-rover', 'voxel-skiff', 'voxel-turret'];
-const RIVAL_WEATHERS = ['clear', 'cloudy', 'rain', 'storm', 'fog'];
+const RIVAL_WEATHERS = ['clear', 'cloudy', 'rain', 'storm'];
 const RIVAL_DNA_GENES = ['size', 'speed', 'armor', 'biolum', 'intelligence', 'metabolism'];
 const RIVAL_WHISPERS = [
   'The Rival Architect claims the high plateau!',
@@ -1539,7 +1791,7 @@ export class RivalGodAgent {
       ?? (typeof this._api?._resolveContext === 'function' ? this._api._resolveContext().genesis : null);
     if (genesis && typeof genesis.logChronicle === 'function') {
       try {
-        genesis.logChronicle(plan.icon, plan.label, res?.ok ? 'warn' : 'info');
+        genesis.logChronicle(plan.icon, plan.label, res?.ok ? 'power' : 'info');
       } catch {
         // Non-fatal chronicle hook guard.
       }

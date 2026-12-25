@@ -469,6 +469,17 @@ const U = (e) => {
             } catch {}
             return;
           }
+          if (e.code === "KeyR" && !e.repeat && _destroy?.isArsenalMode?.()) {
+            e.preventDefault();
+            try {
+              if (window.parent?.__edenDestroy?.arsenal?.toggleRadial) {
+                window.parent.__edenDestroy.arsenal.toggleRadial();
+              } else {
+                window.parent?.__edenMobileHud?.onToggleWeaponWheel?.();
+              }
+            } catch {}
+            return;
+          }
           if (e.code === "KeyR" && !e.repeat && (t.getActiveSlot?.() ?? 0) === 6) {
             e.preventDefault();
             try {
@@ -502,7 +513,7 @@ const U = (e) => {
             }, 220);
             return;
           }
-          if (e.code === "KeyQ" && !e.repeat && t.locomotionMode !== "fly") {
+          if (e.code === "KeyQ" && !e.repeat && (d ? d.state.mode : "fly") !== "fly") {
             e.preventDefault();
             if (window.__pgQTimer) clearTimeout(window.__pgQTimer);
             window.__pgQHeld = !1;
@@ -546,13 +557,43 @@ const U = (e) => {
         e.altKey ||
         ((e.code === "KeyF" || e.code === "KeyJ") && !e.repeat
           ? (l.setLocomotionMode("walk"), e.preventDefault())
-          : e.code === "KeyR"
-            ? (t.setFreeFly(!1), t.resetLook(), e.preventDefault())
-            : e.code === "KeyV"
-              ? (t.summonPortal(), e.preventDefault())
-              : e.code === "Space" &&
-                ((t.settings.paused = !t.settings.paused), e.preventDefault()));
+          : e.code === "KeyR" && _destroy?.isArsenalMode?.()
+            ? (e.preventDefault(), (() => {
+                try {
+                  if (window.parent?.__edenDestroy?.arsenal?.toggleRadial) {
+                    window.parent.__edenDestroy.arsenal.toggleRadial();
+                  } else {
+                    window.parent?.__edenMobileHud?.onToggleWeaponWheel?.();
+                  }
+                } catch {}
+              })())
+            : e.code === "KeyR"
+              ? (t.setFreeFly(!1), t.resetLook(), e.preventDefault())
+              : e.code === "KeyV"
+                ? (t.summonPortal(), e.preventDefault())
+                : e.code === "Space" &&
+                  ((t.settings.paused = !t.settings.paused), e.preventDefault()));
     }
+  },
+  clearHoldTimers = () => {
+    if (_eHoldTimer) {
+      clearTimeout(_eHoldTimer);
+      _eHoldTimer = null;
+    }
+    if (_eGrappled) {
+      _eGrappled = !1;
+      t?.releaseGrapple?.(!0);
+    }
+    if (window.__pgQTimer) {
+      clearTimeout(window.__pgQTimer);
+      window.__pgQTimer = null;
+    }
+    window.__pgQHeld = !1;
+    if (window.__vxVTimer) {
+      clearTimeout(window.__vxVTimer);
+      window.__vxVTimer = null;
+    }
+    window.__vxVHeld = !1;
   },
   te = (e) => {
     if (!t) return;
@@ -595,6 +636,7 @@ const U = (e) => {
   },
   re = () => {
     stopArsenalHold();
+    clearHoldTimers();
     if (((V = !1), (A = -1), !!t))
       for (const e of Object.keys(t.flyKeys)) t.flyKeys[e] = !1;
   },
@@ -685,6 +727,7 @@ function P() {
     bvhTriCount: d?.state.bvhTriCount ?? 0,
     floorY: d?.state.lastFloorY ?? null,
     altitude: d ? d.state.altitude : 0,
+    surface: d ? (d.state.surface || "portal") : "portal",
     aimTarget: t?.freeFly && d ? d.state.aimTarget : null,
     activeSlot: t?.getActiveSlot?.() ?? 0,
     flashlight: !!t?.getFlashlight?.(),
@@ -993,6 +1036,7 @@ const l = {
                 l.onPortalCrossing?.(i);
               } catch {}
             },
+            onSpellGesture: (name, meta) => _destroy?.triggerSpellGesture?.(name, meta),
           })),
           _cachedHydraCanvas &&
             (s?.setHydraCanvas?.(_cachedHydraCanvas),
@@ -1132,13 +1176,22 @@ const l = {
       _destroy = null;
     }
     stopArsenalHold();
+    clearHoldTimers();
     ((v = !1), t && (t.dispose(), (t = null)), (L = null));
   },
   async jumpToWorld(e, r) {
     if (!t) return !1;
     stopArsenalHold();
+    if (v) {
+      v = !1;
+      t._desktopInEden = !1;
+    }
     const ok = await t.jumpToWorld(e, r);
-    if (ok) _destroy?.onWorldChange?.(t.cur?.scene || null);
+    if (ok) {
+      v = !1;
+      t._desktopInEden = !1;
+      _destroy?.onWorldChange?.(t.cur?.scene || null);
+    }
     return ok;
   },
   preloadWorld(e) {
@@ -1265,9 +1318,13 @@ const l = {
       if (e === "fly") {
         d.setMode("fly", t.freeVel, t.freePos, o);
         !v && o && d.refreshColliders?.(o, !0);
-      } else if (r) {
+      } else if (r || !d.state.grounded) {
         d.state.mode = "walk";
-        !v && o && d.findSafeSpawn?.(o, t.freePos, t.cur?.path);
+        if (!v && o) {
+          d.findSafeSpawn?.(o, t.freePos, t.cur?.path);
+        } else {
+          d.setMode("walk", t.freeVel, t.freePos, o);
+        }
       } else {
         d.setMode("walk", t.freeVel, t.freePos, o);
       }

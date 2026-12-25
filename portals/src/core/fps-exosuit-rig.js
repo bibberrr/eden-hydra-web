@@ -48,6 +48,7 @@ export function createFpsExosuitRig() {
     nvg: 0x42ff7a,
     thermal: 0xff6e2e,
     sonar: 0x4cb8ff,
+    heatmap: 0xff9a1f,
   };
   const accentColor = new THREE.Color(0x24f2da);
   const targetAccent = new THREE.Color(0x24f2da);
@@ -2245,6 +2246,52 @@ export function createFpsExosuitRig() {
     updateWristDisplay(st);
   }
 
+  function dispose() {
+    try {
+      setVrHandsMode(null, null, false);
+    } catch {}
+    for (let i = sonarPulses.length - 1; i >= 0; i--) {
+      const p = sonarPulses[i];
+      p.mesh?.parent?.remove?.(p.mesh);
+      p.mesh?.geometry?.dispose?.();
+      p.mat?.dispose?.();
+    }
+    sonarPulses.length = 0;
+    const geos = new Set();
+    const matSet = new Set(Object.values(mats));
+    const texSet = new Set([wristTex, spotTex, pgLedTex, vtLedTex]);
+    const roots = [rigRoot, armsRoot, bodyRoot, leftArm?.root, rightArm?.root, flashPool, sonarRoot];
+    for (const r of roots) {
+      if (!r) continue;
+      r.traverse((obj) => {
+        if (obj.geometry && typeof obj.geometry.dispose === "function") geos.add(obj.geometry);
+        if (obj.material) {
+          const list = Array.isArray(obj.material) ? obj.material : [obj.material];
+          for (const m of list) {
+            if (!m) continue;
+            matSet.add(m);
+            for (const v of Object.values(m)) {
+              if (v && v.isTexture) texSet.add(v);
+            }
+          }
+        }
+      });
+    }
+    if (rigRoot.parent) rigRoot.parent.remove(rigRoot);
+    if (leftArm?.root?.parent && leftArm.root.parent !== armsRoot) leftArm.root.parent.remove(leftArm.root);
+    if (rightArm?.root?.parent && rightArm.root.parent !== armsRoot) rightArm.root.parent.remove(rightArm.root);
+    for (const tex of texSet) {
+      try { tex?.dispose?.(); } catch {}
+    }
+    for (const m of matSet) {
+      try { m?.dispose?.(); } catch {}
+    }
+    for (const g of geos) {
+      try { g?.dispose?.(); } catch {}
+    }
+    state.visible = false;
+  }
+
   return {
     state,
     rigRoot,
@@ -2287,6 +2334,7 @@ export function createFpsExosuitRig() {
     triggerArsenalFire,
     getArsenalMuzzleWorldPos,
     update,
+    dispose,
     getDebugInfo() {
       return {
         visible: state.visible,

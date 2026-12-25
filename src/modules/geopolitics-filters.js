@@ -266,6 +266,8 @@ export class GeopoliticsFiltersEngine {
     this._routes = [];
     this._events = [];
     this._resolvedFilters = [];
+    this._defendedCrisisCount = 0;
+    this._failedCrisisCount = 0;
     this._activeCrisis = null;
     this._filtersEnabled = true;
     this._shield = 25;
@@ -312,6 +314,8 @@ export class GeopoliticsFiltersEngine {
     }
     this._events = [];
     this._resolvedFilters = [];
+    this._defendedCrisisCount = 0;
+    this._failedCrisisCount = 0;
     this._activeCrisis = null;
     this._filtersEnabled = true;
     this._shield = 25;
@@ -407,23 +411,47 @@ export class GeopoliticsFiltersEngine {
     c.kardashevPenalty = round4(clamp(c.severity * (0.12 + 0.58 * progressRatio) * residual, 0, 0.85));
   }
 
-  _resolveActiveCrisis(viaDefense = true) {
+  _resolveActiveCrisis(viaDefense = true, outcome = null) {
     const c = this._activeCrisis;
     if (!c) return null;
+    const finalOutcome = outcome || (viaDefense ? 'defended' : 'impact');
     const summary = {
       id: c.id,
       name: c.name,
       icon: c.icon,
       resolvedAtEra: this._era,
       viaDefense: Boolean(viaDefense),
+      outcome: finalOutcome,
+      failed: finalOutcome === 'impact',
+      popImpact: c.popImpact ?? 0,
+      kardashevPenalty: c.kardashevPenalty ?? 0,
     };
     this._resolvedFilters.push(summary);
     if (this._resolvedFilters.length > MAX_RESOLVED_HISTORY) {
       this._resolvedFilters.shift();
     }
-    this._activeCrisis = null;
-    this._crisisCooldown = 28;
-    this._pushEvent('🛡', `${c.name} afgewend door planetaire verdediging.`, 'shield');
+    if (finalOutcome === 'impact') {
+      this._failedCrisisCount += 1;
+      const lossFactor = clamp(c.popImpact ?? (c.severity * 0.35), 0.08, 0.65);
+      for (const f of this._factions) {
+        if (f.alive !== false && f.population > 0) {
+          f.population = Math.max(10, Math.round(f.population * (1 - lossFactor)));
+        }
+      }
+      this._shield = round2(clamp(this._shield * 0.4, 0, 100));
+      this._activeCrisis = null;
+      this._crisisCooldown = 36;
+      this._pushEvent(
+        c.icon || '💥',
+        `${c.name} bereikte 100% — beschavingsklap (-${Math.round(lossFactor * 100)}% pop).`,
+        'crisis'
+      );
+    } else {
+      this._defendedCrisisCount += 1;
+      this._activeCrisis = null;
+      this._crisisCooldown = 28;
+      this._pushEvent('🛡', `${c.name} afgewend door planetaire verdediging.`, 'shield');
+    }
     return summary;
   }
 
@@ -630,6 +658,12 @@ export class GeopoliticsFiltersEngine {
 
   setFiltersEnabled(on) {
     const next = Boolean(on);
+    if (!next && this._activeCrisis) {
+      const clearedName = this._activeCrisis.name;
+      this._activeCrisis = null;
+      this._crisisCooldown = Math.max(this._crisisCooldown, 20);
+      this._pushEvent('🟢', `${clearedName} beëindigd (Great Filters uitgeschakeld).`, 'filter');
+    }
     if (next !== this._filtersEnabled) {
       this._filtersEnabled = next;
       this._pushEvent(
@@ -684,7 +718,7 @@ export class GeopoliticsFiltersEngine {
       mitigated = true;
 
       if (this._activeCrisis.defenseProgress >= 100) {
-        this._resolveActiveCrisis(true);
+        this._resolveActiveCrisis(true, 'defended');
         resolved = true;
       } else {
         this._pushEvent(
@@ -761,8 +795,14 @@ export class GeopoliticsFiltersEngine {
       }
     }
 
-    const timeScale = clamp(Number(state?.timeScale) || 1, 1, 1000);
+    const hasExplicitScale = state && state.timeScale !== undefined && state.timeScale !== null && Number.isFinite(Number(state.timeScale));
+    if (hasExplicitScale && Number(state.timeScale) <= 0) {
+      this._rebuildRoutes();
+      return this.getState();
+    }
+    const timeScale = hasExplicitScale ? clamp(Number(state.timeScale), 1, 1000) : 1;
     const timeFactor = clamp(1 + Math.log10(timeScale) * 0.85, 1, 3.6);
+    const shieldScale = 1 + (timeFactor - 1) * 0.5;
     this._stepCount++;
 
     // Count ideologies & diplomacy
@@ -818,13 +858,13 @@ export class GeopoliticsFiltersEngine {
         100
       );
       this._armsRace = round2(
-        clamp(this._armsRace + (armsTarget - this._armsRace) * clamp(safeDt * 0.25, 0, 0.4), 0, 100)
+        clamp(this._armsRace + (armsTarget - this._armsRace) * clamp(safeDt * 0.25 * timeFactor, 0, 0.5), 0, 100)
       );
 
       // Crisis & Planetary Defense Shield lifecycle
       if (this._activeCrisis) {
         const c = this._activeCrisis;
-        const shieldDecay = (1.15 + c.severity * 1.35) * safeDt;
+        const shieldDecay = (1.15 + c.severity * 1.35) * safeDt * shieldScale;
         this._shield = round2(clamp(this._shield - shieldDecay, 0, 100));
 
         const scienceMitigation = 1 - Math.min(0.32, scienceCount * 0.08);
@@ -838,11 +878,13 @@ export class GeopoliticsFiltersEngine {
         this._updateCrisisMetrics();
 
         if (c.defenseProgress >= 100) {
-          this._resolveActiveCrisis(true);
+          this._resolveActiveCrisis(true, 'defended');
+        } else if (c.progress >= 100) {
+          this._resolveActiveCrisis(false, 'impact');
         }
       } else {
         // Gentle shield decay in peacetime
-        this._shield = round2(clamp(this._shield - safeDt * 0.12, 0, 100));
+        this._shield = round2(clamp(this._shield - safeDt * 0.12 * shieldScale, 0, 100));
         this._crisisCooldown = Math.max(0, this._crisisCooldown - safeDt * timeFactor);
 
         // Occasional automatic Great Filter roll ONLY when enabled, no crisis active, and era >= 3
@@ -913,6 +955,9 @@ export class GeopoliticsFiltersEngine {
       filtersEnabled: this._filtersEnabled,
       activeCrisis: this._activeCrisis ? { ...this._activeCrisis } : null,
       resolvedFilters: this._resolvedFilters.map((x) => ({ ...x })),
+      resolvedCount: this._resolvedFilters.length,
+      defendedCount: this._defendedCrisisCount,
+      failedCount: this._failedCrisisCount,
     };
   }
 
@@ -933,6 +978,8 @@ export class GeopoliticsFiltersEngine {
       armsRace: this._armsRace,
       crisisCooldown: this._crisisCooldown,
       stepCount: this._stepCount,
+      defendedCrisisCount: this._defendedCrisisCount,
+      failedCrisisCount: this._failedCrisisCount,
       factions: this._factions.map((f) => ({ ...f })),
       relations: Array.from(this._relations.values()).map((r) => ({ ...r })),
       activeCrisis: this._activeCrisis ? { ...this._activeCrisis } : null,
@@ -1018,16 +1065,31 @@ export class GeopoliticsFiltersEngine {
         this._resolvedFilters = data.resolvedFilters
           .filter((x) => x && typeof x === 'object' && x.id)
           .slice(-MAX_RESOLVED_HISTORY)
-          .map((x) => ({
-            id: String(x.id),
-            name: String(x.name || x.id),
-            icon: String(x.icon || '🛡'),
-            resolvedAtEra: clamp(Math.floor(Number(x.resolvedAtEra) || 0), 0, MAX_ERA),
-            viaDefense: x.viaDefense !== false,
-          }));
+          .map((x) => {
+            const viaDefense = x.viaDefense !== false;
+            const outcome = typeof x.outcome === 'string' ? x.outcome : (viaDefense ? 'defended' : 'impact');
+            return {
+              id: String(x.id),
+              name: String(x.name || x.id),
+              icon: String(x.icon || '🛡'),
+              resolvedAtEra: clamp(Math.floor(Number(x.resolvedAtEra) || 0), 0, MAX_ERA),
+              viaDefense,
+              outcome,
+              failed: Boolean(x.failed ?? outcome === 'impact'),
+              popImpact: Number.isFinite(Number(x.popImpact)) ? round4(clamp(Number(x.popImpact), 0, 0.85)) : 0,
+              kardashevPenalty: Number.isFinite(Number(x.kardashevPenalty)) ? round4(clamp(Number(x.kardashevPenalty), 0, 0.85)) : 0,
+            };
+          });
       } else {
         this._resolvedFilters = [];
       }
+
+      this._defendedCrisisCount = Number.isFinite(Number(data.defendedCrisisCount))
+        ? Math.max(0, Math.floor(Number(data.defendedCrisisCount)))
+        : this._resolvedFilters.filter((x) => !x.failed).length;
+      this._failedCrisisCount = Number.isFinite(Number(data.failedCrisisCount))
+        ? Math.max(0, Math.floor(Number(data.failedCrisisCount)))
+        : this._resolvedFilters.filter((x) => x.failed).length;
 
       this._events = [];
       this._rebuildRoutes();

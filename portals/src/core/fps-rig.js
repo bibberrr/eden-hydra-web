@@ -2982,6 +2982,37 @@ export function createFpsRig(opts = {}) {
     return state;
   }
 
+  function dispose() {
+    try {
+      invalidateColliders();
+    } catch {}
+    if (viewModelGroup) {
+      viewModelGroup.parent?.remove?.(viewModelGroup);
+      viewModelGroup = null;
+    }
+    if (energyFloorMesh) {
+      energyFloorMesh.parent?.remove?.(energyFloorMesh);
+      energyFloorMesh.geometry?.dispose?.();
+      energyFloorMesh.material?.map?.dispose?.();
+      energyFloorMesh.material?.dispose?.();
+      energyFloorMesh = null;
+    }
+    if (grappleBeamMesh) {
+      grappleBeamMesh.parent?.remove?.(grappleBeamMesh);
+      grappleBeamMesh.geometry?.dispose?.();
+      grappleBeamMesh.material?.dispose?.();
+      grappleBeamMesh = null;
+    }
+    if (grappleAnchorMesh) {
+      grappleAnchorMesh.parent?.remove?.(grappleAnchorMesh);
+      grappleAnchorMesh.geometry?.dispose?.();
+      grappleAnchorMesh.material?.dispose?.();
+      grappleAnchorMesh = null;
+    }
+    state.grappling = false;
+    state.energyFloor = false;
+  }
+
   return {
     state,
     refreshColliders,
@@ -3013,5 +3044,6 @@ export function createFpsRig(opts = {}) {
     triggerRecoil: (amount = 0.045) => {
       state.recoilZ = Math.max(state.recoilZ, amount);
     },
+    dispose,
   };
 }

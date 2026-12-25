@@ -11,6 +11,8 @@ import * as THREE from 'three/webgpu';
 import { buildVoxelEntityGeometry, VoxelDestructibleStructure } from './voxel-world-core.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
+const FWD = new THREE.Vector3(0, 0, 1);
+const RIGHT_REF = new THREE.Vector3(1, 0, 0);
 const DEBRIS_POOL_SIZE = 180;
 const MEGACITY_COUNT = 10;
 const ASTEROID_COUNT = 18;
@@ -80,7 +82,7 @@ export const COSMOS_BODIES = Object.freeze({
     gravity: 0.0,
     orbitRadius: 300,
     icon: '☀️',
-    minEra: 9,
+    minEra: 8,
   }),
 });
 
@@ -142,6 +144,10 @@ const _tmpV1 = new THREE.Vector3();
 const _tmpV2 = new THREE.Vector3();
 const _tmpV3 = new THREE.Vector3();
 const _tmpV4 = new THREE.Vector3();
+const _tmpV5 = new THREE.Vector3();
+const _tmpV6 = new THREE.Vector3();
+const _tmpV7 = new THREE.Vector3();
+const _tmpV8 = new THREE.Vector3();
 const _tmpNormal = new THREE.Vector3();
 const _tmpQuat = new THREE.Quaternion();
 const _tmpEuler = new THREE.Euler();
@@ -303,7 +309,80 @@ function _buildSteppedVoxelPlanetGeometry({
   geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   geo.computeBoundingSphere();
   geo.computeBoundingBox();
+  geo.userData = geo.userData || {};
+  geo.userData.voxelGrid = {
+    gridSize: n,
+    half,
+    voxSize,
+    solid,
+    radius,
+  };
   return geo;
+}
+
+/**
+ * Exact 3D Amanatides-Woo DDA ray-vs-voxel surface radius query along unit direction `localDir`
+ * against a stepped voxel planet's `solid[]` occupancy grid.
+ */
+function _sampleVoxelBodySurfaceRadius(meta, localDir) {
+  if (!meta || !meta.solid) return meta?.radius ?? 14;
+  const len = Math.hypot(localDir.x, localDir.y, localDir.z);
+  const dx = len > 1e-8 ? localDir.x / len : 0;
+  const dy = len > 1e-8 ? localDir.y / len : 1;
+  const dz = len > 1e-8 ? localDir.z / len : 0;
+
+  const n = meta.gridSize;
+  const voxSize = meta.voxSize;
+  const solid = meta.solid;
+  const u0 = n * 0.5;
+
+  let ix = Math.floor(u0);
+  let iy = Math.floor(u0);
+  let iz = Math.floor(u0);
+  if (ix >= n) ix = n - 1;
+  if (iy >= n) iy = n - 1;
+  if (iz >= n) iz = n - 1;
+
+  const stepX = dx > 1e-12 ? 1 : dx < -1e-12 ? -1 : 0;
+  const stepY = dy > 1e-12 ? 1 : dy < -1e-12 ? -1 : 0;
+  const stepZ = dz > 1e-12 ? 1 : dz < -1e-12 ? -1 : 0;
+
+  let tMaxX = stepX > 0 ? (ix + 1 - u0) / dx : stepX < 0 ? (ix - u0) / dx : Infinity;
+  let tMaxY = stepY > 0 ? (iy + 1 - u0) / dy : stepY < 0 ? (iy - u0) / dy : Infinity;
+  let tMaxZ = stepZ > 0 ? (iz + 1 - u0) / dz : stepZ < 0 ? (iz - u0) / dz : Infinity;
+
+  const tDeltaX = stepX !== 0 ? Math.abs(1 / dx) : Infinity;
+  const tDeltaY = stepY !== 0 ? Math.abs(1 / dy) : Infinity;
+  const tDeltaZ = stepZ !== 0 ? Math.abs(1 / dz) : Infinity;
+
+  let bestS = 0;
+  const maxSteps = n * 3 + 6;
+  for (let step = 0; step < maxSteps; step++) {
+    if (ix < 0 || ix >= n || iy < 0 || iy >= n || iz < 0 || iz >= n) break;
+    const sExit = Math.min(tMaxX, tMaxY, tMaxZ);
+    if (solid[ix + iz * n + iy * n * n]) {
+      bestS = sExit;
+    }
+    if (tMaxX <= tMaxY && tMaxX <= tMaxZ) {
+      ix += stepX;
+      tMaxX += tDeltaX;
+    } else if (tMaxY <= tMaxZ) {
+      iy += stepY;
+      tMaxY += tDeltaY;
+    } else {
+      iz += stepZ;
+      tMaxZ += tDeltaZ;
+    }
+  }
+  return bestS > 0 ? bestS * voxSize : meta.radius;
+}
+
+function _tangentBasisForDir(dir, outTan, outBitan) {
+  const ref = Math.abs(dir.y) > 0.92 ? RIGHT_REF : UP;
+  outTan.crossVectors(ref, dir);
+  if (outTan.lengthSq() < 1e-8) outTan.set(1, 0, 0);
+  outTan.normalize();
+  outBitan.crossVectors(dir, outTan).normalize();
 }
 
 /**
@@ -574,6 +653,8 @@ export class CosmosSolarSystemManager {
    * @param {THREE.Object3D|null} [opts.sunObject]
    * @param {number} [opts.planetRadius=50]
    * @param {((dir: THREE.Vector3) => number)|null} [opts.getSurfaceRadius=null]
+   * @param {((dir: THREE.Vector3) => object|null)|null} [opts.getSurfaceInfo=null]
+   * @param {((dir: THREE.Vector3) => boolean)|null} [opts.isLandAtDir=null]
    * @param {((info: object) => void)|null} [opts.onDestruction=null]
    */
   constructor({
@@ -582,6 +663,8 @@ export class CosmosSolarSystemManager {
     sunObject = null,
     planetRadius = 50,
     getSurfaceRadius = null,
+    getSurfaceInfo = null,
+    isLandAtDir = null,
     onDestruction = null,
   } = {}) {
     this._scene = scene;
@@ -589,6 +672,8 @@ export class CosmosSolarSystemManager {
     this._sunObject = sunObject;
     this._planetRadius = Number.isFinite(planetRadius) && planetRadius > 0 ? planetRadius : 50;
     this._getSurfaceRadius = typeof getSurfaceRadius === 'function' ? getSurfaceRadius : null;
+    this._getSurfaceInfo = typeof getSurfaceInfo === 'function' ? getSurfaceInfo : null;
+    this._isLandAtDir = typeof isLandAtDir === 'function' ? isLandAtDir : null;
     this._onDestruction = typeof onDestruction === 'function' ? onDestruction : null;
 
     this._rng = _makeRng(42071);
@@ -605,11 +690,14 @@ export class CosmosSolarSystemManager {
     this._kardashevPenalty = 0;
     this._destroyedIds = new Set();
 
-    // Smooth camera focus state
+    // Smooth camera focus & continuous moving-body tracking state
     this._focusActive = false;
+    this._focusSlewDone = false;
+    this._focusedBodyId = 'eden';
     this._focusBodyId = 'eden';
     this._focusRenderer = null;
     this._focusElapsed = 0;
+    this._focusLastWallMs = 0;
     this._focusOffset = new THREE.Vector3(0, 42, 130);
 
     // Root scene graph groups (zero circular dependency on renderer internals)
@@ -644,15 +732,18 @@ export class CosmosSolarSystemManager {
     this._emissiveStructMat = new THREE.MeshStandardMaterial({
       vertexColors: true,
       roughness: 0.36,
-      metalness: 0.42,
+      metalness: 0.18,
+      emissive: new THREE.Color(0x506078),
+      emissiveIntensity: 0.15,
     });
     this._debrisMat = new THREE.MeshStandardMaterial({
       roughness: 0.72,
       metalness: 0.16,
     });
 
-    // Owned non-structure geometries to dispose on teardown
+    // Owned non-structure geometries & lights to dispose on teardown
     this._ownedGeometries = [];
+    this._dysonLight = null;
 
     /** @type {Array<object>} Registry of all destructible structure entries */
     this._structures = [];
@@ -664,19 +755,27 @@ export class CosmosSolarSystemManager {
     this._colonies = [];
     this._ringSegments = [];
     this._ringPylons = [];
+    this._ringPylonDirs = [];
     this._dysonNodes = [];
     this._fleets = [];
 
-    // Body anchor objects for positions & focus/dive
+    // Body anchor objects, voxel occupancy metadata, and per-frame world transform deltas
     this._bodyGroups = {};
-    this._bodyWorldPos = {
-      eden: new THREE.Vector3(),
-      luna: new THREE.Vector3(),
-      ares: new THREE.Vector3(),
-      boreas: new THREE.Vector3(),
-      orbital_ring: new THREE.Vector3(),
-      dyson_swarm: new THREE.Vector3(),
-    };
+    this._planetBodiesMeta = {};
+    this._bodyWorldPos = {};
+    this._bodyPrevWorldPos = {};
+    this._bodyDeltaPos = {};
+    this._bodyRotY = {};
+    this._bodyPrevRotY = {};
+    this._bodyDeltaRotY = {};
+    for (const id of Object.keys(COSMOS_BODIES)) {
+      this._bodyWorldPos[id] = new THREE.Vector3();
+      this._bodyPrevWorldPos[id] = new THREE.Vector3();
+      this._bodyDeltaPos[id] = new THREE.Vector3();
+      this._bodyRotY[id] = 0;
+      this._bodyPrevRotY[id] = 0;
+      this._bodyDeltaRotY[id] = 0;
+    }
 
     // Build all 100%-voxel systems
     this._buildMegacities();
@@ -694,7 +793,12 @@ export class CosmosSolarSystemManager {
     this._updateOrbits(0, null);
     this._root.updateMatrixWorld(true);
     this._edenGroup.updateMatrixWorld(true);
-    this._refreshBodyWorldPositions();
+    this._refreshBodyWorldPositions(false);
+    this._snapshotBodyTransforms();
+    for (const id of Object.keys(COSMOS_BODIES)) {
+      this._bodyDeltaPos[id].set(0, 0, 0);
+      this._bodyDeltaRotY[id] = 0;
+    }
   }
 
   _registerStructure(entry) {
@@ -715,15 +819,272 @@ export class CosmosSolarSystemManager {
     return out.copy(DEFAULT_SUN_POS);
   }
 
+  _queryEdenSurface(dir) {
+    let info = null;
+    if (this._getSurfaceInfo) {
+      try {
+        info = this._getSurfaceInfo(dir);
+      } catch {
+        info = null;
+      }
+    }
+    let groundR = NaN;
+    let waterR = NaN;
+    let isLand = null;
+    if (info && typeof info === 'object') {
+      if (Number.isFinite(info.groundRadius)) groundR = info.groundRadius;
+      else if (Number.isFinite(info.surfaceRadius)) groundR = info.surfaceRadius;
+      if (Number.isFinite(info.waterRadius)) waterR = info.waterRadius;
+      if (typeof info.isLand === 'boolean') isLand = info.isLand;
+      else if (typeof info.isOverWater === 'boolean') isLand = !info.isOverWater;
+      else if (typeof info.isWater === 'boolean') isLand = !info.isWater;
+    }
+    if (!Number.isFinite(groundR) && this._getSurfaceRadius) {
+      try {
+        const r = this._getSurfaceRadius(dir);
+        if (Number.isFinite(r) && r > 0) groundR = r;
+      } catch {
+        // Ignore callback failure
+      }
+    }
+    if (!Number.isFinite(groundR)) groundR = this._planetRadius;
+
+    if (isLand === null && this._isLandAtDir) {
+      try {
+        isLand = Boolean(this._isLandAtDir(dir));
+      } catch {
+        isLand = null;
+      }
+    }
+    if (isLand === null) {
+      if (Number.isFinite(waterR)) {
+        isLand = groundR > waterR + 0.04;
+      } else if (this._getSurfaceRadius || this._getSurfaceInfo) {
+        isLand = groundR > this._planetRadius + 0.32;
+      } else {
+        isLand = true;
+      }
+    }
+    return { groundR, waterR, isLand };
+  }
+
+  _evaluateEdenCitySite(dir, cornerOffset = 3.2) {
+    const center = this._queryEdenSurface(dir);
+    const centerR = center.groundR;
+    _tangentBasisForDir(dir, _tmpV5, _tmpV6);
+
+    const d = cornerOffset * Math.SQRT1_2;
+    let cornerMinR = centerR;
+    let cornerMaxR = centerR;
+    let dryCorners = 0;
+
+    for (let sx = -1; sx <= 1; sx += 2) {
+      for (let sz = -1; sz <= 1; sz += 2) {
+        _tmpV7
+          .copy(dir)
+          .multiplyScalar(centerR)
+          .addScaledVector(_tmpV5, sx * d)
+          .addScaledVector(_tmpV6, sz * d)
+          .normalize();
+        const cs = this._queryEdenSurface(_tmpV7);
+        if (cs.groundR < cornerMinR) cornerMinR = cs.groundR;
+        if (cs.groundR > cornerMaxR) cornerMaxR = cs.groundR;
+        if (cs.isLand) dryCorners++;
+      }
+    }
+
+    const slopeSpread = Math.max(
+      Math.abs(centerR - cornerMinR),
+      Math.abs(cornerMaxR - centerR),
+      cornerMaxR - cornerMinR,
+    );
+    const seatR = Math.min(centerR, cornerMinR + 0.25) - 0.12;
+    return {
+      dir: dir.clone(),
+      centerR,
+      cornerMinR,
+      cornerMaxR,
+      slopeSpread,
+      dryCorners,
+      isLand: center.isLand,
+      seatR,
+    };
+  }
+
+  _pickEdenMegacitySites(count = MEGACITY_COUNT, excludeDirs = []) {
+    const poolSize = 180;
+    const allSites = [];
+    for (let i = 0; i < poolSize; i++) {
+      const dir = _fibonacciDir(i, poolSize, 0.72);
+      const site = this._evaluateEdenCitySite(dir, 3.2);
+      site.poolIndex = i;
+      allSites.push(site);
+    }
+
+    const dryAllCorners = allSites.filter((s) => s.isLand && s.dryCorners === 4);
+    const drySomeCorners = allSites.filter((s) => s.isLand && s.dryCorners >= 2);
+    const dryCenter = allSites.filter((s) => s.isLand);
+    const primaryPool =
+      dryAllCorners.length >= count
+        ? dryAllCorners
+        : drySomeCorners.length >= count
+          ? drySomeCorners
+          : dryCenter.length > 0
+            ? dryCenter
+            : allSites;
+
+    const compareSites = (a, b) => {
+      if (a.isLand !== b.isLand) return a.isLand ? -1 : 1;
+      if (a.dryCorners !== b.dryCorners) return b.dryCorners - a.dryCorners;
+      const slopeDiff = a.slopeSpread - b.slopeSpread;
+      if (Math.abs(slopeDiff) > 0.04) return slopeDiff;
+      return a.poolIndex - b.poolIndex;
+    };
+
+    const sortedPrimary = primaryPool.slice().sort(compareSites);
+    const sortedDryCenter = dryCenter.slice().sort(compareSites);
+    const sortedFallback = allSites.slice().sort(compareSites);
+
+    const chosen = [];
+    const usedDirs = excludeDirs.map((d) => d.clone());
+
+    const pickWithSpacing = (candidates, maxDot) => {
+      for (let i = 0; i < candidates.length && chosen.length < count; i++) {
+        const cand = candidates[i];
+        let tooClose = false;
+        for (let j = 0; j < usedDirs.length; j++) {
+          if (cand.dir.dot(usedDirs[j]) > maxDot) {
+            tooClose = true;
+            break;
+          }
+        }
+        if (!tooClose) {
+          chosen.push(cand);
+          usedDirs.push(cand.dir);
+        }
+      }
+    };
+
+    pickWithSpacing(sortedPrimary, 0.72);
+    if (chosen.length < count) pickWithSpacing(sortedPrimary, 0.86);
+    if (chosen.length < count) pickWithSpacing(sortedPrimary, 0.95);
+    if (chosen.length < count) pickWithSpacing(sortedPrimary, 0.992);
+    if (chosen.length < count) pickWithSpacing(sortedDryCenter, 0.86);
+    if (chosen.length < count) pickWithSpacing(sortedDryCenter, 0.96);
+    if (chosen.length < count) pickWithSpacing(sortedDryCenter, 0.998);
+    if (chosen.length < count) pickWithSpacing(sortedFallback, 0.85);
+    if (chosen.length < count) pickWithSpacing(sortedFallback, 0.995);
+
+    while (chosen.length < count) {
+      const fallbackDir = _fibonacciDir(chosen.length, count, 0.72);
+      chosen.push(this._evaluateEdenCitySite(fallbackDir, 3.2));
+    }
+    return chosen;
+  }
+
+  _seatVoxelColonyOnBody(meta, dir, cornerOffset = 2.0) {
+    const centerR = _sampleVoxelBodySurfaceRadius(meta, dir);
+    _tangentBasisForDir(dir, _tmpV5, _tmpV6);
+    const d = cornerOffset * Math.SQRT1_2;
+    let cornerMinR = centerR;
+    for (let sx = -1; sx <= 1; sx += 2) {
+      for (let sz = -1; sz <= 1; sz += 2) {
+        _tmpV7
+          .copy(dir)
+          .multiplyScalar(centerR)
+          .addScaledVector(_tmpV5, sx * d)
+          .addScaledVector(_tmpV6, sz * d)
+          .normalize();
+        const cr = _sampleVoxelBodySurfaceRadius(meta, _tmpV7);
+        if (cr < cornerMinR) cornerMinR = cr;
+      }
+    }
+    // Seat base cleanly into the exact voxel occupancy surface: never floats (+0.00m) and never buries roofs.
+    const seatR = Math.max(centerR - 0.35, Math.min(centerR, cornerMinR + 0.25)) - 0.08;
+    return { centerR, cornerMinR, seatR };
+  }
+
+  _sampleEdenPylonRadius(dir) {
+    const s = this._queryEdenSurface(dir);
+    return Number.isFinite(s.groundR) && s.groundR > 1 ? s.groundR : this._planetRadius;
+  }
+
+  _reseatRingPylons() {
+    for (let i = 0; i < this._ringPylons.length; i++) {
+      const pylon = this._ringPylons[i];
+      const dir = this._ringPylonDirs[i];
+      if (!pylon || !dir) continue;
+      const surfR = this._sampleEdenPylonRadius(dir);
+      // Anchor deep below Eden's -2.2m terrain floor (<= 47.6 <= 49.5) so rotating ringGroup never floats over ocean/valleys
+      const baseR = Math.max(1, Math.min(this._planetRadius - 2.4, surfR - 0.6));
+      const scaleY = Math.max(1, (RING_RADIUS - baseR) / 1.85);
+      pylon.position.copy(dir).multiplyScalar(baseR);
+      pylon.quaternion.setFromUnitVectors(UP, dir);
+      pylon.scale.set(0.95, scaleY, 0.95);
+    }
+  }
+
+  /**
+   * Re-queries live Eden terrain height/land info for all 10 megacities (and 4 Orbital Ring
+   * tether pylons) whenever `uRelief`, `uVoxelStrength`, `uWaterHeight`, or `seed` changes.
+   */
+  reseatEdenMegacities({ reselectSites = false } = {}) {
+    if (this._disposed) return { reseated: 0, relocated: 0 };
+
+    let relocated = 0;
+    if (reselectSites) {
+      const freshSites = this._pickEdenMegacitySites(this._megacities.length);
+      for (let i = 0; i < this._megacities.length; i++) {
+        const entry = this._megacities[i];
+        const site = freshSites[i];
+        entry.dir.copy(site.dir);
+        entry.holder.position.copy(entry.dir).multiplyScalar(site.seatR);
+        entry.holder.quaternion.setFromUnitVectors(UP, entry.dir);
+        relocated++;
+      }
+    } else {
+      const submerged = [];
+      const activeDryDirs = [];
+      for (let i = 0; i < this._megacities.length; i++) {
+        const entry = this._megacities[i];
+        const site = this._evaluateEdenCitySite(entry.dir, 3.2);
+        if (site.isLand) {
+          entry.holder.position.copy(entry.dir).multiplyScalar(site.seatR);
+          entry.holder.quaternion.setFromUnitVectors(UP, entry.dir);
+          activeDryDirs.push(entry.dir);
+        } else {
+          submerged.push({ entry, site });
+        }
+      }
+      if (submerged.length > 0) {
+        const replacements = this._pickEdenMegacitySites(submerged.length, activeDryDirs);
+        for (let i = 0; i < submerged.length; i++) {
+          const { entry, site: oldSite } = submerged[i];
+          const repl = replacements[i];
+          const chosen = repl && repl.isLand ? repl : oldSite;
+          if (repl && repl.isLand) relocated++;
+          entry.dir.copy(chosen.dir);
+          entry.holder.position.copy(entry.dir).multiplyScalar(chosen.seatR);
+          entry.holder.quaternion.setFromUnitVectors(UP, entry.dir);
+        }
+      }
+    }
+
+    this._reseatRingPylons();
+    this._edenGroup?.updateMatrixWorld?.(true);
+    return { reseated: this._megacities.length, relocated };
+  }
+
   _buildMegacities() {
     this._megacityRoot = new THREE.Group();
     this._megacityRoot.name = 'EdenMegacities';
     this._edenGroup.add(this._megacityRoot);
 
+    const sites = this._pickEdenMegacitySites(MEGACITY_COUNT);
     for (let i = 0; i < MEGACITY_COUNT; i++) {
-      const dir = _fibonacciDir(i, MEGACITY_COUNT, 0.72);
-      const surfaceR = this._getSurfaceRadius ? this._getSurfaceRadius(dir) : this._planetRadius;
-      const r = Number.isFinite(surfaceR) && surfaceR > 0 ? surfaceR : this._planetRadius;
+      const site = sites[i];
+      const dir = site.dir;
+      const r = Number.isFinite(site.seatR) && site.seatR > 0 ? site.seatR : this._planetRadius - 0.12;
 
       const holder = new THREE.Group();
       holder.name = `EdenCity_${i}`;
@@ -797,11 +1158,15 @@ export class CosmosSolarSystemManager {
     lunaMesh.name = 'VoxelLunaMesh';
     lunaGroup.add(lunaMesh);
 
+    const lunaMeta = { ...lunaGeo.userData.voxelGrid, mesh: lunaMesh };
+    this._planetBodiesMeta.luna = lunaMeta;
+
     // 3 destructible voxel_colony_base structures deploying at Era 7+
     for (let i = 0; i < LUNA_COLONY_COUNT; i++) {
       const dir = _fibonacciDir(i * 3 + 1, 10, 0.58);
+      const { seatR } = this._seatVoxelColonyOnBody(lunaMeta, dir, 1.8);
       const holder = new THREE.Group();
-      holder.position.copy(dir).multiplyScalar(COSMOS_BODIES.luna.radius - 0.1);
+      holder.position.copy(dir).multiplyScalar(seatR);
       holder.quaternion.setFromUnitVectors(UP, dir);
       holder.visible = false;
       lunaGroup.add(holder);
@@ -821,6 +1186,7 @@ export class CosmosSolarSystemManager {
         bodyId: 'luna',
         holder,
         structure: struct,
+        dir,
         minEra: 7,
         deployed: false,
         integrity: 1,
@@ -907,11 +1273,15 @@ export class CosmosSolarSystemManager {
     aresMesh.name = 'VoxelAresMesh';
     aresGroup.add(aresMesh);
 
+    const aresMeta = { ...aresGeo.userData.voxelGrid, mesh: aresMesh };
+    this._planetBodiesMeta.ares = aresMeta;
+
     // 3 destructible city_spaceport colony bases deploying at Era 8+
     for (let i = 0; i < ARES_COLONY_COUNT; i++) {
       const dir = _fibonacciDir(i * 3 + 2, 10, 0.55);
+      const { seatR } = this._seatVoxelColonyOnBody(aresMeta, dir, 2.3);
       const holder = new THREE.Group();
-      holder.position.copy(dir).multiplyScalar(COSMOS_BODIES.ares.radius - 0.1);
+      holder.position.copy(dir).multiplyScalar(seatR);
       holder.quaternion.setFromUnitVectors(UP, dir);
       holder.visible = false;
       aresGroup.add(holder);
@@ -931,6 +1301,7 @@ export class CosmosSolarSystemManager {
         bodyId: 'ares',
         holder,
         structure: struct,
+        dir,
         minEra: 8,
         deployed: false,
         integrity: 1,
@@ -966,6 +1337,9 @@ export class CosmosSolarSystemManager {
     boreasMesh.name = 'VoxelBoreasMesh';
     boreasGroup.add(boreasMesh);
 
+    const boreasMeta = { ...boreasGeo.userData.voxelGrid, mesh: boreasMesh };
+    this._planetBodiesMeta.boreas = boreasMeta;
+
     // Crisp icy voxel ring around Boreas
     const ringGeo = _buildVoxelPlanetaryRingGeometry(36, 49, 44, 3099);
     this._ownedGeometries.push(ringGeo);
@@ -978,8 +1352,9 @@ export class CosmosSolarSystemManager {
     // 3 destructible voxel_colony_base cryo-stations deploying at Era 8+
     for (let i = 0; i < BOREAS_COLONY_COUNT; i++) {
       const dir = _fibonacciDir(i * 3, 10, 0.55);
+      const { seatR } = this._seatVoxelColonyOnBody(boreasMeta, dir, 2.5);
       const holder = new THREE.Group();
-      holder.position.copy(dir).multiplyScalar(COSMOS_BODIES.boreas.radius - 0.1);
+      holder.position.copy(dir).multiplyScalar(seatR);
       holder.quaternion.setFromUnitVectors(UP, dir);
       holder.visible = false;
       boreasGroup.add(holder);
@@ -999,6 +1374,7 @@ export class CosmosSolarSystemManager {
         bodyId: 'boreas',
         holder,
         structure: struct,
+        dir,
         minEra: 8,
         deployed: false,
         integrity: 1,
@@ -1017,13 +1393,23 @@ export class CosmosSolarSystemManager {
     this._edenGroup.add(ringGroup);
     this._bodyGroups.orbital_ring = ringGroup;
 
-    // 16 individually destructible ring segments
+    // 16 individually destructible ring segments forming a continuous inward-facing habitat ring
+    const chord = 2 * RING_RADIUS * Math.sin(Math.PI / RING_SEGMENT_COUNT);
     for (let i = 0; i < RING_SEGMENT_COUNT; i++) {
       const angle = (i / RING_SEGMENT_COUNT) * Math.PI * 2;
+      const cosA = Math.cos(angle);
+      const sinA = Math.sin(angle);
+
       const holder = new THREE.Group();
       holder.name = `OrbitalRingSeg_${i}`;
-      holder.position.set(Math.cos(angle) * RING_RADIUS, 0, Math.sin(angle) * RING_RADIUS);
-      holder.rotation.y = -angle;
+      holder.position.set(cosA * RING_RADIUS, 0, sinA * RING_RADIUS);
+
+      // Right-handed basis (det = +1): +X = tangent, +Y = inward toward Eden, +Z = polar North
+      _tmpV1.set(sinA, 0, -cosA);
+      _tmpV2.set(-cosA, 0, -sinA);
+      _tmpV3.set(0, 1, 0);
+      _tmpMat4.makeBasis(_tmpV1, _tmpV2, _tmpV3);
+      holder.quaternion.setFromRotationMatrix(_tmpMat4);
       holder.visible = false;
       ringGroup.add(holder);
 
@@ -1033,6 +1419,15 @@ export class CosmosSolarSystemManager {
         name: `ring_seg_${i}`,
         gravityCollapse: false,
       });
+
+      const segGeo = struct.mesh?.geometry;
+      if (segGeo && !segGeo.boundingBox) segGeo.computeBoundingBox();
+      const segSpanX =
+        segGeo?.boundingBox && Number.isFinite(segGeo.boundingBox.max.x - segGeo.boundingBox.min.x)
+          ? Math.max(0.5, segGeo.boundingBox.max.x - segGeo.boundingBox.min.x)
+          : 19 * 0.55;
+      const scaleX = (chord / segSpanX) * 1.04;
+      struct.mesh.scale.set(scaleX, 0.42, 1.15);
       holder.add(struct.mesh);
 
       const entry = this._registerStructure({
@@ -1049,28 +1444,33 @@ export class CosmosSolarSystemManager {
         destroyed: false,
         chainTriggered: false,
         gravity: 0.0,
-        boundRadius: _computeBoundingRadius(struct, 5.2),
+        boundRadius: _computeBoundingRadius(struct, 14.0),
       });
       this._ringSegments.push(entry);
     }
 
-    // 4 tether pylons connecting Eden surface (R=planetRadius) to Orbital Ring (R=66)
-    const pylonLen = Math.max(4, RING_RADIUS - this._planetRadius);
-    const pylonMid = this._planetRadius + pylonLen * 0.5;
-    const pylonBaseGeo = _getEntityGeoSafe('voxel_obelisk', 7);
+    // 4 tether pylons anchored into Eden surface (surfR - 0.6) and meeting the ring flush at R=66
+    const cachedPylonGeo = _getEntityGeoSafe('voxel_obelisk', 7);
+    const pylonBaseGeo = typeof cachedPylonGeo?.clone === 'function' ? cachedPylonGeo.clone() : cachedPylonGeo;
     this._ownedGeometries.push(pylonBaseGeo);
 
     for (let i = 0; i < RING_PYLON_COUNT; i++) {
       const angle = (i / RING_PYLON_COUNT) * Math.PI * 2;
       const dir = new THREE.Vector3(Math.cos(angle), 0, Math.sin(angle));
+      const surfR = this._sampleEdenPylonRadius(dir);
+      // Anchor deep below Eden's -2.2m terrain floor (<= 47.6 <= 49.5) so rotating ringGroup never floats
+      const baseR = Math.max(1, Math.min(this._planetRadius - 2.4, surfR - 0.6));
+      const scaleY = Math.max(1, (RING_RADIUS - baseR) / 1.85);
+
       const pylon = new THREE.Mesh(pylonBaseGeo, this._emissiveStructMat);
       pylon.name = `OrbitalTetherPylon_${i}`;
-      pylon.position.copy(dir).multiplyScalar(pylonMid);
+      pylon.position.copy(dir).multiplyScalar(baseR);
       pylon.quaternion.setFromUnitVectors(UP, dir);
-      pylon.scale.set(0.95, pylonLen * 0.55, 0.95);
+      pylon.scale.set(0.95, scaleY, 0.95);
       pylon.visible = false;
       ringGroup.add(pylon);
       this._ringPylons.push(pylon);
+      this._ringPylonDirs.push(dir);
     }
   }
 
@@ -1080,6 +1480,12 @@ export class CosmosSolarSystemManager {
     this._getSunWorldPos(dysonGroup.position);
     this._root.add(dysonGroup);
     this._bodyGroups.dyson_swarm = dysonGroup;
+
+    // Radial solar PointLight so outer planets, Orbital Ring & Dyson nodes stay crisply lit even on Eden night
+    const dysonLight = new THREE.PointLight(0xfff2cc, 3.0, 1600, 0.2);
+    dysonLight.name = 'CosmosSunRadialLight';
+    dysonGroup.add(dysonLight);
+    this._dysonLight = dysonLight;
 
     for (let i = 0; i < DYSON_NODE_COUNT; i++) {
       const band = i % 3;
@@ -1435,16 +1841,20 @@ export class CosmosSolarSystemManager {
         const z = Math.sin(a) * node.orbitR;
         const y = Math.sin(a + node.tiltX) * (node.orbitR * 0.42) + Math.cos(a + node.tiltZ) * 4;
         node.holder.position.set(x, y, z);
-        // Orient collector inward toward Sun (local origin)
+        // Orient collector face-on (+Z) inward toward Sun (local origin)
         _tmpV1.set(-x, -y, -z);
         if (_tmpV1.lengthSq() > 1e-4) {
           _tmpV1.normalize();
-          node.holder.quaternion.setFromUnitVectors(UP, _tmpV1);
+          if (_tmpV1.z < -0.9999) {
+            node.holder.quaternion.setFromAxisAngle(UP, Math.PI);
+          } else {
+            node.holder.quaternion.setFromUnitVectors(FWD, _tmpV1);
+          }
         }
       }
     }
 
-    this._refreshBodyWorldPositions();
+    this._refreshBodyWorldPositions(dt > 0);
 
     // Update 3D voxel fleets along live curved routes (geoState?.routes when present)
     const liveRoutes = Array.isArray(geoState?.routes)
@@ -1479,7 +1889,7 @@ export class CosmosSolarSystemManager {
       );
       ship.holder.position.copy(_tmpV2);
 
-      // Tangent direction along Bézier curve
+      // Tangent direction along Bézier curve: align starship +Z nose forward with upright +Y bridge
       _tmpV3.set(
         2 * inv * (_tmpV1.x - p0.x) + 2 * u * (p2.x - _tmpV1.x),
         2 * inv * (_tmpV1.y - p0.y) + 2 * u * (p2.y - _tmpV1.y),
@@ -1487,12 +1897,23 @@ export class CosmosSolarSystemManager {
       );
       if (_tmpV3.lengthSq() > 1e-4) {
         _tmpV3.normalize();
-        ship.holder.quaternion.setFromUnitVectors(UP, _tmpV3);
+        const refUp = Math.abs(_tmpV3.y) > 0.96 ? RIGHT_REF : UP;
+        _tmpV5.crossVectors(refUp, _tmpV3).normalize(); // right (+X)
+        _tmpV6.crossVectors(_tmpV3, _tmpV5).normalize(); // up (+Y)
+        _tmpMat4.makeBasis(_tmpV5, _tmpV6, _tmpV3);
+        ship.holder.quaternion.setFromRotationMatrix(_tmpMat4);
       }
     }
   }
 
-  _refreshBodyWorldPositions() {
+  _snapshotBodyTransforms() {
+    for (const id of Object.keys(COSMOS_BODIES)) {
+      this._bodyPrevWorldPos[id].copy(this._bodyWorldPos[id]);
+      this._bodyPrevRotY[id] = this._bodyRotY[id] || 0;
+    }
+  }
+
+  _refreshBodyWorldPositions(computeDeltas = false) {
     if (this._planetGroup?.getWorldPosition) {
       this._planetGroup.getWorldPosition(this._bodyWorldPos.eden);
     } else {
@@ -1500,10 +1921,86 @@ export class CosmosSolarSystemManager {
     }
     this._bodyWorldPos.orbital_ring.copy(this._bodyWorldPos.eden);
 
-    if (this._bodyGroups.luna) this._bodyGroups.luna.getWorldPosition(this._bodyWorldPos.luna);
-    if (this._bodyGroups.ares) this._bodyGroups.ares.getWorldPosition(this._bodyWorldPos.ares);
-    if (this._bodyGroups.boreas) this._bodyGroups.boreas.getWorldPosition(this._bodyWorldPos.boreas);
-    if (this._bodyGroups.dyson_swarm) this._bodyGroups.dyson_swarm.getWorldPosition(this._bodyWorldPos.dyson_swarm);
+    const edenRotY = this._planetGroup?.rotation?.y ?? this._edenGroup?.rotation?.y ?? 0;
+    this._bodyRotY.eden = edenRotY;
+    this._bodyRotY.orbital_ring = edenRotY + (this._bodyGroups.orbital_ring?.rotation?.y ?? 0);
+
+    if (this._bodyGroups.luna) {
+      this._bodyGroups.luna.getWorldPosition(this._bodyWorldPos.luna);
+      this._bodyRotY.luna = this._bodyGroups.luna.rotation?.y ?? 0;
+    }
+    if (this._bodyGroups.ares) {
+      this._bodyGroups.ares.getWorldPosition(this._bodyWorldPos.ares);
+      this._bodyRotY.ares = this._bodyGroups.ares.rotation?.y ?? 0;
+    }
+    if (this._bodyGroups.boreas) {
+      this._bodyGroups.boreas.getWorldPosition(this._bodyWorldPos.boreas);
+      this._bodyRotY.boreas = this._bodyGroups.boreas.rotation?.y ?? 0;
+    }
+    if (this._bodyGroups.dyson_swarm) {
+      this._bodyGroups.dyson_swarm.getWorldPosition(this._bodyWorldPos.dyson_swarm);
+      this._bodyRotY.dyson_swarm = this._bodyGroups.dyson_swarm.rotation?.y ?? 0;
+    }
+
+    if (computeDeltas) {
+      for (const id of Object.keys(COSMOS_BODIES)) {
+        this._bodyDeltaPos[id].subVectors(this._bodyWorldPos[id], this._bodyPrevWorldPos[id]);
+        this._bodyDeltaRotY[id] = (this._bodyRotY[id] || 0) - (this._bodyPrevRotY[id] || 0);
+      }
+    }
+  }
+
+  /**
+   * Returns the currently focused body ID (`'eden'` by default).
+   */
+  getFocusedBodyId() {
+    return this._focusedBodyId || 'eden';
+  }
+
+  /**
+   * Returns live world position, rotation, radius, gravity, and per-frame deltas for any Cosmos body.
+   */
+  getBodyWorldTransform(bodyId = this._activeBodyId) {
+    const body = COSMOS_BODIES[bodyId] || COSMOS_BODIES.eden;
+    const pos = this._bodyWorldPos[body.id] || this._bodyWorldPos.eden;
+    const dPos = this._bodyDeltaPos[body.id] || this._bodyDeltaPos.eden;
+    return {
+      id: body.id,
+      position: pos.clone(),
+      rotY: this._bodyRotY[body.id] || 0,
+      radius: body.id === 'eden' ? this._planetRadius : body.radius,
+      gravity: body.gravity,
+      deltaPos: dPos.clone(),
+      deltaRotY: this._bodyDeltaRotY[body.id] || 0,
+    };
+  }
+
+  /**
+   * Returns exact local radial surface height for Luna/Ares/Boreas (from voxel `solid[]` occupancy),
+   * Eden (from live terrain sampler), Orbital Ring (`R=66`), or Dyson-Swarm (`R=34`).
+   */
+  getBodySurfaceRadius(bodyId, localDir = UP) {
+    const body = COSMOS_BODIES[bodyId] || COSMOS_BODIES.eden;
+    if (!_readVec3(localDir, _tmpV8, UP) || _tmpV8.lengthSq() < 1e-8) {
+      _tmpV8.copy(UP);
+    } else {
+      _tmpV8.normalize();
+    }
+
+    if (body.id === 'eden') {
+      return this._queryEdenSurface(_tmpV8).groundR;
+    }
+    if (body.id === 'orbital_ring') {
+      return RING_RADIUS;
+    }
+    if (body.id === 'dyson_swarm') {
+      return DYSON_RADIUS;
+    }
+    const meta = this._planetBodiesMeta[body.id];
+    if (meta) {
+      return _sampleVoxelBodySurfaceRadius(meta, _tmpV8);
+    }
+    return body.radius;
   }
 
   _recomputeStats() {
@@ -1523,10 +2020,13 @@ export class CosmosSolarSystemManager {
     this._kardashevPenalty = _clamp(penalty, 0, 0.85);
   }
 
-  _ensureCameraRanges(renderer) {
+  _ensureCameraRanges(renderer, body = null) {
     if (renderer?.controls) {
       const curMax = Number(renderer.controls.maxDistance) || 0;
       if (curMax < 1400) renderer.controls.maxDistance = 1400;
+      if (body && typeof renderer.controls.minDistance === 'number') {
+        renderer.controls.minDistance = body.id === 'eden' ? 58.5 : Math.max(12, body.radius * 1.45);
+      }
     }
     if (renderer?.camera) {
       const curFar = Number(renderer.camera.far) || 0;
@@ -1537,34 +2037,84 @@ export class CosmosSolarSystemManager {
     }
   }
 
+  _nowMs() {
+    return typeof performance !== 'undefined' && typeof performance.now === 'function'
+      ? performance.now()
+      : Date.now();
+  }
+
   _updateFocusSlew(dt) {
     if (!this._focusActive || !this._focusRenderer) return;
     const renderer = this._focusRenderer;
-    const targetWorld = this._bodyWorldPos[this._focusBodyId];
+    if (renderer._planetController?.freeFlyActive) return;
+
+    const focusId = this._focusedBodyId || this._focusBodyId || 'eden';
+    const targetWorld = this._bodyWorldPos[focusId];
     if (!targetWorld) {
       this._focusActive = false;
       return;
     }
-    this._focusElapsed += dt;
-    const alpha = _clamp(dt * 4.5, 0, 1);
 
-    if (renderer.controls?.target?.lerp) {
-      renderer.controls.target.lerp(targetWorld, alpha);
-    }
-    _tmpV1.copy(targetWorld).add(this._focusOffset);
-    if (renderer.camera?.position?.lerp) {
-      renderer.camera.position.lerp(_tmpV1, alpha);
-    }
-    renderer.controls?.update?.();
+    const nowMs = this._nowMs();
+    const rawWallDt = this._focusLastWallMs > 0 ? Math.max(0, (nowMs - this._focusLastWallMs) * 0.001) : 0;
+    this._focusLastWallMs = nowMs;
+    const effDt = Math.max(dt, Math.min(0.35, rawWallDt));
 
-    const dist = renderer.camera?.position?.distanceTo ? renderer.camera.position.distanceTo(_tmpV1) : 0;
-    if (dist < 0.75 || this._focusElapsed > 1.8) {
+    if (!this._focusSlewDone) {
+      this._focusElapsed += effDt;
+      const camAlpha = 1 - Math.exp(-effDt * 6.5);
+      const tgtAlpha = 1 - Math.exp(-effDt * 8.5);
+
+      if (renderer.controls?.target?.lerp) {
+        renderer.controls.target.lerp(targetWorld, tgtAlpha);
+      }
+      _tmpV1.copy(targetWorld).add(this._focusOffset);
+      if (renderer.camera?.position?.lerp) {
+        renderer.camera.position.lerp(_tmpV1, camAlpha);
+      }
+      renderer.controls?.update?.();
+
+      const camDist = renderer.camera?.position?.distanceTo ? renderer.camera.position.distanceTo(_tmpV1) : 0;
+      const tgtDist = renderer.controls?.target?.distanceTo ? renderer.controls.target.distanceTo(targetWorld) : 0;
+      if ((camDist < 0.75 && tgtDist < 0.5) || this._focusElapsed > 1.8) {
+        if (renderer.controls?.target?.copy) renderer.controls.target.copy(targetWorld);
+        this._focusSlewDone = true;
+        if (focusId === 'eden') {
+          this._focusActive = false;
+        }
+      }
+      return;
+    }
+
+    // Continuous moving-body orbit tracking after initial slew completes
+    if (focusId !== 'eden') {
+      const dPos = this._bodyDeltaPos[focusId];
+      if (dPos && dPos.lengthSq() > 0) {
+        if (renderer.controls?.target?.add) {
+          renderer.controls.target.add(dPos);
+        }
+        if (renderer.camera?.position?.add) {
+          renderer.camera.position.add(dPos);
+        }
+      }
+      if (renderer.controls?.target?.distanceTo && renderer.camera?.position?.add) {
+        _tmpV1.subVectors(targetWorld, renderer.controls.target);
+        if (_tmpV1.lengthSq() > 1e-4) {
+          const pull = 1 - Math.exp(-effDt * 8.5);
+          _tmpV1.multiplyScalar(pull);
+          renderer.controls.target.add(_tmpV1);
+          renderer.camera.position.add(_tmpV1);
+        }
+      }
+      renderer.controls?.update?.();
+    } else {
       this._focusActive = false;
     }
   }
 
   /**
-   * Raycast against all visible/deployed destructible voxel structures.
+   * Raycast against all visible/deployed destructible voxel structures,
+   * Luna/Ares/Boreas voxel planet surfaces, Boreas ring, and Orbital Ring tether pylons.
    */
   raycastCosmos(origin, direction, maxDist = 2400) {
     const miss = {
@@ -1586,12 +2136,50 @@ export class CosmosSolarSystemManager {
 
     const meshMap = new Map();
     const targets = [];
+
     for (let i = 0; i < this._structures.length; i++) {
       const entry = this._structures[i];
       if (!entry.deployed || entry.destroyed || !entry.holder.visible || !entry.structure?.mesh?.visible) continue;
       targets.push(entry.structure.mesh);
       meshMap.set(entry.structure.mesh, entry);
     }
+
+    // Include Luna / Ares / Boreas planet meshes so shooting other bodies' surfaces hits cleanly
+    for (const [bodyId, meta] of Object.entries(this._planetBodiesMeta)) {
+      const mesh = meta?.mesh;
+      if (!mesh || !mesh.visible || this._bodyGroups[bodyId]?.visible === false) continue;
+      targets.push(mesh);
+      meshMap.set(mesh, {
+        id: `body_${bodyId}`,
+        targetKind: 'planet_surface',
+        bodyId,
+        structure: null,
+      });
+    }
+
+    if (this._boreasRing && this._boreasRing.visible && this._bodyGroups.boreas?.visible !== false) {
+      targets.push(this._boreasRing);
+      meshMap.set(this._boreasRing, {
+        id: 'boreas_ring',
+        targetKind: 'planetary_ring',
+        bodyId: 'boreas',
+        structure: null,
+      });
+    }
+
+    // Include visible Orbital Ring tether pylons
+    for (let i = 0; i < this._ringPylons.length; i++) {
+      const pylon = this._ringPylons[i];
+      if (!pylon || !pylon.visible) continue;
+      targets.push(pylon);
+      meshMap.set(pylon, {
+        id: `ring_pylon_${i}`,
+        targetKind: 'voxel_obelisk',
+        bodyId: 'orbital_ring',
+        structure: null,
+      });
+    }
+
     if (targets.length === 0) return miss;
 
     _raycaster.set(_tmpV1, _tmpV2);
@@ -1619,7 +2207,7 @@ export class CosmosSolarSystemManager {
       targetId: entry.id,
       targetKind: entry.targetKind,
       bodyId: entry.bodyId,
-      structure: entry.structure,
+      structure: entry.structure ?? null,
     };
   }
 
@@ -1757,7 +2345,8 @@ export class CosmosSolarSystemManager {
 
     if (payload.hit && !isChain && this._onDestruction) {
       try {
-        this._onDestruction({ ...payload, position: [center.x, center.y, center.z] });
+        const posArr = [center.x, center.y, center.z];
+        this._onDestruction({ ...payload, position: posArr, point: posArr });
       } catch {
         // Ignore observer errors
       }
@@ -1767,18 +2356,25 @@ export class CosmosSolarSystemManager {
   }
 
   /**
-   * Smoothly focuses camera & OrbitControls target on one of the 6 COSMOS_BODIES.
+   * Smoothly focuses camera & OrbitControls target on one of the 6 COSMOS_BODIES,
+   * tracking moving bodies continuously in orbit mode.
    */
-  focusBody(bodyId, renderer = null) {
+  focusBody(bodyId, rendererOrPlanet = null) {
     const body = COSMOS_BODIES[bodyId] || COSMOS_BODIES.eden;
-    this._refreshBodyWorldPositions();
-    this._ensureCameraRanges(renderer);
+    const renderer = rendererOrPlanet?.renderer || rendererOrPlanet || null;
+    this._refreshBodyWorldPositions(false);
+    this._ensureCameraRanges(renderer, body);
 
     const dist = body.id === 'orbital_ring' ? 140 : body.id === 'dyson_swarm' ? 105 : Math.max(46, body.radius * 3.1);
     this._focusOffset.set(dist * 0.65, dist * 0.42, dist * 0.92);
+    this._activeBodyId = body.id;
+    this._activeGravity = body.gravity;
+    this._focusedBodyId = body.id;
     this._focusBodyId = body.id;
     this._focusRenderer = renderer;
     this._focusElapsed = 0;
+    this._focusLastWallMs = this._nowMs();
+    this._focusSlewDone = false;
     this._focusActive = Boolean(renderer?.controls?.target || renderer?.camera?.position);
 
     const target = this._bodyWorldPos[body.id] || this._bodyWorldPos.eden;
@@ -1796,23 +2392,35 @@ export class CosmosSolarSystemManager {
   }
 
   /**
-   * Places camera/exosuit at the body's surface or orbital deck with local gravity.
+   * Places camera/exosuit at the body's surface or orbital deck with local gravity,
+   * delegating to `PlanetController.enterCosmosDive(bodyId, this)` when available.
    */
-  diveToBody(bodyId, renderer = null) {
+  diveToBody(bodyId, planetOrRenderer = null) {
     const body = COSMOS_BODIES[bodyId] || COSMOS_BODIES.eden;
-    this._refreshBodyWorldPositions();
-    this._ensureCameraRanges(renderer);
+    const controller =
+      typeof planetOrRenderer?.enterCosmosDive === 'function'
+        ? planetOrRenderer
+        : typeof planetOrRenderer?._planetController?.enterCosmosDive === 'function'
+          ? planetOrRenderer._planetController
+          : null;
+    const renderer = planetOrRenderer?.renderer || planetOrRenderer || null;
+
+    this._refreshBodyWorldPositions(false);
+    this._ensureCameraRanges(renderer, body);
 
     this._activeBodyId = body.id;
     this._activeGravity = body.gravity;
+    this._focusedBodyId = body.id;
+    this._focusBodyId = body.id;
     this._focusActive = false;
+    this._focusSlewDone = true;
 
     const worldPos = this._bodyWorldPos[body.id] || this._bodyWorldPos.eden;
     const landPos = new THREE.Vector3();
     const lookPos = new THREE.Vector3();
 
     if (body.id === 'eden') {
-      const r = this._getSurfaceRadius ? this._getSurfaceRadius(UP) : this._planetRadius;
+      const r = this.getBodySurfaceRadius('eden', UP);
       landPos.set(worldPos.x, worldPos.y + r + 2.4, worldPos.z);
       lookPos.set(worldPos.x + 12, worldPos.y + r + 2.2, worldPos.z);
     } else if (body.id === 'orbital_ring') {
@@ -1825,27 +2433,41 @@ export class CosmosSolarSystemManager {
       _tmpV1.copy(this._bodyWorldPos.eden).sub(worldPos);
       if (_tmpV1.lengthSq() < 1e-4) _tmpV1.set(0, 1, 0);
       _tmpV1.normalize();
-      landPos.copy(worldPos).addScaledVector(_tmpV1, body.radius + 2.2);
+      const rotY = this._bodyRotY[body.id] || 0;
+      const cosR = Math.cos(-rotY);
+      const sinR = Math.sin(-rotY);
+      _tmpV2.set(_tmpV1.x * cosR + _tmpV1.z * sinR, _tmpV1.y, -_tmpV1.x * sinR + _tmpV1.z * cosR);
+      const surfR = this.getBodySurfaceRadius(body.id, _tmpV2);
+      landPos.copy(worldPos).addScaledVector(_tmpV1, surfR + 2.2);
       lookPos.copy(this._bodyWorldPos.eden);
     }
 
-    if (renderer?.camera?.position?.copy) {
-      renderer.camera.position.copy(landPos);
-      renderer.camera.lookAt?.(lookPos);
-    }
-    if (renderer?.controls?.target?.copy) {
-      renderer.controls.target.copy(lookPos);
-      renderer.controls.update?.();
-    }
-    if (renderer?.exosuit?.position?.copy) {
-      renderer.exosuit.position.copy(landPos);
-    }
-    if (typeof renderer?.setFpsMode === 'function') {
-      renderer.setFpsMode(true);
-    } else if (typeof renderer?.enterFps === 'function') {
-      renderer.enterFps();
-    } else if (typeof renderer?.setCameraMode === 'function') {
-      renderer.setCameraMode('fps');
+    let delegatedRes = null;
+    if (controller) {
+      try {
+        delegatedRes = controller.enterCosmosDive(body.id, this);
+      } catch {
+        delegatedRes = null;
+      }
+    } else {
+      if (renderer?.camera?.position?.copy) {
+        renderer.camera.position.copy(landPos);
+        renderer.camera.lookAt?.(lookPos);
+      }
+      if (renderer?.controls?.target?.copy) {
+        renderer.controls.target.copy(lookPos);
+        renderer.controls.update?.();
+      }
+      if (renderer?.exosuit?.position?.copy) {
+        renderer.exosuit.position.copy(landPos);
+      }
+      if (typeof renderer?.setFpsMode === 'function') {
+        renderer.setFpsMode(true);
+      } else if (typeof renderer?.enterFps === 'function') {
+        renderer.enterFps();
+      } else if (typeof renderer?.setCameraMode === 'function') {
+        renderer.setCameraMode('fps');
+      }
     }
 
     return {
@@ -1853,12 +2475,14 @@ export class CosmosSolarSystemManager {
       bodyId: body.id,
       name: body.name,
       gravity: body.gravity,
-      position: [landPos.x, landPos.y, landPos.z],
+      position: Array.isArray(delegatedRes?.position)
+        ? delegatedRes.position
+        : [landPos.x, landPos.y, landPos.z],
     };
   }
 
   getActiveBody() {
-    this._refreshBodyWorldPositions();
+    this._refreshBodyWorldPositions(false);
     const meta = COSMOS_BODIES[this._activeBodyId] || COSMOS_BODIES.eden;
     const pos = this._bodyWorldPos[meta.id] || this._bodyWorldPos.eden;
     return {
@@ -1892,13 +2516,14 @@ export class CosmosSolarSystemManager {
       if (clamped !== this._eraIndex) this._syncDeploymentForEra(clamped);
     }
 
+    this._snapshotBodyTransforms();
     this._updateOrbits(step, geoState);
     this._updateDebris(step);
     this._updateFocusSlew(step);
   }
 
   getState() {
-    this._refreshBodyWorldPositions();
+    this._refreshBodyWorldPositions(false);
 
     let megacitiesIntact = 0;
     for (let i = 0; i < this._megacities.length; i++) {
@@ -1937,6 +2562,7 @@ export class CosmosSolarSystemManager {
 
     return {
       activeBodyId: this._activeBodyId,
+      focusedBodyId: this._focusedBodyId,
       activeGravity: this._activeGravity,
       eraIndex: this._eraIndex,
       megacitiesIntact,
@@ -1959,7 +2585,8 @@ export class CosmosSolarSystemManager {
   }
 
   /**
-   * Losslessly restores every voxel structure, clears debris pool, resets counters.
+   * Losslessly restores every voxel structure, clears debris pool, resets counters,
+   * and re-syncs deployment/megacity tiers to the current Era.
    */
   restoreAll() {
     this._destroyedIds.clear();
@@ -1989,6 +2616,7 @@ export class CosmosSolarSystemManager {
     this._totalBlocksCarved = 0;
     this._destroyedStructures = 0;
     this._kardashevPenalty = 0;
+    this._syncDeploymentForEra(this._eraIndex);
   }
 
   serialize() {
@@ -2006,11 +2634,13 @@ export class CosmosSolarSystemManager {
     if (data.activeBodyId && COSMOS_BODIES[data.activeBodyId]) {
       this._activeBodyId = data.activeBodyId;
       this._activeGravity = COSMOS_BODIES[data.activeBodyId].gravity;
+      this._focusedBodyId = data.activeBodyId;
+      this._focusBodyId = data.activeBodyId;
     }
+    this.restoreAll();
     if (Number.isFinite(Number(data.eraDeployed))) {
       this._syncDeploymentForEra(Number(data.eraDeployed));
     }
-    this.restoreAll();
     this._totalBlocksCarved = Math.max(0, Math.floor(Number(data.totalBlocksCarved) || 0));
     if (Array.isArray(data.destroyedIds)) {
       for (let i = 0; i < data.destroyedIds.length; i++) {
@@ -2027,7 +2657,7 @@ export class CosmosSolarSystemManager {
   }
 
   /**
-   * Idempotently dispose all structures, planetary geometries, debris pool, and materials.
+   * Idempotently dispose all structures, planetary geometries, debris pool, lights, and materials.
    */
   dispose() {
     if (this._disposed) return;
@@ -2049,6 +2679,12 @@ export class CosmosSolarSystemManager {
         // Ignore disposal errors
       }
     }
+    try {
+      this._dysonLight?.dispose?.();
+    } catch {
+      // Ignore light disposal errors
+    }
+    this._dysonLight = null;
     this._planetVoxelMat?.dispose?.();
     this._ringVoxelMat?.dispose?.();
     this._structMat?.dispose?.();

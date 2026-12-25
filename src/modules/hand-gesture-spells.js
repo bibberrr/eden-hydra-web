@@ -60,6 +60,8 @@ export class HandGestureSpellsController {
     this._cooldownMs = Number.isFinite(options.cooldownMs) ? options.cooldownMs : COOLDOWN_MS;
 
     this._enabled = false;
+    this._sessionId = 0;
+    this._startingPromise = null;
     this._stream = null;
     this._video = null;
     this._workCanvas = null;
@@ -207,12 +209,26 @@ export class HandGestureSpellsController {
     };
   }
 
+  _stopStreamTracks(stream) {
+    if (!stream || typeof stream.getTracks !== 'function') return;
+    for (const track of stream.getTracks()) {
+      try {
+        track.stop();
+      } catch {
+        // Ignore track stop errors.
+      }
+    }
+  }
+
   async enableWebcam() {
     if (this._disposed) {
       return { ok: false, mode: 'disposed', reason: 'Controller disposed' };
     }
     if (this._enabled) {
       return { ok: true, mode: this._hasHandLandmarker() ? 'landmarker' : 'optical-flow' };
+    }
+    if (this._startingPromise) {
+      return this._startingPromise;
     }
 
     const mediaDevices = typeof navigator !== 'undefined' ? navigator.mediaDevices : null;
@@ -222,70 +238,105 @@ export class HandGestureSpellsController {
       return { ok: false, mode: 'unavailable', reason: 'navigator.mediaDevices.getUserMedia unavailable' };
     }
 
-    let stream = null;
-    try {
-      stream = await mediaDevices.getUserMedia({
-        video: {
-          facingMode: 'user',
-          width: { ideal: 320 },
-          height: { ideal: 240 },
-        },
-        audio: false,
-      });
-    } catch (err) {
-      this._enabled = false;
-      const reason = err && err.message ? err.message : 'Camera permission denied';
-      this._setStatus('Camera denied — use gesture API', 'rgba(251,113,133,0.72)');
-      return { ok: false, mode: 'denied', reason };
-    }
-
-    if (this._disposed) {
-      for (const track of stream.getTracks()) track.stop();
-      return { ok: false, mode: 'disposed', reason: 'Controller disposed during camera start' };
-    }
-
-    this._stream = stream;
-    this._enabled = true;
-    this._hasPrevFrame = false;
-
-    if (typeof document !== 'undefined') {
-      const video = document.createElement('video');
-      video.playsInline = true;
-      video.muted = true;
-      video.autoplay = true;
-      video.srcObject = stream;
+    const sessionId = ++this._sessionId;
+    const startWork = (async () => {
+      let stream = null;
       try {
-        await video.play();
-      } catch {
-        // Autoplay might defer until user gesture; still keep stream attached.
+        stream = await mediaDevices.getUserMedia({
+          video: {
+            facingMode: 'user',
+            width: { ideal: 320 },
+            height: { ideal: 240 },
+          },
+          audio: false,
+        });
+      } catch (err) {
+        const reason = err && err.message ? err.message : 'Camera permission denied';
+        if (!this._disposed && this._sessionId === sessionId) {
+          this._enabled = false;
+          this._setStatus('Camera denied — use gesture API', 'rgba(251,113,133,0.72)');
+        }
+        return { ok: false, mode: 'denied', reason };
       }
+
+      if (this._disposed || this._sessionId !== sessionId) {
+        this._stopStreamTracks(stream);
+        return {
+          ok: false,
+          mode: this._disposed ? 'disposed' : 'cancelled',
+          reason: this._disposed ? 'Controller disposed during camera start' : 'Camera start cancelled',
+        };
+      }
+
+      this._stream = stream;
+      this._hasPrevFrame = false;
+
+      let video = null;
+      let workCanvas = null;
+      let workCtx = null;
+
+      if (typeof document !== 'undefined') {
+        video = document.createElement('video');
+        video.playsInline = true;
+        video.muted = true;
+        video.autoplay = true;
+        video.srcObject = stream;
+        try {
+          await video.play();
+        } catch {
+          // Autoplay might defer until user gesture; still keep stream attached.
+        }
+
+        if (this._disposed || this._sessionId !== sessionId) {
+          try {
+            video.srcObject = null;
+          } catch {
+            // Ignore cleanup errors.
+          }
+          this._stopStreamTracks(stream);
+          if (this._stream === stream) this._stream = null;
+          return {
+            ok: false,
+            mode: this._disposed ? 'disposed' : 'cancelled',
+            reason: this._disposed ? 'Controller disposed during video start' : 'Camera start cancelled during video start',
+          };
+        }
+
+        workCanvas = document.createElement('canvas');
+        workCanvas.width = ANALYSIS_W;
+        workCanvas.height = ANALYSIS_H;
+        workCtx = workCanvas.getContext('2d', { willReadFrequently: true });
+      }
+
       this._video = video;
-
-      const workCanvas = document.createElement('canvas');
-      workCanvas.width = ANALYSIS_W;
-      workCanvas.height = ANALYSIS_H;
       this._workCanvas = workCanvas;
-      this._workCtx = workCanvas.getContext('2d', { willReadFrequently: true });
-    }
+      this._workCtx = workCtx;
+      this._enabled = true;
 
-    const mode = this._hasHandLandmarker() ? 'landmarker' : 'optical-flow';
-    this._setStatus(`Active (${mode})`);
-    this._showBadge('✋', 'Hand Spells Active', mode === 'landmarker' ? 'Landmarker ready' : 'Local optical flow', '#38d9c0', false);
-    this._startLoop();
-    return { ok: true, mode };
+      const mode = this._hasHandLandmarker() ? 'landmarker' : 'optical-flow';
+      this._setStatus(`Active (${mode})`);
+      this._showBadge('✋', 'Hand Spells Active', mode === 'landmarker' ? 'Landmarker ready' : 'Local optical flow', '#38d9c0', false);
+      this._startLoop();
+      return { ok: true, mode };
+    })();
+
+    this._startingPromise = startWork;
+    try {
+      return await startWork;
+    } finally {
+      if (this._startingPromise === startWork) {
+        this._startingPromise = null;
+      }
+    }
   }
 
   disable() {
+    this._sessionId += 1;
+    this._startingPromise = null;
     this._enabled = false;
     this._stopLoop();
     if (this._stream) {
-      for (const track of this._stream.getTracks()) {
-        try {
-          track.stop();
-        } catch {
-          // Ignore track stop errors.
-        }
-      }
+      this._stopStreamTracks(this._stream);
       this._stream = null;
     }
     if (this._video) {
@@ -305,7 +356,7 @@ export class HandGestureSpellsController {
   }
 
   async toggle() {
-    if (this._enabled) {
+    if (this._enabled || this._startingPromise) {
       this.disable();
       return { ok: true, enabled: false };
     }

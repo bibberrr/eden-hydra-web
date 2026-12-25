@@ -17,31 +17,43 @@
 
 /* Cursor cues when a canvas God-Power is armed */
 body.genesis-power-active #planet-canvas,
-body.genesis-power-active #orbit-layer {
+body.genesis-power-active #stage-orbit-layer {
   cursor: crosshair;
 }
 body.genesis-power-dive #planet-canvas,
-body.genesis-power-dive #orbit-layer {
+body.genesis-power-dive #stage-orbit-layer {
   cursor: zoom-in;
 }
 
-/* In Eden Genesis mode, collapse #vj-dock so the planet & God-Powers bar have zero overlap */
+/* In Eden Genesis mode, always hide #vj-dock & .destroy-counter-pill so the planet & God-Powers bar have zero overlap */
 body.eden-genesis-mode #vj-dock,
 body.genesis-mode-active #vj-dock {
   display: none !important;
 }
 
-/* Shift #toast-stack clear of the 340px right-side Genesis drawer (desktop) and above .genesis-quickbar */
+body.eden-genesis-mode:not(.fps-explorer-mode) .destroy-counter-pill,
+body.genesis-mode-active:not(.fps-explorer-mode) .destroy-counter-pill {
+  display: none !important;
+}
+
+/* Position #toast-stack above .genesis-quickbar in Eden Genesis mode */
 body.eden-genesis-mode #toast-stack {
   top: auto !important;
   bottom: max(76px, calc(env(safe-area-inset-bottom, 0px) + 72px)) !important;
-  right: calc(max(14px, env(safe-area-inset-right, 0px)) + 378px) !important;
-  max-width: min(390px, calc(100vw - 416px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px))) !important;
+  right: max(14px, env(safe-area-inset-right, 0px)) !important;
+  max-width: min(390px, calc(100vw - 28px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px))) !important;
   z-index: 750 !important;
 }
 
+/* Shift #toast-stack clear of the 340px right-side Genesis drawer on desktop only when drawer is open */
+body.eden-genesis-mode.genesis-drawer-open #toast-stack,
+body.genesis-drawer-open #toast-stack {
+  right: calc(max(14px, env(safe-area-inset-right, 0px)) + 378px) !important;
+  max-width: min(390px, calc(100vw - 416px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px))) !important;
+}
+
 /* Keep right-edge Studio hotbar clear of the open Genesis drawer on desktop */
-body.eden-genesis-mode:not(.fps-explorer-mode) #fps-hotbar {
+body.genesis-drawer-open:not(.fps-explorer-mode) #fps-hotbar {
   right: calc(max(14px, env(safe-area-inset-right, 0px)) + 356px);
 }
 
@@ -914,8 +926,9 @@ body.eden-genesis-mode:not(.fps-explorer-mode) #fps-hotbar {
 
 /* Mobile Bottom Sheet (<= 860px) */
 @media (max-width: 860px) {
-  body.eden-genesis-mode #toast-stack {
-    top: max(108px, calc(env(safe-area-inset-top, 0px) + 104px)) !important;
+  body.eden-genesis-mode #toast-stack,
+  body.genesis-drawer-open #toast-stack {
+    top: max(66px, calc(env(safe-area-inset-top, 0px) + 64px)) !important;
     bottom: auto !important;
     left: max(12px, env(safe-area-inset-left, 0px)) !important;
     right: max(12px, env(safe-area-inset-right, 0px)) !important;
@@ -1044,6 +1057,15 @@ body.eden-genesis-mode:not(.fps-explorer-mode) #fps-hotbar {
   }
 
   body.eden-genesis-mode #toast-stack {
+    top: auto !important;
+    bottom: max(62px, calc(env(safe-area-inset-bottom, 0px) + 58px)) !important;
+    left: auto !important;
+    right: max(12px, env(safe-area-inset-right, 0px)) !important;
+    max-width: min(360px, calc(100vw - 24px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px))) !important;
+  }
+
+  body.eden-genesis-mode.genesis-drawer-open #toast-stack,
+  body.genesis-drawer-open #toast-stack {
     top: auto !important;
     bottom: max(62px, calc(env(safe-area-inset-bottom, 0px) + 58px)) !important;
     left: auto !important;
@@ -2564,13 +2586,30 @@ body.eden-genesis-mode:not(.fps-explorer-mode) #fps-hotbar {
   gap: 5px;
 }
 
-/* Mobile >=44px touch targets for all new 6-tab controls */
+/* Mobile & touch >=44px touch targets for all 6-tab controls, pills, and mobile Genesis chrome */
 @media (max-width: 860px) {
+  body.eden-genesis-mode #top-bar,
+  body.genesis-mode-active #top-bar {
+    display: none !important;
+  }
+
+  body.eden-genesis-mode .genesis-toggle-pill,
+  body.genesis-mode-active .genesis-toggle-pill {
+    top: max(12px, calc(env(safe-area-inset-top, 0px) + 10px));
+  }
+
   .genesis-tab {
     min-height: 44px;
     font-size: 10.5px;
   }
 
+  .genesis-habitability-pill,
+  .genesis-crack-btn,
+  .genesis-restore-btn,
+  .genesis-heal-btn,
+  .genesis-director-btn,
+  .genesis-fix-btn,
+  .genesis-whisper-btn,
   .genesis-evo-preset-btn,
   .genesis-evo-scale-btn,
   .genesis-evo-next-btn,
@@ -2589,16 +2628,88 @@ body.eden-genesis-mode:not(.fps-explorer-mode) #fps-hotbar {
   }
 }
 
-/* Landscape Phone: compact 3x2 tabs without crowding planet */
+/* Landscape Phone: compact 3x2 tabs without crowding planet, hide desktop #top-bar in Genesis */
 @media (max-height: 520px) and (orientation: landscape) {
+  body.eden-genesis-mode #top-bar,
+  body.genesis-mode-active #top-bar {
+    display: none !important;
+  }
+
+  body.eden-genesis-mode .genesis-toggle-pill,
+  body.genesis-mode-active .genesis-toggle-pill {
+    top: max(10px, calc(env(safe-area-inset-top, 0px) + 8px));
+    min-height: 44px;
+  }
+
+  body.eden-genesis-mode .genesis-panel,
+  body.genesis-mode-active .genesis-panel {
+    top: max(62px, calc(env(safe-area-inset-top, 0px) + 60px));
+  }
+
   .genesis-tabs {
     padding: 5px 8px;
     gap: 3px;
   }
 
-  .genesis-tab {
+  .genesis-tab,
+  .genesis-icon-btn,
+  .genesis-btn,
+  .genesis-btn.is-compact,
+  .genesis-fps-cta,
+  .genesis-power-chip,
+  .genesis-return-pill,
+  .genesis-habitability-pill,
+  .genesis-crack-btn,
+  .genesis-restore-btn,
+  .genesis-heal-btn,
+  .genesis-director-btn,
+  .genesis-fix-btn,
+  .genesis-whisper-btn,
+  .genesis-whisper-send,
+  .genesis-evo-preset-btn,
+  .genesis-evo-scale-btn,
+  .genesis-evo-next-btn,
+  .genesis-evo-mutate-btn,
+  .genesis-phylo-node,
+  .genesis-filters-toggle,
+  .genesis-defense-btn,
+  .genesis-filter-pill,
+  #gen-btn-cosmos-restore {
     min-height: 44px;
+  }
+
+  .genesis-tab {
     font-size: 10.5px;
+  }
+}
+
+@media (pointer: coarse) {
+  .genesis-toggle-pill,
+  .genesis-icon-btn,
+  .genesis-tab,
+  .genesis-btn,
+  .genesis-btn.is-compact,
+  .genesis-fps-cta,
+  .genesis-power-chip,
+  .genesis-return-pill,
+  .genesis-habitability-pill,
+  .genesis-crack-btn,
+  .genesis-restore-btn,
+  .genesis-heal-btn,
+  .genesis-director-btn,
+  .genesis-fix-btn,
+  .genesis-whisper-btn,
+  .genesis-whisper-send,
+  .genesis-evo-preset-btn,
+  .genesis-evo-scale-btn,
+  .genesis-evo-next-btn,
+  .genesis-evo-mutate-btn,
+  .genesis-phylo-node,
+  .genesis-filters-toggle,
+  .genesis-defense-btn,
+  .genesis-filter-pill,
+  #gen-btn-cosmos-restore {
+    min-height: 44px;
   }
 }
 

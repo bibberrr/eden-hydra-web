@@ -202,6 +202,13 @@ export function carveBlastCavity(targetMesh, localCenter, radius, opts = {}) {
   const heightSegments = Math.max(4, Math.min(16, Math.round(opts.heightSegments ?? 8)));
   const uv = srcGeom.attributes.uv;
   const hasUv = Boolean(uv && !uv.isInterleavedBufferAttribute && uv.itemSize >= 2 && uv.count === pos.count);
+  const colorAttr = srcGeom.attributes.color;
+  const hasColor = Boolean(
+    colorAttr &&
+    !colorAttr.isInterleavedBufferAttribute &&
+    (colorAttr.itemSize === 3 || colorAttr.itemSize === 4) &&
+    colorAttr.count === pos.count,
+  );
 
   let targetClone = null;
   let cutterGeom = null;
@@ -219,6 +226,22 @@ export function carveBlastCavity(targetMesh, localCenter, radius, opts = {}) {
     targetClone.groupIndices = null;
 
     cutterGeom = new THREE.SphereGeometry(radius, widthSegments, heightSegments);
+    if (hasColor) {
+      const cItemSize = colorAttr.itemSize;
+      const cVerts = cutterGeom.attributes.position.count;
+      const cArr = new Float32Array(cVerts * cItemSize);
+      const cr = Number.isFinite(opts.cavityColor?.r) ? opts.cavityColor.r : 0.24;
+      const cg = Number.isFinite(opts.cavityColor?.g) ? opts.cavityColor.g : 0.21;
+      const cb = Number.isFinite(opts.cavityColor?.b) ? opts.cavityColor.b : 0.19;
+      for (let i = 0; i < cVerts; i++) {
+        const o = i * cItemSize;
+        cArr[o] = cr;
+        cArr[o + 1] = cg;
+        cArr[o + 2] = cb;
+        if (cItemSize === 4) cArr[o + 3] = 1.0;
+      }
+      cutterGeom.setAttribute('color', new THREE.BufferAttribute(cArr, cItemSize));
+    }
     brushMat = new THREE.MeshBasicMaterial();
 
     targetBrush = new Brush(targetClone, brushMat);
@@ -231,8 +254,11 @@ export function carveBlastCavity(targetMesh, localCenter, radius, opts = {}) {
     cutterBrush.position.set(localCenter.x, localCenter.y, localCenter.z);
     cutterBrush.updateMatrixWorld(true);
 
+    const evalAttributes = ['position', 'normal'];
+    if (hasUv) evalAttributes.push('uv');
+    if (hasColor) evalAttributes.push('color');
     _sharedEvaluator.useGroups = Boolean(opts.useGroups);
-    _sharedEvaluator.attributes = hasUv ? ['position', 'normal', 'uv'] : ['position', 'normal'];
+    _sharedEvaluator.attributes = evalAttributes;
 
     const origVol = safeMeshVolume(targetClone);
 
@@ -345,7 +371,11 @@ export class RigidDebrisWorld {
     this.sleepDelay = Number.isFinite(sleepDelay) ? Math.max(0.05, sleepDelay) : 0.35;
     this.planetCenter = new THREE.Vector3();
     if (planetCenter) {
-      this.planetCenter.set(planetCenter.x || 0, planetCenter.y || 0, planetCenter.z || 0);
+      this.planetCenter.set(
+        Number.isFinite(planetCenter.x) ? planetCenter.x : 0,
+        Number.isFinite(planetCenter.y) ? planetCenter.y : 0,
+        Number.isFinite(planetCenter.z) ? planetCenter.z : 0,
+      );
     }
 
     this._slots = new Array(this.maxBodies);
@@ -415,21 +445,37 @@ export class RigidDebrisWorld {
     slot.bounces = 0;
 
     if (opts.pos) {
-      slot.pos.set(opts.pos.x || 0, opts.pos.y || 0, opts.pos.z || 0);
+      slot.pos.set(
+        Number.isFinite(opts.pos.x) ? opts.pos.x : 0,
+        Number.isFinite(opts.pos.y) ? opts.pos.y : 0,
+        Number.isFinite(opts.pos.z) ? opts.pos.z : 0,
+      );
     } else if (mesh?.position) {
-      slot.pos.copy(mesh.position);
+      slot.pos.set(
+        Number.isFinite(mesh.position.x) ? mesh.position.x : 0,
+        Number.isFinite(mesh.position.y) ? mesh.position.y : 0,
+        Number.isFinite(mesh.position.z) ? mesh.position.z : 0,
+      );
     } else {
       slot.pos.set(0, 0, 0);
     }
 
     if (opts.vel) {
-      slot.vel.set(opts.vel.x || 0, opts.vel.y || 0, opts.vel.z || 0);
+      slot.vel.set(
+        Number.isFinite(opts.vel.x) ? opts.vel.x : 0,
+        Number.isFinite(opts.vel.y) ? opts.vel.y : 0,
+        Number.isFinite(opts.vel.z) ? opts.vel.z : 0,
+      );
     } else {
       slot.vel.set(0, 0, 0);
     }
 
     if (opts.angVel) {
-      slot.angVel.set(opts.angVel.x || 0, opts.angVel.y || 0, opts.angVel.z || 0);
+      slot.angVel.set(
+        Number.isFinite(opts.angVel.x) ? opts.angVel.x : 0,
+        Number.isFinite(opts.angVel.y) ? opts.angVel.y : 0,
+        Number.isFinite(opts.angVel.z) ? opts.angVel.z : 0,
+      );
     } else {
       slot.angVel.set(0, 0, 0);
     }
@@ -583,7 +629,11 @@ export class RigidDebrisWorld {
 
     if (usePlanet) {
       if (planetCenter) {
-        _tmpCenter.set(planetCenter.x || 0, planetCenter.y || 0, planetCenter.z || 0);
+        _tmpCenter.set(
+          Number.isFinite(planetCenter.x) ? planetCenter.x : 0,
+          Number.isFinite(planetCenter.y) ? planetCenter.y : 0,
+          Number.isFinite(planetCenter.z) ? planetCenter.z : 0,
+        );
       } else {
         _tmpCenter.copy(this.planetCenter);
       }
@@ -599,11 +649,23 @@ export class RigidDebrisWorld {
       const b = slots[i];
       if (!b.active || b.sleeping) continue;
 
+      if (!Number.isFinite(b.pos.x) || !Number.isFinite(b.pos.y) || !Number.isFinite(b.pos.z)) {
+        b.vel.set(0, 0, 0);
+        b.angVel.set(0, 0, 0);
+        continue;
+      }
+      if (!Number.isFinite(b.vel.x) || !Number.isFinite(b.vel.y) || !Number.isFinite(b.vel.z)) {
+        b.vel.set(0, 0, 0);
+      }
+      if (!Number.isFinite(b.angVel.x) || !Number.isFinite(b.angVel.y) || !Number.isFinite(b.angVel.z)) {
+        b.angVel.set(0, 0, 0);
+      }
+
       // 1. Gravity direction
       if (usePlanet) {
         _tmpNormal.subVectors(b.pos, _tmpCenter);
         const dSq = _tmpNormal.lengthSq();
-        if (dSq > 1e-8) {
+        if (Number.isFinite(dSq) && dSq > 1e-8) {
           _tmpNormal.multiplyScalar(1 / Math.sqrt(dSq));
         } else {
           _tmpNormal.copy(_upRef);
@@ -634,20 +696,21 @@ export class RigidDebrisWorld {
       if (usePlanet) {
         _tmpNormal.subVectors(b.pos, _tmpCenter);
         const dist = _tmpNormal.length();
-        if (dist > 1e-6) {
+        if (Number.isFinite(dist) && dist > 1e-6) {
           _tmpNormal.multiplyScalar(1 / dist);
         } else {
           _tmpNormal.copy(_upRef);
         }
-        const surfR = hasSurfaceFn ? getSurfaceRadius(_tmpNormal) : planetRadius;
+        const rawSurfR = hasSurfaceFn ? Number(getSurfaceRadius(_tmpNormal)) : planetRadius;
+        const surfR = Number.isFinite(rawSurfR) && rawSurfR > 0 ? rawSurfR : planetRadius;
         const minDist = surfR + b.radius;
-        if (dist <= minDist + 1e-3) {
+        if (!Number.isFinite(dist) || dist <= minDist + 1e-3) {
           grounded = true;
-          if (dist < minDist) {
+          if (!Number.isFinite(dist) || dist < minDist) {
             b.pos.copy(_tmpCenter).addScaledVector(_tmpNormal, minDist);
           }
           const vn = b.vel.dot(_tmpNormal);
-          if (vn < 0) {
+          if (Number.isFinite(vn) && vn < 0) {
             _tmpVt.copy(b.vel).addScaledVector(_tmpNormal, -vn);
             const bounceVn = Math.abs(vn) < 0.35 ? 0 : -vn * b.restitution;
             if (bounceVn > 0) b.bounces++;
@@ -684,7 +747,13 @@ export class RigidDebrisWorld {
       }
 
       // 6. Sync position back to mesh
-      if (b.syncToMesh && b.mesh?.position) {
+      if (
+        b.syncToMesh &&
+        b.mesh?.position &&
+        Number.isFinite(b.pos.x) &&
+        Number.isFinite(b.pos.y) &&
+        Number.isFinite(b.pos.z)
+      ) {
         b.mesh.position.copy(b.pos);
       }
 

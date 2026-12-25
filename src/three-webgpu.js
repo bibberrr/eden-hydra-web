@@ -248,6 +248,51 @@ export function getGpuCapabilities(renderer = null) {
   return { ...lastGpuCapabilities };
 }
 
+function replaceCanvasInPlace(oldCanvas) {
+  if (!oldCanvas) return oldCanvas;
+  try {
+    if (typeof OffscreenCanvas !== 'undefined' && oldCanvas instanceof OffscreenCanvas) {
+      return new OffscreenCanvas(oldCanvas.width || 300, oldCanvas.height || 150);
+    }
+    const doc = oldCanvas.ownerDocument || (typeof document !== 'undefined' ? document : null);
+    if (!doc || typeof doc.createElement !== 'function') return oldCanvas;
+
+    const fresh = doc.createElement('canvas');
+    if (oldCanvas.attributes && typeof oldCanvas.attributes.length === 'number') {
+      for (let i = 0; i < oldCanvas.attributes.length; i++) {
+        const attr = oldCanvas.attributes[i];
+        if (attr && typeof attr.name === 'string') {
+          try {
+            fresh.setAttribute(attr.name, attr.value);
+          } catch {}
+        }
+      }
+    }
+    if (oldCanvas.id) fresh.id = oldCanvas.id;
+    if (typeof oldCanvas.className === 'string' && oldCanvas.className) {
+      fresh.className = oldCanvas.className;
+    }
+    if (oldCanvas.style && typeof oldCanvas.style.cssText === 'string' && fresh.style) {
+      fresh.style.cssText = oldCanvas.style.cssText;
+    }
+    if (typeof oldCanvas.width === 'number' && oldCanvas.width > 0) {
+      fresh.width = oldCanvas.width;
+    }
+    if (typeof oldCanvas.height === 'number' && oldCanvas.height > 0) {
+      fresh.height = oldCanvas.height;
+    }
+
+    if (oldCanvas.parentNode && typeof oldCanvas.parentNode.replaceChild === 'function') {
+      oldCanvas.parentNode.replaceChild(fresh, oldCanvas);
+    } else if (typeof oldCanvas.replaceWith === 'function') {
+      oldCanvas.replaceWith(fresh);
+    }
+    return fresh;
+  } catch {
+    return oldCanvas;
+  }
+}
+
 /**
  * Create and initialize the Three.js r187 WebGPURenderer for Planet Eden.
  * Automatically falls back to WebGL 2 backend when `?webgl=1` is passed,
@@ -270,6 +315,7 @@ export async function createEdenWebGPURenderer(opts = {}) {
 
   let renderer = null;
   let usedWebGpu = false;
+  let fallbackOpts = opts;
 
   if (canTryWebGpu) {
     try {
@@ -287,12 +333,23 @@ export async function createEdenWebGPURenderer(opts = {}) {
         renderer?.dispose?.();
       } catch {}
       renderer = null;
+      // A failed WebGPU init may have already acquired and permanently locked a 'webgpu' context
+      // on opts.canvas; swap in a fresh cloned <canvas> in-place so WebGL2 fallback can bind cleanly.
+      if (opts && opts.canvas) {
+        const freshCanvas = replaceCanvasInPlace(opts.canvas);
+        if (freshCanvas && freshCanvas !== opts.canvas) {
+          try {
+            opts.canvas = freshCanvas;
+          } catch {}
+          fallbackOpts = { ...opts, canvas: freshCanvas };
+        }
+      }
     }
   }
 
   if (!renderer) {
     try {
-      renderer = makeRendererInstance(opts, true);
+      renderer = makeRendererInstance(fallbackOpts, true);
       await renderer.init();
       usedWebGpu = !!(renderer.backend && renderer.backend.isWebGPUBackend);
       attachWebGlContextHandlers(renderer);

@@ -160,11 +160,22 @@ export function createDebugDraw() {
     geo.setDrawRange(0, vCount);
   }
 
+  function dispose() {
+    enabled = false;
+    lines.visible = false;
+    geo.setDrawRange(0, 0);
+    shownTris = 0;
+    if (lines.parent) lines.parent.remove(lines);
+    geo.dispose();
+    mat.dispose();
+  }
+
   return {
     setEnabled,
     toggle,
     isEnabled: () => enabled,
     getShownTris: () => shownTris,
     update,
+    dispose,
   };
 }

@@ -398,21 +398,25 @@ export class VoxelRigManager {
   /**
    * @param {object} [options]
    * @param {THREE.Scene|THREE.Group|null} [options.scene]
+   * @param {THREE.Object3D|null} [options.planetGroup]
    * @param {THREE.Vector3|{x:number,y:number,z:number}|null} [options.planetCenter]
    * @param {number} [options.planetRadius=50]
    * @param {((normal: THREE.Vector3) => number)|null} [options.getSurfaceRadius]
+   * @param {((normal: THREE.Vector3, out?: THREE.Vector3) => THREE.Vector3|null)|null} [options.getSurfaceNormal]
+   * @param {((normal: THREE.Vector3) => boolean)|null} [options.isLandAtDir]
    * @param {number} [options.maxRigs=12]
    * @param {((event: object) => void)|null} [options.onFire]
    * @param {((state: object) => void)|null} [options.onStateChange]
    */
   constructor(options = {}) {
     this._scene = options.scene ?? null;
+    this._planetGroup = options.planetGroup ?? null;
     this._planetCenter = new THREE.Vector3(0, 0, 0);
     if (options.planetCenter) {
       this._planetCenter.set(
-        Number(options.planetCenter.x) || 0,
-        Number(options.planetCenter.y) || 0,
-        Number(options.planetCenter.z) || 0,
+        Number.isFinite(options.planetCenter.x) ? options.planetCenter.x : 0,
+        Number.isFinite(options.planetCenter.y) ? options.planetCenter.y : 0,
+        Number.isFinite(options.planetCenter.z) ? options.planetCenter.z : 0,
       );
     }
     this._planetRadius = Number.isFinite(options.planetRadius) && options.planetRadius > 0
@@ -420,6 +424,12 @@ export class VoxelRigManager {
       : 50;
     this._getSurfaceRadius = typeof options.getSurfaceRadius === 'function'
       ? options.getSurfaceRadius
+      : null;
+    this._getSurfaceNormal = typeof options.getSurfaceNormal === 'function'
+      ? options.getSurfaceNormal
+      : null;
+    this._isLandAtDir = typeof options.isLandAtDir === 'function'
+      ? options.isLandAtDir
       : null;
     this._maxRigs = Math.min(MAX_ACTIVE_RIGS, Math.max(1, Math.floor(Number(options.maxRigs) || MAX_ACTIVE_RIGS)));
     this._onFire = typeof options.onFire === 'function' ? options.onFire : null;
@@ -448,8 +458,25 @@ export class VoxelRigManager {
     this._tmpDir = new THREE.Vector3();
     this._tmpQuat = new THREE.Quaternion();
     this._tmpQuatYaw = new THREE.Quaternion();
+    this._tmpInvQuat = new THREE.Quaternion();
+    this._tmpMat4 = new THREE.Matrix4();
     this._tmpUp = new THREE.Vector3(0, 1, 0);
     this._tmpYAxis = new THREE.Vector3(0, 1, 0);
+    this._tmpLocalPos = new THREE.Vector3();
+    this._tmpPrevNorm = new THREE.Vector3();
+    this._tmpPrevFwd = new THREE.Vector3();
+    this._tmpBasisX = new THREE.Vector3();
+    this._tmpBasisY = new THREE.Vector3();
+    this._tmpBasisZ = new THREE.Vector3();
+    this._tmpSlopeNorm = new THREE.Vector3();
+    this._tmpTanComp = new THREE.Vector3();
+    this._tmpSampleDir = new THREE.Vector3();
+    this._tmpP0 = new THREE.Vector3();
+    this._tmpP1 = new THREE.Vector3();
+    this._tmpP2 = new THREE.Vector3();
+    this._tmpE1 = new THREE.Vector3();
+    this._tmpE2 = new THREE.Vector3();
+    this._tmpCand = new THREE.Vector3();
   }
 
   _ensureMaterials() {
@@ -499,16 +526,137 @@ export class VoxelRigManager {
     return this._planetRadius;
   }
 
+  _readFiniteVec3(input, out) {
+    if (!input) return false;
+    if (Array.isArray(input) || ArrayBuffer.isView(input)) {
+      if (input.length < 3) return false;
+      const x = input[0];
+      const y = input[1];
+      const z = input[2];
+      if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return false;
+      out.set(x, y, z);
+      return true;
+    }
+    if (Number.isFinite(input.x) && Number.isFinite(input.y) && Number.isFinite(input.z)) {
+      out.set(input.x, input.y, input.z);
+      return true;
+    }
+    return false;
+  }
+
+  _initTangentForward(normal, out) {
+    if (Math.abs(normal.z) < 0.9) {
+      out.set(0, 0, 1);
+    } else {
+      out.set(1, 0, 0);
+    }
+    out.addScaledVector(normal, -out.dot(normal));
+    if (out.lengthSq() > 1e-8) {
+      out.normalize();
+    } else {
+      out.set(1, 0, 0);
+    }
+    return out;
+  }
+
+  _sampleTerrainNormal(normal, forward, surfR, out) {
+    if (this._getSurfaceNormal) {
+      const res = this._getSurfaceNormal(normal, out);
+      const src = res || out;
+      if (
+        src &&
+        Number.isFinite(src.x) &&
+        Number.isFinite(src.y) &&
+        Number.isFinite(src.z)
+      ) {
+        out.set(src.x, src.y, src.z);
+        if (out.lengthSq() > 1e-8) {
+          out.normalize();
+          if (out.dot(normal) < 0) out.negate();
+          return out;
+        }
+      }
+    }
+
+    if (!this._getSurfaceRadius) {
+      return out.copy(normal);
+    }
+
+    const eps = 0.014;
+    // Right axis X = normal x forward (right-handed Y x Z = X)
+    this._tmpRight.crossVectors(normal, forward);
+    if (this._tmpRight.lengthSq() < 1e-8) {
+      return out.copy(normal);
+    }
+    this._tmpRight.normalize();
+
+    this._tmpP0.copy(normal).multiplyScalar(surfR);
+
+    this._tmpSampleDir.copy(normal).addScaledVector(forward, eps).normalize();
+    const r1 = this._resolveSurfaceRadius(this._tmpSampleDir);
+    this._tmpP1.copy(this._tmpSampleDir).multiplyScalar(r1);
+
+    this._tmpSampleDir.copy(normal).addScaledVector(this._tmpRight, eps).normalize();
+    const r2 = this._resolveSurfaceRadius(this._tmpSampleDir);
+    this._tmpP2.copy(this._tmpSampleDir).multiplyScalar(r2);
+
+    this._tmpE1.subVectors(this._tmpP1, this._tmpP0);
+    this._tmpE2.subVectors(this._tmpP2, this._tmpP0);
+    // (+Z) x (+X) = +Y outward surface normal
+    out.crossVectors(this._tmpE1, this._tmpE2);
+    if (out.lengthSq() > 1e-10) {
+      out.normalize();
+      if (out.dot(normal) < 0) out.negate();
+      return out;
+    }
+    return out.copy(normal);
+  }
+
   _alignGroupToSphere(rig) {
-    const { normal, yaw, group } = rig;
+    const { normal, group } = rig;
     const surfR = this._resolveSurfaceRadius(normal);
     const height = rig.spec.hoverHeight + rig.hoverOffset;
     group.position.copy(this._planetCenter).addScaledVector(normal, surfR + height);
 
-    // Build tangent basis aligned to outward sphere normal.
-    this._tmpQuat.setFromUnitVectors(this._tmpUp, normal);
-    this._tmpQuatYaw.setFromAxisAngle(this._tmpYAxis, yaw);
-    group.quaternion.copy(this._tmpQuat).multiply(this._tmpQuatYaw);
+    if (!rig.forward) {
+      rig.forward = this._initTangentForward(normal, new THREE.Vector3());
+    } else {
+      rig.forward.addScaledVector(normal, -rig.forward.dot(normal));
+      if (rig.forward.lengthSq() > 1e-8) {
+        rig.forward.normalize();
+      } else {
+        this._initTangentForward(normal, rig.forward);
+      }
+    }
+
+    // Blend gentle pitch/roll toward sampled terrain normal (capped <= 22 deg so terrace risers never flip rigs).
+    this._tmpBasisY.copy(normal);
+    this._sampleTerrainNormal(normal, rig.forward, surfR, this._tmpSlopeNorm);
+    const cosTilt = Math.max(-1, Math.min(1, this._tmpSlopeNorm.dot(normal)));
+    this._tmpTanComp.copy(this._tmpSlopeNorm).addScaledVector(normal, -cosTilt);
+    const tanLen = this._tmpTanComp.length();
+    if (tanLen > 1e-5) {
+      const tiltBlend = rig.spec.hoverHeight > 0.25 ? 0.15 : 0.45;
+      const maxTiltSin = 0.374606593415912; // sin(22 deg)
+      const desiredSin = Math.min(maxTiltSin, tanLen * tiltBlend);
+      const desiredCos = Math.sqrt(Math.max(0, 1 - desiredSin * desiredSin));
+      this._tmpBasisY
+        .copy(normal)
+        .multiplyScalar(desiredCos)
+        .addScaledVector(this._tmpTanComp, desiredSin / tanLen)
+        .normalize();
+    }
+
+    // Build pole-singularity-free right-handed basis (X, Y, Z) from parallel-transported tangent forward.
+    this._tmpBasisX.crossVectors(this._tmpBasisY, rig.forward);
+    if (this._tmpBasisX.lengthSq() < 1e-8) {
+      this._initTangentForward(this._tmpBasisY, rig.forward);
+      this._tmpBasisX.crossVectors(this._tmpBasisY, rig.forward);
+    }
+    this._tmpBasisX.normalize();
+    this._tmpBasisZ.crossVectors(this._tmpBasisX, this._tmpBasisY).normalize();
+    this._tmpMat4.makeBasis(this._tmpBasisX, this._tmpBasisY, this._tmpBasisZ);
+    group.quaternion.setFromRotationMatrix(this._tmpMat4);
   }
 
   _buildRigInstance(kind) {
@@ -641,7 +789,7 @@ export class VoxelRigManager {
         hinge.add(pistonGroup);
 
         const pistonMesh = new THREE.Mesh(geoms.legPiston, bodyMat);
-        pistonMesh.position.y = -vs * 6.0;
+        pistonMesh.position.y = -vs * 6.6;
         pistonGroup.add(pistonMesh);
 
         legHinges.push(hinge);
@@ -697,36 +845,98 @@ export class VoxelRigManager {
     };
   }
 
-  spawnRig(kind = 'voxel-rover', worldPos = null, normal = null) {
+  spawnRig(kind = 'voxel-rover', worldPos = null, normal = null, opts = null) {
     if (this._disposed) return null;
     if (this._rigs.length >= this._maxRigs) return null;
 
     const resolvedKind = VOXEL_RIG_CATALOG[kind] ? kind : 'voxel-rover';
     const { group, parts, spec } = this._buildRigInstance(resolvedKind);
 
+    const parent = this._planetGroup || this._scene;
+    const localSpace = Boolean(opts && opts.localSpace);
     const outNormal = new THREE.Vector3(0, 1, 0);
-    if (normal && Number.isFinite(normal.x) && Number.isFinite(normal.y) && Number.isFinite(normal.z)) {
-      outNormal.set(normal.x, normal.y, normal.z);
+
+    if (this._readFiniteVec3(normal, outNormal)) {
+      if (!localSpace && parent) {
+        parent.updateMatrixWorld?.(true);
+        if (typeof parent.getWorldQuaternion === 'function') {
+          parent.getWorldQuaternion(this._tmpInvQuat);
+          this._tmpInvQuat.invert();
+          outNormal.applyQuaternion(this._tmpInvQuat);
+        } else if (parent.quaternion && typeof parent.quaternion.clone === 'function') {
+          this._tmpInvQuat.copy(parent.quaternion).invert();
+          outNormal.applyQuaternion(this._tmpInvQuat);
+        }
+      }
       if (outNormal.lengthSq() > 1e-6) outNormal.normalize();
       else outNormal.set(0, 1, 0);
-    } else if (worldPos && Number.isFinite(worldPos.x) && Number.isFinite(worldPos.y) && Number.isFinite(worldPos.z)) {
-      outNormal.set(
-        worldPos.x - this._planetCenter.x,
-        worldPos.y - this._planetCenter.y,
-        worldPos.z - this._planetCenter.z,
-      );
+    } else if (this._readFiniteVec3(worldPos, this._tmpLocalPos)) {
+      if (!localSpace && parent) {
+        parent.updateMatrixWorld?.(true);
+        if (typeof parent.worldToLocal === 'function') {
+          parent.worldToLocal(this._tmpLocalPos);
+        } else {
+          if (parent.position && Number.isFinite(parent.position.x)) {
+            this._tmpLocalPos.sub(parent.position);
+          }
+          if (parent.quaternion && typeof parent.quaternion.clone === 'function') {
+            this._tmpInvQuat.copy(parent.quaternion).invert();
+            this._tmpLocalPos.applyQuaternion(this._tmpInvQuat);
+          }
+        }
+      }
+      outNormal.subVectors(this._tmpLocalPos, this._planetCenter);
       if (outNormal.lengthSq() > 1e-6) outNormal.normalize();
       else outNormal.set(0, 1, 0);
     } else {
-      // Deterministic spiral spread around the northern hemisphere so rigs never overlap.
-      const idx = this._spawnCursor++;
-      const angle = idx * 2.399963229728653; // golden angle
-      const polar = 0.22 + (idx % 6) * 0.14;
-      outNormal.set(
-        Math.sin(polar) * Math.cos(angle),
-        Math.cos(polar),
-        Math.sin(polar) * Math.sin(angle),
-      ).normalize();
+      // Deterministic spiral spread (filtered onto dry land when optional isLandAtDir callback is set).
+      const startIdx = this._spawnCursor;
+      let chosenIdx = startIdx;
+      let foundLand = false;
+      const maxTries = this._isLandAtDir ? 48 : 1;
+      for (let attempt = 0; attempt < maxTries; attempt++) {
+        const idx = startIdx + attempt;
+        const angle = idx * 2.399963229728653; // golden angle
+        const polar = attempt < 6
+          ? 0.22 + (idx % 6) * 0.14
+          : Math.acos(1 - (2 * ((attempt - 6 + 0.5) / Math.max(1, maxTries - 6))));
+        this._tmpCand
+          .set(
+            Math.sin(polar) * Math.cos(angle),
+            Math.cos(polar),
+            Math.sin(polar) * Math.sin(angle),
+          )
+          .normalize();
+        if (!this._isLandAtDir) {
+          outNormal.copy(this._tmpCand);
+          chosenIdx = idx;
+          foundLand = true;
+          break;
+        }
+        try {
+          if (this._isLandAtDir(this._tmpCand)) {
+            outNormal.copy(this._tmpCand);
+            chosenIdx = idx;
+            foundLand = true;
+            break;
+          }
+        } catch {
+          // Non-fatal land callback guard; fall back to default spiral point.
+        }
+      }
+      if (!foundLand) {
+        const angle = startIdx * 2.399963229728653;
+        const polar = 0.22 + (startIdx % 6) * 0.14;
+        outNormal
+          .set(
+            Math.sin(polar) * Math.cos(angle),
+            Math.cos(polar),
+            Math.sin(polar) * Math.sin(angle),
+          )
+          .normalize();
+        chosenIdx = startIdx;
+      }
+      this._spawnCursor = chosenIdx + 1;
     }
 
     const id = `rig-${this._nextSeq++}`;
@@ -739,6 +949,7 @@ export class VoxelRigManager {
       group,
       parts,
       normal: outNormal,
+      forward: this._initTangentForward(outNormal, new THREE.Vector3()),
       yaw: 0,
       turretYaw: 0,
       speed: 0,
@@ -759,6 +970,19 @@ export class VoxelRigManager {
     this._rigsById.set(id, rig);
     this._emitStateChange();
     return this._serializeRig(rig);
+  }
+
+  /**
+   * Re-seat all active rigs onto the current terrain surface (call whenever
+   * `uRelief`, `uVoxelStrength`, `uCraters`, or planet seed changes).
+   * @returns {number} Number of active rigs re-seated
+   */
+  reseatRigs() {
+    if (this._disposed) return 0;
+    for (let i = 0; i < this._rigs.length; i++) {
+      this._alignGroupToSphere(this._rigs[i]);
+    }
+    return this._rigs.length;
   }
 
   listActive() {
@@ -873,25 +1097,42 @@ export class VoxelRigManager {
         const clampedTurn = Math.max(-1, Math.min(1, inputTurn));
         const targetSpeed = clampedFwd * rig.spec.speed;
         rig.speed += (targetSpeed - rig.speed) * Math.min(1, step * 8.0);
-        rig.yaw += clampedTurn * rig.spec.turnRate * step;
+        const dYaw = clampedTurn * rig.spec.turnRate * step;
+        rig.yaw += dYaw;
         rig.turretYaw += inputTurret * step * 1.9;
         rig.bankAngle += (-clampedTurn * 0.34 - rig.bankAngle) * Math.min(1, step * 7.0);
 
+        if (!rig.forward) {
+          rig.forward = this._initTangentForward(rig.normal, new THREE.Vector3());
+        }
+        if (Math.abs(dYaw) > 1e-7) {
+          this._tmpQuatYaw.setFromAxisAngle(rig.normal, dYaw);
+          rig.forward.applyQuaternion(this._tmpQuatYaw);
+          rig.forward.addScaledVector(rig.normal, -rig.forward.dot(rig.normal));
+          if (rig.forward.lengthSq() > 1e-8) rig.forward.normalize();
+          else this._initTangentForward(rig.normal, rig.forward);
+        }
+
         if (Math.abs(rig.speed) > 0.001) {
-          // Move tangentially along Planet Eden's sphere surface (zero-GC).
+          // Exact great-circle parallel transport along Planet Eden's sphere (zero-GC, pole-singularity-free).
           const surfR = this._resolveSurfaceRadius(rig.normal);
-          this._tmpQuat.setFromUnitVectors(this._tmpUp, rig.normal);
-          this._tmpQuatYaw.setFromAxisAngle(this._tmpYAxis, rig.yaw);
-          this._tmpQuat.multiply(this._tmpQuatYaw);
-          this._tmpFwd.set(0, 0, 1).applyQuaternion(this._tmpQuat);
-          // Project out any tiny radial drift so motion stays strictly tangent.
-          const radialDot = this._tmpFwd.dot(rig.normal);
-          this._tmpFwd.addScaledVector(rig.normal, -radialDot);
-          if (this._tmpFwd.lengthSq() > 1e-8) {
-            this._tmpFwd.normalize();
-            const arcAngle = (rig.speed * step) / surfR;
-            rig.normal.addScaledVector(this._tmpFwd, arcAngle).normalize();
-          }
+          const arcAngle = (rig.speed * step) / surfR;
+          const cosA = Math.cos(arcAngle);
+          const sinA = Math.sin(arcAngle);
+          this._tmpPrevNorm.copy(rig.normal);
+          this._tmpPrevFwd.copy(rig.forward);
+          rig.normal
+            .copy(this._tmpPrevNorm)
+            .multiplyScalar(cosA)
+            .addScaledVector(this._tmpPrevFwd, sinA)
+            .normalize();
+          rig.forward
+            .copy(this._tmpPrevFwd)
+            .multiplyScalar(cosA)
+            .addScaledVector(this._tmpPrevNorm, -sinA);
+          rig.forward.addScaledVector(rig.normal, -rig.forward.dot(rig.normal));
+          if (rig.forward.lengthSq() > 1e-8) rig.forward.normalize();
+          else this._initTangentForward(rig.normal, rig.forward);
         }
 
         if (inputFire && rig.muzzleTimer <= 0) {
@@ -940,13 +1181,30 @@ export class VoxelRigManager {
         rig.parts.turretYaw.rotation.y = Math.sin(rig.turretYaw) * 0.65;
         rig.parts.turretYaw.position.z = vs * 5.2 - rig.recoil * vs * 0.9;
       } else if (rig.kind === 'voxel-turret') {
-        const strideAmp = 0.05 + Math.min(0.16, Math.abs(rig.speed) * 0.08);
+        const moveRatio = Math.min(1, Math.abs(rig.speed) / Math.max(0.1, rig.spec.speed));
+        const strideAmp = moveRatio * 0.14;
         const legHinges = rig.parts.legHinges;
         const legPistons = rig.parts.legPistons;
         for (let l = 0; l < 3; l++) {
           const p = rig.phase * (1.8 + Math.abs(rig.speed) * 2.2) + (l * Math.PI * 2) / 3;
-          legPistons[l].position.y = Math.sin(p) * strideAmp;
-          legHinges[l].rotation.x = Math.cos(p) * (strideAmp * 0.6);
+          const sinP = Math.sin(p);
+          if (strideAmp > 1e-4) {
+            // Only lift a leg during its 120-deg swing window (sinP > 0.5) so >= 2 stance legs always stay grounded.
+            const swing = Math.max(0, (sinP - 0.5) * 2.0);
+            const hingeRot = Math.cos(p) * (strideAmp * 0.55);
+            legHinges[l].rotation.x = hingeRot;
+            if (swing > 0) {
+              legPistons[l].position.y = swing * strideAmp;
+            } else {
+              // Compensate upward knee displacement so stance feet never lift above y = 0.
+              const kneeLift = -(vs * 4.2) * Math.sin(hingeRot);
+              legPistons[l].position.y = -Math.max(0, Math.min(0.08, kneeLift));
+            }
+          } else {
+            // Idle stance: keep all 3 feet planted at y <= 0 (subtle downward hydraulic compression only).
+            legHinges[l].rotation.x = 0;
+            legPistons[l].position.y = -Math.max(0, sinP) * 0.008;
+          }
         }
         rig.parts.turretYaw.rotation.y = rig.turretYaw;
         rig.parts.barrelMesh.position.z = -rig.recoil * vs * 1.8;

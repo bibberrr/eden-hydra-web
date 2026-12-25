@@ -23,12 +23,16 @@ function _readPos(input, out) {
   if (!input) return false;
   if (Array.isArray(input) || ArrayBuffer.isView(input)) {
     if (input.length < 3) return false;
-    out.x = input[0];
-    out.y = input[1];
-    out.z = input[2];
+    const x = input[0];
+    const y = input[1];
+    const z = input[2];
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return false;
+    out.x = x;
+    out.y = y;
+    out.z = z;
     return true;
   }
-  if (typeof input.x === 'number' && typeof input.y === 'number' && typeof input.z === 'number') {
+  if (Number.isFinite(input.x) && Number.isFinite(input.y) && Number.isFinite(input.z)) {
     out.x = input.x;
     out.y = input.y;
     out.z = input.z;
@@ -38,7 +42,7 @@ function _readPos(input, out) {
 }
 
 function _writePos(target, x, y, z) {
-  if (!target) return;
+  if (!target || !Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return;
   if (Array.isArray(target) || ArrayBuffer.isView(target)) {
     target[0] = x;
     target[1] = y;
@@ -67,9 +71,9 @@ export class WildlifeSteeringController {
       : 14;
     this.lockRadius = Boolean(options.lockRadius);
 
-    this._centerX = options.planetCenter?.x || 0;
-    this._centerY = options.planetCenter?.y || 0;
-    this._centerZ = options.planetCenter?.z || 0;
+    this._centerX = Number.isFinite(options.planetCenter?.x) ? options.planetCenter.x : 0;
+    this._centerY = Number.isFinite(options.planetCenter?.y) ? options.planetCenter.y : 0;
+    this._centerZ = Number.isFinite(options.planetCenter?.z) ? options.planetCenter.z : 0;
 
     this.entityManager = new EntityManager();
     this._pool = [];
@@ -222,11 +226,26 @@ export class WildlifeSteeringController {
 
   _projectToTangent(slot, preserveRadius, targetRadius) {
     const v = slot.vehicle;
+    if (
+      !Number.isFinite(v.position.x) ||
+      !Number.isFinite(v.position.y) ||
+      !Number.isFinite(v.position.z)
+    ) {
+      return;
+    }
+    if (
+      !Number.isFinite(v.velocity.x) ||
+      !Number.isFinite(v.velocity.y) ||
+      !Number.isFinite(v.velocity.z)
+    ) {
+      v.velocity.set(0, 0, 0);
+    }
+
     const dx = v.position.x - this._centerX;
     const dy = v.position.y - this._centerY;
     const dz = v.position.z - this._centerZ;
     const lenSq = dx * dx + dy * dy + dz * dz;
-    if (lenSq < 1e-8) return;
+    if (!Number.isFinite(lenSq) || lenSq < 1e-8) return;
 
     const invLen = 1 / Math.sqrt(lenSq);
     const nx = dx * invLen;
@@ -240,7 +259,7 @@ export class WildlifeSteeringController {
     v.velocity.z -= nz * dot;
 
     if (preserveRadius) {
-      const r = targetRadius > 0 ? targetRadius : this.planetRadius;
+      const r = Number.isFinite(targetRadius) && targetRadius > 0 ? targetRadius : this.planetRadius;
       v.position.x = this._centerX + nx * r;
       v.position.y = this._centerY + ny * r;
       v.position.z = this._centerZ + nz * r;
@@ -372,24 +391,47 @@ export class WildlifeSteeringController {
 
       if (isFlatArray || isSoA) {
         const o = i * 3;
-        v.position.set(positions[o], positions[o + 1], positions[o + 2]);
+        const px = positions[o];
+        const py = positions[o + 1];
+        const pz = positions[o + 2];
+        if (!Number.isFinite(px) || !Number.isFinite(py) || !Number.isFinite(pz)) {
+          v.active = false;
+          slot.evade.active = false;
+          continue;
+        }
+        v.position.set(px, py, pz);
         if (velocities) {
-          v.velocity.set(velocities[o], velocities[o + 1], velocities[o + 2]);
+          const vx = velocities[o];
+          const vy = velocities[o + 1];
+          const vz = velocities[o + 2];
+          if (Number.isFinite(vx) && Number.isFinite(vy) && Number.isFinite(vz)) {
+            v.velocity.set(vx, vy, vz);
+          } else {
+            v.velocity.set(0, 0, 0);
+          }
         }
         if (panics) {
-          slot.panic = Math.max(slot.panic, Math.min(1, Math.max(0, panics[i])));
+          const pVal = panics[i];
+          if (Number.isFinite(pVal)) {
+            slot.panic = Math.max(slot.panic, Math.min(1, Math.max(0, pVal)));
+          }
         }
       } else {
         const c = creatures[i];
         if (!c || !_readPos(c.position, this._tmpA)) {
           v.active = false;
+          slot.evade.active = false;
           continue;
         }
         v.position.set(this._tmpA.x, this._tmpA.y, this._tmpA.z);
-        if (c.velocity && _readPos(c.velocity, this._tmpVel)) {
-          v.velocity.set(this._tmpVel.x, this._tmpVel.y, this._tmpVel.z);
+        if (c.velocity) {
+          if (_readPos(c.velocity, this._tmpVel)) {
+            v.velocity.set(this._tmpVel.x, this._tmpVel.y, this._tmpVel.z);
+          } else {
+            v.velocity.set(0, 0, 0);
+          }
         }
-        if (typeof c.panic === 'number') {
+        if (Number.isFinite(c.panic)) {
           slot.panic = Math.max(slot.panic, Math.min(1, Math.max(0, c.panic)));
         }
       }
@@ -407,6 +449,15 @@ export class WildlifeSteeringController {
       const slot = this._pool[i];
       const v = slot.vehicle;
       if (!v.active) continue;
+      if (
+        !Number.isFinite(v.position.x) ||
+        !Number.isFinite(v.position.y) ||
+        !Number.isFinite(v.position.z)
+      ) {
+        v.active = false;
+        slot.evade.active = false;
+        continue;
+      }
       activeCount++;
       if (slot.panic > 0.15) panickedCount++;
 
@@ -418,16 +469,24 @@ export class WildlifeSteeringController {
         const oy = positions[o + 1] - this._centerY;
         const oz = positions[o + 2] - this._centerZ;
         const or = Math.sqrt(ox * ox + oy * oy + oz * oz);
-        if (or > 1e-4) targetR = or;
+        if (Number.isFinite(or) && or > 1e-4) targetR = or;
       } else if (creatures[i] && _readPos(creatures[i].position, this._tmpA)) {
         const ox = this._tmpA.x - this._centerX;
         const oy = this._tmpA.y - this._centerY;
         const oz = this._tmpA.z - this._centerZ;
         const or = Math.sqrt(ox * ox + oy * oy + oz * oz);
-        if (or > 1e-4) targetR = or;
+        if (Number.isFinite(or) && or > 1e-4) targetR = or;
       }
 
       this._projectToTangent(slot, this.lockRadius || targetR > 1e-4, this.lockRadius ? this.planetRadius : targetR);
+
+      if (
+        !Number.isFinite(v.position.x) ||
+        !Number.isFinite(v.position.y) ||
+        !Number.isFinite(v.position.z)
+      ) {
+        continue;
+      }
 
       if (isFlatArray || isSoA) {
         const o = i * 3;
@@ -435,20 +494,25 @@ export class WildlifeSteeringController {
         positions[o + 1] = v.position.y;
         positions[o + 2] = v.position.z;
         if (velocities) {
-          velocities[o] = v.velocity.x;
-          velocities[o + 1] = v.velocity.y;
-          velocities[o + 2] = v.velocity.z;
+          velocities[o] = Number.isFinite(v.velocity.x) ? v.velocity.x : 0;
+          velocities[o + 1] = Number.isFinite(v.velocity.y) ? v.velocity.y : 0;
+          velocities[o + 2] = Number.isFinite(v.velocity.z) ? v.velocity.z : 0;
         }
         if (panics) {
-          panics[i] = slot.panic;
+          panics[i] = Number.isFinite(slot.panic) ? slot.panic : 0;
         }
       } else {
         const c = creatures[i];
         _writePos(c.position, v.position.x, v.position.y, v.position.z);
         if (c.velocity) {
-          _writePos(c.velocity, v.velocity.x, v.velocity.y, v.velocity.z);
+          _writePos(
+            c.velocity,
+            Number.isFinite(v.velocity.x) ? v.velocity.x : 0,
+            Number.isFinite(v.velocity.y) ? v.velocity.y : 0,
+            Number.isFinite(v.velocity.z) ? v.velocity.z : 0,
+          );
         }
-        c.panic = slot.panic;
+        c.panic = Number.isFinite(slot.panic) ? slot.panic : 0;
       }
     }
 

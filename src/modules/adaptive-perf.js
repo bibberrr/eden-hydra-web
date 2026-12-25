@@ -784,6 +784,11 @@ export class AdaptivePerfManager {
     _syncDestroyPerfConfig(cfg.id);
     if (!pipeline) return cfg;
 
+    if (typeof pipeline.setDprCap === 'function') {
+      pipeline.setDprCap(cfg.dprCap);
+    } else if (Number.isFinite(cfg.dprCap) && 'dprCap' in pipeline) {
+      pipeline.dprCap = cfg.dprCap;
+    }
     pipeline.setPerformanceMode?.(cfg.performanceMode);
     pipeline.setRenderScale?.(this._currentScale);
     pipeline.setDetailLevel?.(cfg.detailLevel);
@@ -791,11 +796,20 @@ export class AdaptivePerfManager {
     pipeline.setGodRays?.(cfg.godRays);
     pipeline.setFogDensity?.(cfg.fogDensity);
     pipeline.setShadows?.(cfg.shadows);
-    pipeline.setSgsr?.(cfg.sgsrEnabled || this._sgsrForcedByGovernor, this._sgsrForcedByGovernor ? DYNAMIC_SGSR_STRENGTH : cfg.sgsrStrength);
+    pipeline.setSgsr?.(
+      cfg.sgsrEnabled || this._sgsrForcedByGovernor,
+      this._sgsrForcedByGovernor ? DYNAMIC_SGSR_STRENGTH : cfg.sgsrStrength,
+    );
     pipeline.setFastPath?.(cfg.fastPath);
     pipeline.setCloudLayers?.(cfg.cloudLayers);
     pipeline.setVoxelDdaSteps?.(cfg.voxelDdaSteps);
-    pipeline.setVoxelStrength?.(cfg.voxelStrength);
+    if (typeof pipeline.setVoxelStrength === 'function') {
+      pipeline.setVoxelStrength(cfg.voxelStrength);
+    } else if (typeof pipeline.planet?.setVoxelStrength === 'function') {
+      pipeline.planet.setVoxelStrength(cfg.voxelStrength);
+    } else if (typeof pipeline.planet?.renderer?.setVoxelStrength === 'function') {
+      pipeline.planet.renderer.setVoxelStrength(cfg.voxelStrength);
+    }
     pipeline.setBrickGi?.(cfg.brickGi);
     pipeline.setLodRings?.(cfg.lodRings);
     pipeline.portals?.setQuality?.(cfg.portalsQuality);

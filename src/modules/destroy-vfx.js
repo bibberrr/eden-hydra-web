@@ -131,6 +131,50 @@ const _tmpSize = new THREE.Vector3();
 const _tmpCenter = new THREE.Vector3();
 const _tmpInvMat = new THREE.Matrix4();
 const _tmpHideMat = new THREE.Matrix4().makeScale(0, 0, 0);
+const _tmpBloodPos = new THREE.Vector3();
+const _tmpBloodNorm = new THREE.Vector3();
+const _tmpGibPos = new THREE.Vector3();
+const _tmpGibNorm = new THREE.Vector3();
+const _tmpBurstPos = new THREE.Vector3();
+const _tmpBurstNorm = new THREE.Vector3();
+const _tmpSingNorm = new THREE.Vector3();
+
+function readVec3Safe(input, out, fallback = null) {
+  if (!input) {
+    if (fallback) {
+      out.copy(fallback);
+      return true;
+    }
+    return false;
+  }
+  let x;
+  let y;
+  let z;
+  if (Array.isArray(input) && input.length >= 3) {
+    x = Number(input[0]);
+    y = Number(input[1]);
+    z = Number(input[2]);
+  } else if (typeof input === 'object' && 'x' in input) {
+    x = Number(input.x);
+    y = Number(input.y);
+    z = Number(input.z);
+  } else {
+    if (fallback) {
+      out.copy(fallback);
+      return true;
+    }
+    return false;
+  }
+  if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) {
+    if (fallback) {
+      out.copy(fallback);
+      return true;
+    }
+    return false;
+  }
+  out.set(x, y, z);
+  return true;
+}
 
 const TRAIL_PALETTES = Object.freeze({
   brutalFlesh: [0xd91426, 0xff2638, 0xff8a1f, 0xffb347],
@@ -862,35 +906,45 @@ export class DestroyVfxSystem {
       maxFragments = 12,
     } = {},
   ) {
-    if (!mesh || !mesh.geometry) return [];
+    if (!mesh) return [];
+    let targetMesh = mesh;
+    if (!targetMesh.geometry && typeof targetMesh.traverse === 'function') {
+      let found = null;
+      targetMesh.traverse((child) => {
+        if (!found && child?.isMesh && child.geometry) found = child;
+      });
+      if (found) targetMesh = found;
+    }
+    if (!targetMesh || !targetMesh.geometry) return [];
 
-    mesh.updateWorldMatrix?.(true, false);
-    if (mesh.matrixWorld) {
-      mesh.matrixWorld.decompose(_tmpWPos, _tmpWQuat, _tmpWScale);
+    targetMesh.updateWorldMatrix?.(true, false);
+    if (targetMesh.matrixWorld) {
+      targetMesh.matrixWorld.decompose(_tmpWPos, _tmpWQuat, _tmpWScale);
     } else {
       _tmpWPos.set(0, 0, 0);
       _tmpWQuat.identity();
       _tmpWScale.set(1, 1, 1);
     }
 
-    const srcMat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+    const srcMat = Array.isArray(targetMesh.material) ? targetMesh.material[0] : targetMesh.material;
     const cappedCount = Math.max(
       2,
       Math.min(Math.round(fragmentCount), Math.round(maxFragments), this._caps.maxFragPerObj),
     );
 
-    if (impactWorldPoint) _tmpImpact.copy(impactWorldPoint);
-    else _tmpImpact.copy(_tmpWPos);
+    if (!readVec3Safe(impactWorldPoint, _tmpImpact)) {
+      _tmpImpact.copy(_tmpWPos);
+    }
 
     let created = [];
     let usedPinata = false;
 
-    if (this._canUsePinataGeometry(mesh.geometry)) {
+    if (this._canUsePinataGeometry(targetMesh.geometry)) {
       let geomClone = null;
       let outerMat = null;
       let innerMat = null;
       try {
-        geomClone = mesh.geometry.clone();
+        geomClone = targetMesh.geometry.clone();
         if (!geomClone.attributes.normal || geomClone.attributes.normal.count < geomClone.attributes.position.count) {
           geomClone.computeVertexNormals();
         }
@@ -905,15 +959,15 @@ export class DestroyVfxSystem {
 
         let pieces = null;
         if (mode === 'slice') {
-          _tmpSliceN.copy(sliceNormal || UP_REF);
+          readVec3Safe(sliceNormal, _tmpSliceN, UP_REF);
           if (_tmpSliceN.lengthSq() < 1e-6) _tmpSliceN.copy(UP_REF);
           _tmpSliceN.normalize();
           pieces = destMesh.sliceWorld(_tmpSliceN, _tmpImpact, new SliceOptions());
         } else {
           let localImpact = undefined;
-          if (impactWorldPoint) {
+          if (impactWorldPoint && readVec3Safe(impactWorldPoint, _tmpLocalImpact)) {
             _tmpInvMat.copy(destMesh.matrixWorld).invert();
-            localImpact = _tmpLocalImpact.copy(impactWorldPoint).applyMatrix4(_tmpInvMat);
+            localImpact = _tmpLocalImpact.applyMatrix4(_tmpInvMat);
           }
           const opts = new FractureOptions({
             fractureMethod: 'voronoi',
@@ -956,7 +1010,7 @@ export class DestroyVfxSystem {
 
     // Fallback: shared-geometry jagged shards fitted to mesh bounding box (zero geom/mat leaks)
     if (!usedPinata || created.length === 0) {
-      created = this._createShardFallback(mesh, _tmpWPos, _tmpWQuat, _tmpWScale, {
+      created = this._createShardFallback(targetMesh, _tmpWPos, _tmpWQuat, _tmpWScale, {
         count: cappedCount,
       });
     }
@@ -1056,7 +1110,8 @@ export class DestroyVfxSystem {
       if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
       _tmpBox.copy(mesh.geometry.boundingBox || _tmpDefaultBox);
       _tmpBox.getSize(_tmpSize).multiply(worldScale);
-      _tmpBox.getCenter(_tmpCenter).applyQuaternion(worldQuat).multiply(worldScale).add(worldPos);
+      _tmpSize.set(Math.abs(_tmpSize.x), Math.abs(_tmpSize.y), Math.abs(_tmpSize.z));
+      _tmpBox.getCenter(_tmpCenter).multiply(worldScale).applyQuaternion(worldQuat).add(worldPos);
     } catch {
       _tmpSize.set(1, 1, 1);
       _tmpCenter.copy(worldPos);
@@ -1089,52 +1144,90 @@ export class DestroyVfxSystem {
   }
 
   /**
+   * Lightweight directional energy / debris burst (accepts Vector3, {x,y,z}, or [x,y,z]).
+   */
+  spawnBurst(pos, color = 0x38f8ff, count = 8, power = 1.4) {
+    if (this._disposed || !readVec3Safe(pos, _tmpBurstPos)) return false;
+    const safeCount = Math.max(1, Math.min(48, Math.round(Number(count) || 8)));
+    const safePower = Number.isFinite(Number(power)) ? Math.max(0.2, Math.min(20, Number(power))) : 1.4;
+    this._gravityAt(_tmpBurstPos, _tmpBurstNorm).negate();
+    if (_tmpBurstNorm.lengthSq() < 1e-6) _tmpBurstNorm.copy(UP_REF);
+
+    this.spawnGibs(_tmpBurstPos, _tmpBurstNorm, {
+      kind: 'spark',
+      count: safeCount,
+      speed: Math.max(4.5, safePower * 6.5),
+      color,
+    });
+    this._spawnSmokePuff(_tmpBurstPos, _tmpBurstNorm, {
+      radius: Math.max(0.45, Math.min(3.5, safePower * 0.65)),
+      color,
+      opacity: 0.68,
+      life: 0.34,
+      speed: safePower * 1.4,
+      additive: true,
+    });
+    return true;
+  }
+
+  /**
    * Spawns a hit burst honoring current goreMode (`brutal` | `stylized` | `off`).
    */
   spawnBloodBurst(pos, normal, { count = 14, power = 10, targetMesh = null, color = 0x8f0d18 } = {}) {
-    if (!pos) return;
-    const n = normal ? _tmpV2.copy(normal).normalize() : UP_REF;
+    if (this._disposed || !readVec3Safe(pos, _tmpBloodPos)) return;
+    readVec3Safe(normal, _tmpBloodNorm, UP_REF);
+    if (_tmpBloodNorm.lengthSq() < 1e-6) _tmpBloodNorm.copy(UP_REF);
+    const n = _tmpBloodNorm.normalize();
+    const safeCount = Math.max(1, Math.round(Number(count) || 14));
+    const safePower = Number.isFinite(Number(power)) ? Math.max(0.5, Number(power)) : 10;
 
     if (this._goreMode === 'off') {
-      this._spawnSmokePuff(pos, n, { radius: 0.45, color: 0x9aa4ad, opacity: 0.32, life: 0.55, speed: 1.6 });
-      this._spawnSmokePuff(pos, n, { radius: 0.32, color: 0x7b8690, opacity: 0.24, life: 0.45, speed: 2.2 });
+      this._spawnSmokePuff(_tmpBloodPos, n, { radius: 0.45, color: 0x9aa4ad, opacity: 0.32, life: 0.55, speed: 1.6 });
+      this._spawnSmokePuff(_tmpBloodPos, n, { radius: 0.32, color: 0x7b8690, opacity: 0.24, life: 0.45, speed: 2.2 });
       return;
     }
 
     if (this._goreMode === 'stylized') {
-      this.spawnGibs(pos, n, { kind: 'spark', count: Math.max(6, Math.round(count * 0.8)), speed: power * 1.1 });
-      this._spawnSmokePuff(pos, n, { radius: 0.65, color: 0x38e8ff, opacity: 0.42, life: 0.42, speed: 2.8, additive: true });
-      this.spawnDecal('scorch', pos, n, { scale: 0.55, targetMesh, color: 0x2de8ff });
+      this.spawnGibs(_tmpBloodPos, n, { kind: 'spark', count: Math.max(6, Math.round(safeCount * 0.8)), speed: safePower * 1.1 });
+      this._spawnSmokePuff(_tmpBloodPos, n, { radius: 0.65, color: 0x38e8ff, opacity: 0.42, life: 0.42, speed: 2.8, additive: true });
+      this.spawnDecal('scorch', _tmpBloodPos, n, { scale: 0.55, targetMesh, color: 0x2de8ff });
       return;
     }
 
     // brutal
-    this.spawnGibs(pos, n, { kind: 'flesh', count, speed: power });
-    this.spawnGibs(pos, n, { kind: 'bone', count: Math.max(2, Math.floor(count * 0.25)), speed: power * 0.9 });
-    this._spawnSmokePuff(pos, n, { radius: 0.65, color, opacity: 0.55, life: 0.65, speed: 2.1 });
-    this._spawnSmokePuff(pos, n, { radius: 0.9, color: 0x5c070f, opacity: 0.4, life: 0.95, speed: 1.2 });
-    this.spawnDecal('blood', pos, n, { scale: 0.72 + Math.random() * 0.55, targetMesh, color });
+    this.spawnGibs(_tmpBloodPos, n, { kind: 'flesh', count: safeCount, speed: safePower });
+    this.spawnGibs(_tmpBloodPos, n, { kind: 'bone', count: Math.max(2, Math.floor(safeCount * 0.25)), speed: safePower * 0.9 });
+    this._spawnSmokePuff(_tmpBloodPos, n, { radius: 0.65, color, opacity: 0.55, life: 0.65, speed: 2.1 });
+    this._spawnSmokePuff(_tmpBloodPos, n, { radius: 0.9, color: 0x5c070f, opacity: 0.4, life: 0.95, speed: 1.2 });
+    this.spawnDecal('blood', _tmpBloodPos, n, { scale: 0.72 + Math.random() * 0.55, targetMesh, color });
     if (Math.random() < 0.55) {
-      this.spawnDecal('pool', pos, n, { scale: 0.95 + Math.random() * 0.7, targetMesh, color: 0x62050d });
+      this.spawnDecal('pool', _tmpBloodPos, n, { scale: 0.95 + Math.random() * 0.7, targetMesh, color: 0x62050d });
     }
   }
 
   /**
    * Pooled InstancedMesh gibs / debris chunks.
    */
-  spawnGibs(pos, normal, { kind = 'flesh', count = 10, speed = 11 } = {}) {
-    if (!pos || !this._gibMesh || this._gibs.length === 0) return;
+  spawnGibs(pos, normal, { kind = 'flesh', count = 10, speed = 11, color } = {}) {
+    if (this._disposed || !this._gibMesh || this._gibs.length === 0) return;
+    if (!readVec3Safe(pos, _tmpGibPos)) return;
     let effectiveKind = kind;
     if (kind === 'flesh' || kind === 'bone') {
       if (this._goreMode === 'off') return;
       if (this._goreMode === 'stylized') effectiveKind = 'spark';
     }
     const palette = GIB_PALETTES[effectiveKind] || GIB_PALETTES.stone;
-    const n = normal ? _tmpV2.copy(normal).normalize() : UP_REF;
+    readVec3Safe(normal, _tmpGibNorm, UP_REF);
+    if (_tmpGibNorm.lengthSq() < 1e-6) _tmpGibNorm.copy(UP_REF);
+    const n = _tmpGibNorm.normalize();
     const cap = this._gibs.length;
+    const safeCount = Math.max(0, Math.min(cap, Math.round(Number(count) || 0)));
+    const safeSpeed = Number.isFinite(Number(speed)) ? Math.max(0.2, Number(speed)) : 11;
+    if (safeCount <= 0) return;
     const isLight = effectiveKind === 'spark' || effectiveKind === 'molten';
+    const hasColorOverride = color !== undefined && color !== null;
 
-    for (let i = 0; i < count; i++) {
+    for (let i = 0; i < safeCount; i++) {
       const idx = this._gibCursor;
       this._gibCursor = (this._gibCursor + 1) % cap;
       const g = this._gibs[idx];
@@ -1144,19 +1237,19 @@ export class DestroyVfxSystem {
       g.life = isLight ? 0.45 + Math.random() * 0.55 : 1.6 + Math.random() * 2.2;
       g.gravityScale = effectiveKind === 'spark' ? 0.35 : effectiveKind === 'molten' ? 0.75 : 1.0;
       g.glow = isLight;
-      g.trailColorHex = this._pickTrailHex(effectiveKind);
+      g.trailColorHex = hasColorOverride && Number.isFinite(Number(color)) ? Number(color) : this._pickTrailHex(effectiveKind);
 
       g.pos.set(
-        pos.x + (Math.random() - 0.5) * 0.28,
-        pos.y + (Math.random() - 0.5) * 0.28,
-        pos.z + (Math.random() - 0.5) * 0.28,
+        _tmpGibPos.x + (Math.random() - 0.5) * 0.28,
+        _tmpGibPos.y + (Math.random() - 0.5) * 0.28,
+        _tmpGibPos.z + (Math.random() - 0.5) * 0.28,
       );
 
       const spread = 0.75 + Math.random() * 0.85;
       g.vel.set(
-        n.x * speed * (0.45 + Math.random() * 0.85) + (Math.random() - 0.5) * speed * spread,
-        n.y * speed * (0.45 + Math.random() * 0.85) + (Math.random() - 0.5) * speed * spread,
-        n.z * speed * (0.45 + Math.random() * 0.85) + (Math.random() - 0.5) * speed * spread,
+        n.x * safeSpeed * (0.45 + Math.random() * 0.85) + (Math.random() - 0.5) * safeSpeed * spread,
+        n.y * safeSpeed * (0.45 + Math.random() * 0.85) + (Math.random() - 0.5) * safeSpeed * spread,
+        n.z * safeSpeed * (0.45 + Math.random() * 0.85) + (Math.random() - 0.5) * safeSpeed * spread,
       );
       g.rot.set(Math.random() * Math.PI, Math.random() * Math.PI, Math.random() * Math.PI);
       g.angVel.set((Math.random() - 0.5) * 14, (Math.random() - 0.5) * 14, (Math.random() - 0.5) * 14);
@@ -1173,8 +1266,12 @@ export class DestroyVfxSystem {
         g.scaleVec.set(base, base * (0.7 + Math.random() * 0.6), base * (0.7 + Math.random() * 0.6));
       }
 
-      const hex = palette[Math.floor(Math.random() * palette.length)];
-      this._gibMesh.setColorAt(idx, _tmpColor.setHex(hex));
+      if (hasColorOverride) {
+        this._gibMesh.setColorAt(idx, getSafeColor(color, 0x38f8ff));
+      } else {
+        const hex = palette[Math.floor(Math.random() * palette.length)];
+        this._gibMesh.setColorAt(idx, _tmpColor.setHex(hex));
+      }
     }
 
     if (this._gibMesh.instanceColor) this._gibMesh.instanceColor.needsUpdate = true;
@@ -1947,7 +2044,9 @@ export class DestroyVfxSystem {
             // Keep VFX loop resilient
           }
         }
-        this.spawnExplosion(sg.center, UP_REF, {
+        this._gravityAt(sg.center, _tmpSingNorm).negate();
+        if (_tmpSingNorm.lengthSq() < 1e-6) _tmpSingNorm.copy(UP_REF);
+        this.spawnExplosion(sg.center, _tmpSingNorm, {
           radius: Math.max(4, sg.radius * 0.65),
           color: 0xa855f7,
           smoke: true,

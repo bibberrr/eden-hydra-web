@@ -174,6 +174,7 @@ export class VisualEffects {
 
     this.campfireLights = new Map();
     this.flashEffects = [];
+    this._lightningTimers = new Set();
     this.aoEnabled = true;
     this.initialized = false;
     this.preserveAlpha = false;
@@ -222,6 +223,12 @@ export class VisualEffects {
   init() {
     const w = Math.max(320, Math.round(typeof window !== 'undefined' ? window.innerWidth : 1280));
     const h = Math.max(180, Math.round(typeof window !== 'undefined' ? window.innerHeight : 720));
+    const pr =
+      this.renderer && typeof this.renderer.getPixelRatio === 'function'
+        ? Math.max(0.1, this.renderer.getPixelRatio() || 1)
+        : typeof window !== 'undefined' && window.devicePixelRatio > 0
+          ? window.devicePixelRatio
+          : 1;
 
     const uBrightness = uniform(0);
     const uContrast = uniform(1);
@@ -232,7 +239,7 @@ export class VisualEffects {
     const uVignetteSoftness = uniform(0.5);
     const uPreserveAlpha = uniform(0);
     const uBloomStrength = uniform(this._bloomEnabled ? this._bloomStrength : 0);
-    const uTexelSize = uniform(new Vector2(1 / w, 1 / h));
+    const uTexelSize = uniform(new Vector2(1 / (w * pr), 1 / (h * pr)));
     const uTime = uniform(0);
     const uSgsrStrength = uniform(0);
     const uVisorMode = uniform(0);
@@ -323,10 +330,10 @@ export class VisualEffects {
       // Lightweight single-pass 4-tap diagonal soft highlight bloom
       If(fullPath.and(uBloomStrength.greaterThan(0.02)), () => {
         const o = uTexelSize.mul(3.5);
-        const b = softBloomSample(shakeUv.add(vec2(o.x, o.y)))
-          .add(softBloomSample(shakeUv.add(vec2(o.x.negate(), o.y))))
-          .add(softBloomSample(shakeUv.add(vec2(o.x, o.y.negate()))))
-          .add(softBloomSample(shakeUv.add(vec2(o.x.negate(), o.y.negate()))))
+        const b = softBloomSample(sampleUv.add(vec2(o.x, o.y)))
+          .add(softBloomSample(sampleUv.add(vec2(o.x.negate(), o.y))))
+          .add(softBloomSample(sampleUv.add(vec2(o.x, o.y.negate()))))
+          .add(softBloomSample(sampleUv.add(vec2(o.x.negate(), o.y.negate()))))
           .mul(0.25);
         color.addAssign(b.mul(uBloomStrength.mul(0.42)));
       });
@@ -440,10 +447,10 @@ export class VisualEffects {
       // Qualcomm SGSR v1 edge-directed spatial sharpening with anti-ringing clamp
       // Computed on the linear source neighborhood so tone-mapped luminance never shifts.
       If(uSgsrStrength.greaterThan(0.01).and(notCutout), () => {
-        const n = sanitizeColor(sampleScene(shakeUv.add(vec2(float(0.0), uTexelSize.y))).rgb);
-        const s = sanitizeColor(sampleScene(shakeUv.sub(vec2(float(0.0), uTexelSize.y))).rgb);
-        const e = sanitizeColor(sampleScene(shakeUv.add(vec2(uTexelSize.x, float(0.0)))).rgb);
-        const wt = sanitizeColor(sampleScene(shakeUv.sub(vec2(uTexelSize.x, float(0.0)))).rgb);
+        const n = sanitizeColor(sampleScene(sampleUv.add(vec2(float(0.0), uTexelSize.y))).rgb);
+        const s = sanitizeColor(sampleScene(sampleUv.sub(vec2(float(0.0), uTexelSize.y))).rgb);
+        const e = sanitizeColor(sampleScene(sampleUv.add(vec2(uTexelSize.x, float(0.0)))).rgb);
+        const wt = sanitizeColor(sampleScene(sampleUv.sub(vec2(uTexelSize.x, float(0.0)))).rgb);
         const lc = edenLuma(rawCenter);
         const ln = edenLuma(n);
         const ls = edenLuma(s);
@@ -473,11 +480,12 @@ export class VisualEffects {
       // Tactical Visor Modes (1: NVG, 2: Thermal FLIR, 3: 3D Bio-Sonar Pulse, 4: Thermal Heatmap)
       If(uVisorMode.greaterThan(0.5).and(notCutout), () => {
         const lum = edenLuma(graded).toVar();
+        const rawLum = edenLuma(rawCenter).toVar();
         const fragCoord = screenCoordinate.xy;
         const gr = edenHash(fragCoord.add(fract(uTime).mul(311.7))).sub(0.5);
 
         If(uVisorMode.lessThan(1.5), () => {
-          const boosted = pow(clamp(lum.mul(2.25).add(0.06), float(0.0), float(1.0)), float(0.72));
+          const boosted = pow(clamp(lum.mul(2.25).add(0.06), float(0.0001), float(1.0)), float(0.72));
           const scan = float(0.92).add(sin(fragCoord.y.mul(1.85).add(uTime.mul(10.0))).mul(0.08));
           const nvg = vec3(boosted.mul(0.18), boosted.mul(1.08), boosted.mul(0.34))
             .mul(scan)
@@ -496,11 +504,11 @@ export class VisualEffects {
           graded.assign(nvg.mul(mix(float(0.06), float(1.0), bino)));
         })
           .ElseIf(uVisorMode.lessThan(2.5), () => {
-            const rx = sampleScene(shakeUv.add(vec2(uTexelSize.x.mul(1.6), float(0.0)))).rgb;
-            const ry = sampleScene(shakeUv.add(vec2(float(0.0), uTexelSize.y.mul(1.6)))).rgb;
+            const rx = sampleScene(sampleUv.add(vec2(uTexelSize.x.mul(1.6), float(0.0)))).rgb;
+            const ry = sampleScene(sampleUv.add(vec2(float(0.0), uTexelSize.y.mul(1.6)))).rgb;
             const edge = clamp(
-              abs(edenLuma(sanitizeColor(rx)).sub(lum)).add(
-                abs(edenLuma(sanitizeColor(ry)).sub(lum)),
+              abs(edenLuma(sanitizeColor(rx)).sub(rawLum)).add(
+                abs(edenLuma(sanitizeColor(ry)).sub(rawLum)),
               ),
               float(0.0),
               float(1.0),
@@ -522,7 +530,7 @@ export class VisualEffects {
           .ElseIf(uVisorMode.lessThan(3.5), () => {
             const tx = uTexelSize.mul(1.5);
             const sampleLum = (ox, oy) =>
-              edenLuma(sanitizeColor(sampleScene(shakeUv.add(vec2(ox, oy))).rgb));
+              edenLuma(sanitizeColor(sampleScene(sampleUv.add(vec2(ox, oy))).rgb));
             const tl = sampleLum(tx.x.negate(), tx.y);
             const tm = sampleLum(float(0.0), tx.y);
             const tr = sampleLum(tx.x, tx.y);
@@ -549,11 +557,11 @@ export class VisualEffects {
           .Else(() => {
             // Mode 4: Scientific Inferno/Magma Thermal Heatmap with animated iso-thermal contours
             // and pulsing hotspot highlights (pure TSL, zero pow()).
-            const rx = sampleScene(shakeUv.add(vec2(uTexelSize.x.mul(1.4), float(0.0)))).rgb;
-            const ry = sampleScene(shakeUv.add(vec2(float(0.0), uTexelSize.y.mul(1.4)))).rgb;
+            const rx = sampleScene(sampleUv.add(vec2(uTexelSize.x.mul(1.4), float(0.0)))).rgb;
+            const ry = sampleScene(sampleUv.add(vec2(float(0.0), uTexelSize.y.mul(1.4)))).rgb;
             const edge = clamp(
-              abs(edenLuma(sanitizeColor(rx)).sub(lum)).add(
-                abs(edenLuma(sanitizeColor(ry)).sub(lum)),
+              abs(edenLuma(sanitizeColor(rx)).sub(rawLum)).add(
+                abs(edenLuma(sanitizeColor(ry)).sub(rawLum)),
               ),
               float(0.0),
               float(1.0),
@@ -689,9 +697,12 @@ export class VisualEffects {
       elapsed: 0,
       color: new Color(0.9, 0.95, 1),
     });
-    setTimeout(() => {
+    const tid = setTimeout(() => {
+      this._lightningTimers.delete(tid);
+      if (!this.initialized) return;
       this.triggerScreenShake(0.3, 0.2);
     }, 100 + Math.random() * 200);
+    this._lightningTimers.add(tid);
   }
 
   setVignetteIntensity(intensity, immediate = false) {
@@ -943,15 +954,24 @@ export class VisualEffects {
     const rw = Math.max(1, Math.round(w || 1));
     const rh = Math.max(1, Math.round(h || 1));
     const pr = typeof dpr === 'number' && dpr > 0 ? dpr : 1;
+    const pw = Math.max(1, rw * pr);
+    const ph = Math.max(1, rh * pr);
     if (this.scenePass && typeof this.scenePass.setSize === 'function') {
-      this.scenePass.setSize(rw * pr, rh * pr);
+      this.scenePass.setSize(pw, ph);
     }
     if (this._nodes) {
-      this._nodes.texelSize.value.set(1 / rw, 1 / rh);
+      this._nodes.texelSize.value.set(1 / pw, 1 / ph);
     }
   }
 
   dispose() {
+    if (this._lightningTimers) {
+      for (const tid of this._lightningTimers) {
+        clearTimeout(tid);
+      }
+      this._lightningTimers.clear();
+    }
+    this.flashEffects.length = 0;
     for (const [, light] of this.campfireLights) {
       this.scene.remove(light);
     }

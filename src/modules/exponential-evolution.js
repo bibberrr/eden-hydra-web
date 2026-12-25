@@ -596,6 +596,8 @@ export class ExponentialEvolutionEngine {
     this._elapsedSimSec = 0;
     this._speciationTimer = 0;
     this._population = BASE_POPULATION;
+    this._basePopulation = BASE_POPULATION;
+    this._popImpact = 0;
     this._baseEnergyWatts = BASE_ENERGY_WATTS;
     this._energyWatts = BASE_ENERGY_WATTS;
     this._rawKardashev = 0;
@@ -759,25 +761,38 @@ export class ExponentialEvolutionEngine {
       0,
       MAX_KARDASHEV
     );
-    this._population = clamp(logLerp(era.popMin, era.popMax, t), BASE_POPULATION, MAX_POPULATION);
+    this._basePopulation = clamp(logLerp(era.popMin, era.popMax, t), BASE_POPULATION, MAX_POPULATION);
     this._baseEnergyWatts = clamp(
       logLerp(era.energyMin, era.energyMax, t),
       BASE_ENERGY_WATTS,
       MAX_ENERGY_WATTS
     );
-    this._applyEnvironmentalPenalty(this._kardashevPenalty, this._cosmosIntegrity);
+    this._applyEnvironmentalPenalty(this._kardashevPenalty, this._cosmosIntegrity, this._popImpact);
     this._recomputePopulationShares();
   }
 
-  _applyEnvironmentalPenalty(rawPenalty, cosmosIntegrity) {
-    const cleanPenalty = Number.isFinite(Number(rawPenalty)) ? clamp(Number(rawPenalty), 0, 0.95) : this._kardashevPenalty;
-    const cleanIntegrity = Number.isFinite(Number(cosmosIntegrity)) ? clamp(Number(cosmosIntegrity), 0, 1) : this._cosmosIntegrity;
+  _applyEnvironmentalPenalty(rawPenalty, cosmosIntegrity, rawPopImpact) {
+    const cleanPenalty = rawPenalty !== undefined && rawPenalty !== null && Number.isFinite(Number(rawPenalty))
+      ? clamp(Number(rawPenalty), 0, 0.95)
+      : this._kardashevPenalty;
+    const cleanIntegrity = cosmosIntegrity !== undefined && cosmosIntegrity !== null && Number.isFinite(Number(cosmosIntegrity))
+      ? clamp(Number(cosmosIntegrity), 0, 1)
+      : this._cosmosIntegrity;
+    const cleanPopImpact = rawPopImpact !== undefined && rawPopImpact !== null && Number.isFinite(Number(rawPopImpact))
+      ? clamp(Number(rawPopImpact), 0, 0.9)
+      : this._popImpact;
     this._kardashevPenalty = cleanPenalty;
     this._cosmosIntegrity = cleanIntegrity;
+    this._popImpact = cleanPopImpact;
 
     const integrityPenalty = (1 - cleanIntegrity) * 0.65;
     const combinedPenalty = clamp(Math.max(cleanPenalty, integrityPenalty), 0, 0.95);
     this._effectiveKardashev = clamp(this._rawKardashev * (1 - combinedPenalty), 0, MAX_KARDASHEV);
+    this._population = clamp(
+      this._basePopulation * (1 - cleanPopImpact),
+      BASE_POPULATION,
+      MAX_POPULATION
+    );
     this._energyWatts = clamp(
       this._baseEnergyWatts * (1 - combinedPenalty * 0.72),
       BASE_ENERGY_WATTS * 0.1,
@@ -846,6 +861,7 @@ export class ExponentialEvolutionEngine {
     this._speciationTimer = 0;
     this._kardashevPenalty = 0;
     this._cosmosIntegrity = 1;
+    this._popImpact = 0;
     this._species = [];
     this._nextSpeciesNum = 1;
     this._prunedCount = 0;
@@ -946,18 +962,34 @@ export class ExponentialEvolutionEngine {
     const overrides = geneOverrides && typeof geneOverrides === 'object' ? geneOverrides : {};
     const nextGenes = cloneGenes(parent.genes);
     const touched = new Set();
+    const explicitChanged = new Set();
 
-    // Apply explicit overrides first.
+    // Apply explicit numeric overrides first (ignore null/undefined/empty values).
     for (let i = 0; i < GENE_KEYS.length; i++) {
       const k = GENE_KEYS[i];
-      if (Object.prototype.hasOwnProperty.call(overrides, k) && Number.isFinite(Number(overrides[k]))) {
-        nextGenes[k] = clamp(Number(overrides[k]), 0, 1);
+      const rawVal = overrides[k];
+      if (
+        Object.prototype.hasOwnProperty.call(overrides, k)
+        && rawVal !== null
+        && rawVal !== undefined
+        && rawVal !== ''
+        && Number.isFinite(Number(rawVal))
+      ) {
+        const clamped = clamp(Number(rawVal), 0, 1);
+        nextGenes[k] = clamped;
         touched.add(k);
+        if (Math.abs(clamped - parent.genes[k]) >= 0.005) {
+          explicitChanged.add(k);
+        }
       }
     }
 
     // Apply seeded organic drift to 1..3 non-overridden genes.
-    const available = GENE_KEYS.filter((k) => !touched.has(k));
+    // If all 6 genes were passed unchanged, still organically drift 1..3 genes across all keys.
+    let available = GENE_KEYS.filter((k) => !touched.has(k));
+    if (available.length === 0 && explicitChanged.size === 0) {
+      available = GENE_KEYS.slice();
+    }
     if (available.length > 0) {
       const driftCount = Math.min(available.length, 1 + (this._rng.nextInt() % 3));
       const pool = available.slice();
@@ -983,7 +1015,8 @@ export class ExponentialEvolutionEngine {
       }
     }
     if (changedParts.length === 0) {
-      const fallbackKey = available[0] || GENE_KEYS[0];
+      const fallbackPool = available.length > 0 ? available : GENE_KEYS;
+      const fallbackKey = this._rng.pick(fallbackPool) || GENE_KEYS[0];
       const nudge = nextGenes[fallbackKey] > 0.85 ? -0.12 : 0.12;
       nextGenes[fallbackKey] = clamp(nextGenes[fallbackKey] + nudge, 0, 1);
       const deltaPct = Math.round((nextGenes[fallbackKey] - parent.genes[fallbackKey]) * 100);
@@ -1061,12 +1094,15 @@ export class ExponentialEvolutionEngine {
   step(dt, env = {}) {
     const hasEnvPenalty = env && Object.prototype.hasOwnProperty.call(env, 'kardashevPenalty');
     const hasEnvIntegrity = env && Object.prototype.hasOwnProperty.call(env, 'cosmosIntegrity');
+    const hasEnvPopImpact = env && Object.prototype.hasOwnProperty.call(env, 'popImpact');
     const nextPenalty = hasEnvPenalty ? env.kardashevPenalty : this._kardashevPenalty;
     const nextIntegrity = hasEnvIntegrity ? env.cosmosIntegrity : this._cosmosIntegrity;
-    const combinedPenalty = this._applyEnvironmentalPenalty(nextPenalty, nextIntegrity);
+    const nextPopImpact = hasEnvPopImpact ? env.popImpact : this._popImpact;
+    const combinedPenalty = this._applyEnvironmentalPenalty(nextPenalty, nextIntegrity, nextPopImpact);
 
     const rawDt = Number(dt);
     if (!Number.isFinite(rawDt) || rawDt <= 0) {
+      if (hasEnvPopImpact) this._recomputePopulationShares();
       return this.getState();
     }
 
@@ -1205,6 +1241,7 @@ export class ExponentialEvolutionEngine {
 
     return {
       eraIndex: this._eraIndex,
+      rawKardashev: this._rawKardashev,
       kardashev: this._effectiveKardashev,
       harmonicTension,
       tempoBias,
@@ -1227,8 +1264,10 @@ export class ExponentialEvolutionEngine {
       timeScale: this._timeScale,
       elapsedRealSec: this._elapsedRealSec,
       elapsedSimSec: this._elapsedSimSec,
+      basePopulation: this._basePopulation,
       population: this._population,
       populationFormatted: formatMacroPopulation(this._population),
+      popImpact: this._popImpact,
       energyWatts: this._energyWatts,
       energyFormatted: formatEnergyWatts(this._energyWatts),
       baseEnergyWatts: this._baseEnergyWatts,
@@ -1269,6 +1308,8 @@ export class ExponentialEvolutionEngine {
       rawKardashev: this._rawKardashev,
       kardashevPenalty: this._kardashevPenalty,
       cosmosIntegrity: this._cosmosIntegrity,
+      popImpact: this._popImpact,
+      basePopulation: this._basePopulation,
       population: this._population,
       baseEnergyWatts: this._baseEnergyWatts,
       energyWatts: this._energyWatts,
@@ -1304,6 +1345,7 @@ export class ExponentialEvolutionEngine {
     this._speciationTimer = Number.isFinite(Number(data.speciationTimer)) ? Math.max(0, Number(data.speciationTimer)) : 0;
     this._kardashevPenalty = Number.isFinite(Number(data.kardashevPenalty)) ? clamp(Number(data.kardashevPenalty), 0, 0.95) : 0;
     this._cosmosIntegrity = Number.isFinite(Number(data.cosmosIntegrity)) ? clamp(Number(data.cosmosIntegrity), 0, 1) : 1;
+    this._popImpact = Number.isFinite(Number(data.popImpact)) ? clamp(Number(data.popImpact), 0, 0.9) : 0;
     this._prunedCount = Number.isFinite(Number(data.prunedCount)) ? Math.max(0, Math.floor(Number(data.prunedCount))) : 0;
 
     if (Array.isArray(data.species) && data.species.length > 0) {

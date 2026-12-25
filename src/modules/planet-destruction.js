@@ -33,6 +33,16 @@ const OBSTACLE_MAT_KIND = {
   biolum: 'molten',
 };
 const TEX_SLOTS = ['map', 'emissiveMap', 'alphaMap', 'normalMap', 'roughnessMap', 'metalnessMap'];
+const WEAPON_SLOT_IDS = Object.freeze([
+  'chainsaw',
+  'shotgun',
+  'minigun',
+  'railgun',
+  'rocket',
+  'flamethrower',
+  'plasma',
+  'nuke',
+]);
 
 function clamp(v, lo, hi) {
   return v < lo ? lo : v > hi ? hi : v;
@@ -40,6 +50,17 @@ function clamp(v, lo, hi) {
 
 function isFiniteVec3(v) {
   return !!(v && Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z));
+}
+
+function isValidVecInput(v) {
+  if (!v) return false;
+  if (Array.isArray(v) && v.length >= 3) {
+    return Number.isFinite(Number(v[0])) && Number.isFinite(Number(v[1])) && Number.isFinite(Number(v[2]));
+  }
+  if (typeof v === 'object' && 'x' in v) {
+    return Number.isFinite(Number(v.x)) && Number.isFinite(Number(v.y)) && Number.isFinite(Number(v.z));
+  }
+  return false;
 }
 
 function safeNormalize(v, fallbackX = 0, fallbackY = 1, fallbackZ = 0) {
@@ -211,12 +232,13 @@ function disposeObject3D(obj, skipGeoms = null, skipMats = null) {
 }
 
 export class PlanetDestructionEngine {
-  constructor({ pipeline = null, destroyVfx = null, destroyAudio = null, destroyArsenal = null, toasts = null } = {}) {
+  constructor({ pipeline = null, destroyVfx = null, destroyAudio = null, destroyArsenal = null, toasts = null, cosmos = null } = {}) {
     this._pipeline = pipeline;
     this._vfx = destroyVfx;
     this._audio = destroyAudio;
     this._arsenal = destroyArsenal;
     this._toasts = toasts;
+    this._cosmos = cosmos;
 
     this._disposed = false;
     this._time = 0;
@@ -289,6 +311,10 @@ export class PlanetDestructionEngine {
     this._aimHitNormal = new THREE.Vector3(0, 1, 0);
     this._aimHitLocal = new THREE.Vector3();
     this._aimLocalNormal = new THREE.Vector3(0, 1, 0);
+    this._aimCandPosA = new THREE.Vector3();
+    this._aimCandNormA = new THREE.Vector3();
+    this._aimCandPosB = new THREE.Vector3();
+    this._aimCandNormB = new THREE.Vector3();
     this._aimResult = {
       origin: this._aimOrigin,
       direction: this._aimDir,
@@ -300,6 +326,9 @@ export class PlanetDestructionEngine {
       hitSurface: true,
       isSky: false,
       isWater: false,
+      hitCosmos: false,
+      cosmosBodyId: null,
+      cosmosTargetId: null,
     };
 
     // Weapon / Apocalypse action layer
@@ -354,12 +383,13 @@ export class PlanetDestructionEngine {
     this._tmpQuat = new THREE.Quaternion();
   }
 
-  attachDeps({ pipeline, destroyVfx, destroyAudio, destroyArsenal, toasts } = {}) {
+  attachDeps({ pipeline, destroyVfx, destroyAudio, destroyArsenal, toasts, cosmos } = {}) {
     if (pipeline !== undefined) this._pipeline = pipeline;
     if (destroyVfx !== undefined) this._vfx = destroyVfx;
     if (destroyAudio !== undefined) this._audio = destroyAudio;
     if (destroyArsenal !== undefined) this._arsenal = destroyArsenal;
     if (toasts !== undefined) this._toasts = toasts;
+    if (cosmos !== undefined) this._cosmos = cosmos;
     return this;
   }
 
@@ -716,44 +746,81 @@ export class PlanetDestructionEngine {
     let hasNormal = false;
     let hitSurface = false;
     let isSky = false;
+    let hitCosmos = false;
+    let cosmosBodyId = null;
+    let cosmosTargetId = null;
 
-    if (opts.hitPoint) {
+    if (opts.hitPoint && isValidVecInput(opts.hitPoint)) {
       this._copyVecInto(opts.hitPoint, hitWorld, origin.x + direction.x * 48, origin.y + direction.y * 48, origin.z + direction.z * 48);
       hasHit = true;
       hitSurface = true;
-      if (opts.hitNormal) {
+      if (opts.hitNormal && isValidVecInput(opts.hitNormal)) {
         this._copyVecInto(opts.hitNormal, hitNormal, 0, 1, 0);
         hasNormal = hitNormal.lengthSq() >= 1e-6;
       }
     }
 
     if (!hasHit) {
+      let edenHasHit = false;
+      let edenHasNorm = false;
+      let edenDist = Infinity;
       const aim = this._renderer?.raycastFpsAim?.(110);
-      if (aim?.point && isFiniteVec3(aim.point)) {
-        hitWorld.copy(aim.point);
+      if (aim?.point && isValidVecInput(aim.point)) {
+        this._copyVecInto(aim.point, this._aimCandPosA, 0, 0, 0);
+        edenDist = origin.distanceTo(this._aimCandPosA);
+        edenHasHit = Number.isFinite(edenDist);
+        if (aim.normal && isValidVecInput(aim.normal)) {
+          this._copyVecInto(aim.normal, this._aimCandNormA, 0, 0, 0);
+          edenHasNorm = this._aimCandNormA.lengthSq() >= 1e-6;
+        }
+      }
+
+      let cosmosHasHit = false;
+      let cosmosHasNorm = false;
+      let cosmosDist = Infinity;
+      let cBodyId = null;
+      let cTargetId = null;
+      const cosmosMgr = this._cosmos ?? (typeof window !== 'undefined' ? window.__edenGenesisExp?.cosmos : null);
+      if (cosmosMgr?.raycastCosmos) {
+        try {
+          const cHit = cosmosMgr.raycastCosmos(origin, direction, 2400);
+          if (cHit?.hit && cHit.point && isValidVecInput(cHit.point)) {
+            this._copyVecInto(cHit.point, this._aimCandPosB, 0, 0, 0);
+            cosmosDist = Number.isFinite(cHit.distance) ? cHit.distance : origin.distanceTo(this._aimCandPosB);
+            cosmosHasHit = Number.isFinite(cosmosDist);
+            cBodyId = cHit.bodyId ?? null;
+            cTargetId = cHit.targetId ?? null;
+            if (cHit.normal && isValidVecInput(cHit.normal)) {
+              this._copyVecInto(cHit.normal, this._aimCandNormB, 0, 0, 0);
+              cosmosHasNorm = this._aimCandNormB.lengthSq() >= 1e-6;
+            }
+          }
+        } catch {}
+      }
+
+      if (cosmosHasHit && (!edenHasHit || cosmosDist < edenDist)) {
+        hitWorld.copy(this._aimCandPosB);
+        hasHit = true;
+        hitCosmos = true;
+        cosmosBodyId = cBodyId;
+        cosmosTargetId = cTargetId;
+        const onEden = cBodyId === 'eden';
+        hitSurface = onEden;
+        isSky = !onEden;
+        if (cosmosHasNorm) {
+          hitNormal.copy(this._aimCandNormB);
+          hasNormal = true;
+        }
+      } else if (edenHasHit) {
+        hitWorld.copy(this._aimCandPosA);
         hasHit = true;
         hitSurface = true;
-        if (aim.normal && isFiniteVec3(aim.normal) && aim.normal.lengthSq() >= 1e-6) {
-          hitNormal.copy(aim.normal);
+        isSky = false;
+        if (edenHasNorm) {
+          hitNormal.copy(this._aimCandNormA);
           hasNormal = true;
         }
       }
-    }
-
-    if (!hasHit && typeof window !== 'undefined' && window.__edenGenesisExp?.cosmos?.raycastCosmos) {
-      try {
-        const cHit = window.__edenGenesisExp.cosmos.raycastCosmos(origin, direction, 2400);
-        if (cHit?.hit && cHit.point && isFiniteVec3(cHit.point)) {
-          hitWorld.copy(cHit.point);
-          hasHit = true;
-          hitSurface = false;
-          isSky = true;
-          if (cHit.normal && isFiniteVec3(cHit.normal) && cHit.normal.lengthSq() >= 1e-6) {
-            hitNormal.copy(cHit.normal);
-            hasNormal = true;
-          }
-        }
-      } catch {}
     }
 
     if (!hasHit) {
@@ -798,11 +865,16 @@ export class PlanetDestructionEngine {
     this._aimResult.hitSurface = hitSurface;
     this._aimResult.isSky = isSky;
     this._aimResult.isWater = isWater;
+    this._aimResult.hitCosmos = hitCosmos;
+    this._aimResult.cosmosBodyId = cosmosBodyId;
+    this._aimResult.cosmosTargetId = cosmosTargetId;
     return this._aimResult;
   }
 
   _pickRandomLandLocalPoint(out = new THREE.Vector3()) {
     const r = this._planetRadius;
+    const rawRelief = Number(this._renderer?.terrainUniforms?.uRelief?.value ?? this._eco?.uniforms?.uRelief?.value ?? 1);
+    const relief = Number.isFinite(rawRelief) ? rawRelief : 1;
     // Prefer existing landmark/building/flora positions for exciting hits
     const eco = this._eco;
     if (eco?.obstacleList?.length > 0 && Math.random() < 0.72) {
@@ -817,7 +889,7 @@ export class PlanetDestructionEngine {
         const pick = aliveObs[Math.floor(Math.random() * aliveObs.length)];
         out.set(pick.nx, pick.ny, pick.nz);
         safeNormalize(out);
-        return out.multiplyScalar(r + (pick.baseH ?? 0.5));
+        return out.multiplyScalar(r + (pick.baseH ?? 0.5) * relief);
       }
     }
     out.set(Math.random() * 2 - 1, (Math.random() * 2 - 1) * 0.85, Math.random() * 2 - 1);
@@ -833,7 +905,14 @@ export class PlanetDestructionEngine {
   fireWeapon(weaponId, opts = {}) {
     if (this._disposed) return { hit: false };
     const alt = !!opts.alt;
-    const id = String(weaponId || 'shotgun').toLowerCase();
+    let id;
+    if (typeof weaponId === 'number' && Number.isFinite(weaponId)) {
+      id = WEAPON_SLOT_IDS[Math.floor(weaponId)] || 'shotgun';
+    } else if (typeof weaponId === 'string' && /^\d+$/.test(weaponId.trim())) {
+      id = WEAPON_SLOT_IDS[Number(weaponId.trim())] || 'shotgun';
+    } else {
+      id = String(weaponId || 'shotgun').toLowerCase();
+    }
     const aim = this._getAimInfo(opts);
 
     switch (id) {
@@ -897,7 +976,11 @@ export class PlanetDestructionEngine {
       isWater: aim.isWater,
     });
     this._vfx?.spawnExplosion?.(hitW, aim.hitNormal, { radius: 6.5, color: 0xffb347, smoke: true, shockwave: true });
-    this._spawnWaveRing(hitL, 7.8, 0xffb347, 0.55);
+    this._spawnWaveRing(hitL, 7.8, 0xffb347, 0.55, {
+      isNonEden: aim.isSky || (aim.hitCosmos && aim.cosmosBodyId !== 'eden'),
+      worldPos: hitW,
+      worldNormal: aim.hitNormal,
+    });
     this._playAudio('gravity_slam', { intensity: 1 });
     this._shake(0.75, 0.32);
     this._flash(0.35, 0.16, 0xffb347);
@@ -989,18 +1072,22 @@ export class PlanetDestructionEngine {
   _fireMinigun(aim) {
     this._playAudio('minigun_shot', { intensity: 0.85, pitch: 0.94 + Math.random() * 0.14 });
     this._shake(0.14, 0.07);
+    const hitDist = aim.origin.distanceTo(aim.hitWorld);
+    const spreadScale = aim.hitCosmos && hitDist > 40 ? Math.min(1, 32 / hitDist) : 1;
     const dir = this._wpVecA.copy(aim.direction);
-    dir.x += (Math.random() - 0.5) * 0.055;
-    dir.y += (Math.random() - 0.5) * 0.055;
-    dir.z += (Math.random() - 0.5) * 0.055;
+    dir.x += (Math.random() - 0.5) * 0.055 * spreadScale;
+    dir.y += (Math.random() - 0.5) * 0.055 * spreadScale;
+    dir.z += (Math.random() - 0.5) * 0.055 * spreadScale;
     safeNormalize(dir, 0, 0, -1);
-    const dist = Math.min(72, Math.max(6, aim.origin.distanceTo(aim.hitWorld) + 1.2));
+    const dist = aim.hitCosmos
+      ? Math.min(2400, Math.max(6, hitDist))
+      : Math.min(72, Math.max(6, hitDist + 1.2));
     const targetW = this._wpVecB.copy(aim.origin).addScaledVector(dir, dist);
     const targetL = this._worldToLocal(targetW, this._wpVecC);
     const targetN = safeNormalize(this._wpNormal.copy(targetL));
     const muzzleW = this._wpVecD.copy(aim.origin).addScaledVector(aim.direction, 0.85);
     this._vfx?.spawnTracer?.(muzzleW, targetW, { color: 0xffe488, width: 0.04, life: 0.075 });
-    const res = this._applyAreaDamage(targetL, targetN, 1.9, {
+    const res = this._applyAreaDamage(targetL, targetN, aim.hitCosmos ? 2.8 : 1.9, {
       damage: 34,
       knockback: 6,
       gibsKind: 'flesh',
@@ -1036,30 +1123,37 @@ export class PlanetDestructionEngine {
       maxObstacles: 8,
       isSky: aim.isSky,
       isWater: aim.isWater,
+      isNonEden: aim.isSky || (aim.hitCosmos && aim.cosmosBodyId !== 'eden'),
     });
     return { weapon: 'minigun', alt: true, ...res };
   }
 
   _fireRailgun(aim) {
-    const endW = this._wpVecA.copy(aim.origin).addScaledVector(aim.direction, 95);
+    const hitDist = aim.origin.distanceTo(aim.hitWorld);
+    const beamLen = aim.hitCosmos ? Math.min(2400, Math.max(95, hitDist)) : 95;
+    const endW = this._wpVecA.copy(aim.origin).addScaledVector(aim.direction, beamLen);
     const muzzleW = this._wpVecB.copy(aim.origin).addScaledVector(aim.direction, 0.9);
     this._vfx?.spawnBeam?.(muzzleW, endW, { color: 0x4ef6ff, radius: 0.14, life: 0.28 });
     this._playAudio('railgun', { intensity: 1 });
     this._shake(0.62, 0.25);
     this._flash(0.45, 0.14, 0x4ef6ff);
-    const res = this._applyPiercingBeam(aim.origin, aim.direction, 95, 2.5, {
+    const res = this._applyPiercingBeam(aim.origin, aim.direction, beamLen, 2.5, {
       damage: 240,
       knockback: 22,
       gibsKind: 'molten',
       scorch: !aim.isSky && !aim.isWater,
       isSky: aim.isSky,
       isWater: aim.isWater,
+      allowLongRange: aim.hitCosmos,
+      terminalLocal: aim.hitCosmos ? aim.hitLocal : null,
     });
     return { weapon: 'railgun', alt: false, ...res };
   }
 
   _fireRailgunOvercharge(aim) {
-    const endW = this._wpVecA.copy(aim.origin).addScaledVector(aim.direction, 120);
+    const hitDist = aim.origin.distanceTo(aim.hitWorld);
+    const beamLen = aim.hitCosmos ? Math.min(2400, Math.max(120, hitDist)) : 120;
+    const endW = this._wpVecA.copy(aim.origin).addScaledVector(aim.direction, beamLen);
     const muzzleW = this._wpVecB.copy(aim.origin).addScaledVector(aim.direction, 0.9);
     this._vfx?.spawnBeam?.(muzzleW, endW, { color: 0x7ffaff, radius: 0.42, life: 0.55 });
     this._vfx?.spawnExplosion?.(aim.hitWorld, aim.hitNormal, { radius: 8.5, color: 0x4ef6ff, smoke: true, shockwave: true });
@@ -1069,13 +1163,15 @@ export class PlanetDestructionEngine {
     this._playAudio('railgun_overcharge', { intensity: 1 });
     this._shake(1.15, 0.5);
     this._flash(0.85, 0.26, 0x4ef6ff);
-    const beamRes = this._applyPiercingBeam(aim.origin, aim.direction, 120, 4.2, {
+    const beamRes = this._applyPiercingBeam(aim.origin, aim.direction, beamLen, 4.2, {
       damage: 420,
       knockback: 34,
       gibsKind: 'molten',
       scorch: !aim.isSky && !aim.isWater,
       isSky: aim.isSky,
       isWater: aim.isWater,
+      allowLongRange: aim.hitCosmos,
+      terminalLocal: aim.hitCosmos ? aim.hitLocal : null,
     });
     const blastRes = this._applyAreaDamage(aim.hitLocal, aim.localNormal, 9.5, {
       damage: 320,
@@ -1110,6 +1206,7 @@ export class PlanetDestructionEngine {
       shake: 1.05,
       isSky: aim.isSky,
       isWater: aim.isWater,
+      isNonEden: aim.isSky || (aim.hitCosmos && aim.cosmosBodyId !== 'eden'),
     });
     return { weapon: 'rocket', alt: false, ...blast };
   }
@@ -1118,6 +1215,7 @@ export class PlanetDestructionEngine {
     this._playAudio('rocket_fire', { intensity: 1 });
     const allowSurface = !aim.isSky;
     const allowFire = !aim.isSky && !aim.isWater;
+    const isNonEden = aim.isSky || (aim.hitCosmos && aim.cosmosBodyId !== 'eden');
     const primary = this._triggerBlast(aim.hitLocal, aim.localNormal, {
       radius: 6.5,
       craterRadius: allowSurface ? 2.3 : 0,
@@ -1129,8 +1227,9 @@ export class PlanetDestructionEngine {
       shake: 0.85,
       isSky: aim.isSky,
       isWater: aim.isWater,
+      isNonEden,
     });
-    // 6 staggered sub-munitions scattered tangentially on the spherical surface
+    // 6 staggered sub-munitions scattered tangentially on the spherical surface (or around off-Eden target)
     const { tan, bitan } = this._tangentBasis(aim.localNormal, this._wpTan, this._wpBitan);
     const baseLen = aim.hitLocal.length() || this._planetRadius;
     for (let i = 0; i < 6; i++) {
@@ -1141,7 +1240,7 @@ export class PlanetDestructionEngine {
         .copy(aim.hitLocal)
         .addScaledVector(tan, Math.cos(ang) * dist)
         .addScaledVector(bitan, Math.sin(ang) * dist);
-      safeNormalize(subL).multiplyScalar(baseLen);
+      if (!isNonEden) safeNormalize(subL).multiplyScalar(baseLen);
       const subN = subL.clone();
       safeNormalize(subN);
       const subSky = aim.isSky;
@@ -1160,6 +1259,7 @@ export class PlanetDestructionEngine {
           shake: 0.55,
           isSky: subSky,
           isWater: subWater,
+          isNonEden,
         });
       });
     }
@@ -1248,6 +1348,7 @@ export class PlanetDestructionEngine {
     const vortexLocal = aim.hitLocal.clone();
     const vortexWorld = aim.hitWorld.clone();
     const isSky = aim.isSky;
+    const isNonEden = aim.isSky || (aim.hitCosmos && aim.cosmosBodyId !== 'eden');
 
     const pullTick = (centerWorld, radius, dt) => {
       if (this._disposed) return;
@@ -1314,6 +1415,7 @@ export class PlanetDestructionEngine {
         shake: 1.4,
         isSky,
         isWater: cWater,
+        isNonEden,
       });
     };
 
@@ -1326,7 +1428,7 @@ export class PlanetDestructionEngine {
       });
     } else {
       // Fallback vortex wave + delayed implosion
-      this._spawnWaveRing(vortexLocal, 14, 0xa855f7, 2.8);
+      this._spawnWaveRing(vortexLocal, 14, 0xa855f7, 2.8, { isNonEden, worldPos: vortexWorld, worldNormal: aim.hitNormal });
       this._pushDelayedEvent(2.6, () => implode(vortexWorld, 14));
     }
     return { weapon: 'plasma', alt: true, spawnedSingularity: true };
@@ -1334,14 +1436,24 @@ export class PlanetDestructionEngine {
 
   _fireMiniNuke(aim) {
     this._playAudio('nuke_launch', { intensity: 1 });
-    return this.orbitalNukeAt(aim.hitWorld, aim.hitNormal, { isSky: aim.isSky, isWater: aim.isWater });
+    const res = this.orbitalNukeAt(aim.hitWorld, aim.hitNormal, {
+      isSky: aim.isSky,
+      isWater: aim.isWater,
+      isNonEden: aim.isSky || (aim.hitCosmos && aim.cosmosBodyId !== 'eden'),
+    });
+    return { weapon: 'nuke', alt: false, ...res };
   }
 
   _fireOrbitalIonBeam(aim) {
     this._playAudio('orbital_lock', { intensity: 1 });
+    const isNonEden = aim.isSky || (aim.hitCosmos && aim.cosmosBodyId !== 'eden');
     const skyTop = this._wpVecA.copy(aim.hitWorld).addScaledVector(aim.hitNormal, 95);
     this._vfx?.spawnBeam?.(skyTop, aim.hitWorld, { color: 0x38f2ff, radius: 1.15, life: 1.35 });
-    this._spawnWaveRing(aim.hitLocal, 18, 0x38f2ff, 1.3);
+    this._spawnWaveRing(aim.hitLocal, 18, 0x38f2ff, 1.3, {
+      isNonEden,
+      worldPos: aim.hitWorld,
+      worldNormal: aim.hitNormal,
+    });
     this._playAudio('orbital_beam', { intensity: 1 });
     this._flash(1.0, 0.42, 0x67f5ff);
     this._shake(1.6, 0.85);
@@ -1358,6 +1470,7 @@ export class PlanetDestructionEngine {
       shake: 1.5,
       isSky: aim.isSky,
       isWater: aim.isWater,
+      isNonEden,
     });
     return { weapon: 'nuke', alt: true, ...blast };
   }
@@ -1365,11 +1478,12 @@ export class PlanetDestructionEngine {
   // ---------- Genesis Apocalypse API ----------
 
   orbitalNukeAt(worldPos, worldNormal = null, opts = {}) {
-    if (this._disposed || !isFiniteVec3(worldPos)) return { ok: false };
-    const hitW = this._wpVecA.copy(worldPos);
+    if (this._disposed || !isValidVecInput(worldPos)) return { ok: false };
+    const hitW = this._copyVecInto(worldPos, this._wpVecA, 0, this._planetRadius, 0);
     const hitN = this._wpVecB;
-    if (worldNormal && isFiniteVec3(worldNormal) && worldNormal.lengthSq() >= 1e-6) {
-      hitN.copy(worldNormal);
+    if (worldNormal && isValidVecInput(worldNormal)) {
+      this._copyVecInto(worldNormal, hitN, 0, 0, 0);
+      if (Math.hypot(hitN.x, hitN.y, hitN.z) < 1e-3) hitN.copy(hitW);
     } else {
       hitN.copy(hitW);
     }
@@ -1377,6 +1491,7 @@ export class PlanetDestructionEngine {
     const hitL = this._worldToLocal(hitW, this._wpVecC);
     const nL = safeNormalize(this._wpNormal.copy(hitL));
     const isSky = !!opts.isSky;
+    const isNonEden = Boolean(opts.isNonEden) || isSky || hitW.length() > this._planetRadius + 24;
     const isWater = !isSky && (opts.isWater !== undefined ? !!opts.isWater : this._isWaterAtWorldPos(hitW));
 
     const fxRadius = Math.min(9.5, Math.max(4.5, (this._planetRadius || 15) * 0.52));
@@ -1396,6 +1511,7 @@ export class PlanetDestructionEngine {
       shake: 1.6,
       isSky,
       isWater,
+      isNonEden,
     });
     if (blast.queued) {
       // Immediate crisp launch/muzzle cue while heavy detonation awaits next tick
@@ -1467,11 +1583,18 @@ export class PlanetDestructionEngine {
   }
 
   lavaFissureAt(worldPos, worldNormal = null) {
-    if (this._disposed || !isFiniteVec3(worldPos)) return { ok: false };
-    const hitL = this._worldToLocal(worldPos, this._wpVecA);
-    const nL = worldNormal && isFiniteVec3(worldNormal) && worldNormal.lengthSq() >= 1e-6
-      ? this._worldDirToLocal(worldNormal, this._wpNormal)
-      : safeNormalize(this._wpNormal.copy(hitL));
+    if (this._disposed || !isValidVecInput(worldPos)) return { ok: false };
+    const worldPosV = this._copyVecInto(worldPos, this._wpVecD, 0, this._planetRadius, 0);
+    const hitL = this._worldToLocal(worldPosV, this._wpVecA);
+    let nL;
+    if (worldNormal && isValidVecInput(worldNormal)) {
+      const wn = this._copyVecInto(worldNormal, this._wpVecB, 0, 0, 0);
+      nL = Math.hypot(wn.x, wn.y, wn.z) >= 1e-3
+        ? this._worldDirToLocal(wn, this._wpNormal)
+        : safeNormalize(this._wpNormal.copy(hitL));
+    } else {
+      nL = safeNormalize(this._wpNormal.copy(hitL));
+    }
     const { tan, bitan } = this._tangentBasis(nL, this._wpTan, this._wpBitan);
     const angle = Math.random() * Math.PI * 2;
     const axis = safeNormalize(
@@ -1562,7 +1685,6 @@ export class PlanetDestructionEngine {
           data.velocitiesZ[i] += (Math.random() - 0.5) * 8;
         }
       }
-      this._recordKill(kills);
     }
 
     // Wipe ~75% of birds & mantas too
@@ -1584,6 +1706,7 @@ export class PlanetDestructionEngine {
       }
     }
 
+    if (kills > 0) this._recordKill(kills);
     this._toast(`☣ Bio-Extinctiegolf: ${kills} organismen weggevaagd!`, 'warn', 2600);
     return { ok: true, kills };
   }
@@ -1921,8 +2044,12 @@ export class PlanetDestructionEngine {
     this._killedCounts.hum = 0;
 
     // 9) Losslessly restore all Exponential Genesis voxel megacities, Orbital Ring, Dyson-Swarm, colonies, asteroids & fleets
-    if (typeof window !== 'undefined' && window.__edenGenesisExp?.cosmos?.restoreAll) {
-      try { window.__edenGenesisExp.cosmos.restoreAll(); } catch {}
+    const cosmosMgr = this._cosmos ?? (typeof window !== 'undefined' ? window.__edenGenesisExp?.cosmos : null);
+    if (cosmosMgr?.restoreAll) {
+      try { cosmosMgr.restoreAll(); } catch {}
+    }
+    if (typeof window !== 'undefined' && window.__edenPhase2?.wildlife?.clearCraterHazards) {
+      try { window.__edenPhase2.wildlife.clearCraterHazards(); } catch {}
     }
 
     this._toast('↺ Wereld hersteld — natuur, steden & kraters gerepareerd!', 'ok', 2400);
@@ -1964,6 +2091,10 @@ export class PlanetDestructionEngine {
 
   _spawnCraterLake(rec) {
     if (!rec || rec.lakeFormed) return false;
+    // Guard against spawning floating crater-lake discs over open ocean
+    const worldCenter = this._localToWorld(rec.localCenter, this._updVecA);
+    if (this._isWaterAtWorldPos(worldCenter)) return false;
+
     rec.lakeFormed = true;
     const grp = this._planetGroup;
     if (!grp) return true; // Keep logical recovery state accurate even in headless environments
@@ -2313,6 +2444,7 @@ export class PlanetDestructionEngine {
     target.shockwave = target.shockwave || incoming.shockwave;
     target.isSky = target.isSky && incoming.isSky;
     target.isWater = target.isWater && incoming.isWater;
+    target.isNonEden = target.isNonEden && incoming.isNonEden;
     if (incoming.fxRadius !== null) {
       target.fxRadius = target.fxRadius !== null ? Math.max(target.fxRadius, incoming.fxRadius) : incoming.fxRadius;
     }
@@ -2359,6 +2491,7 @@ export class PlanetDestructionEngine {
       lavaRim: !!opts.lavaRim,
       isSky: !!opts.isSky,
       isWater: !!opts.isWater,
+      isNonEden: !!opts.isNonEden,
       smoke: opts.smoke !== false,
       shockwave: opts.shockwave !== false,
       color: opts.color ?? 0xff6a1a,
@@ -2439,6 +2572,7 @@ export class PlanetDestructionEngine {
     safeNormalize(detNormal);
     const worldPos = this._localToWorld(detLocal, this._detWorldPos);
     const worldNorm = this._localDirToWorld(detNormal, this._detWorldNorm);
+    const isNonEden = Boolean(opts.isNonEden) || isSky || detLocal.length() > this._planetRadius + 24;
 
     this._vfx?.spawnExplosion?.(worldPos, worldNorm, {
       radius: fxRadius,
@@ -2448,13 +2582,28 @@ export class PlanetDestructionEngine {
       isNuke: !!opts.isNuke,
     });
     if (opts.waveRadius > 0) {
-      this._spawnWaveRing(detLocal, opts.waveRadius, opts.waveColor ?? opts.color ?? 0xff7722, opts.waveDuration ?? 1.0);
+      this._spawnWaveRing(detLocal, opts.waveRadius, opts.waveColor ?? opts.color ?? 0xff7722, opts.waveDuration ?? 1.0, {
+        isNonEden,
+        worldPos,
+        worldNormal: worldNorm,
+      });
     }
     if (!isSky && opts.craterRadius > 0) {
       this._carveCrater(detLocal, detNormal, opts.craterRadius, {
         plasma: !!opts.plasma,
         lavaRim: !!opts.lavaRim || !!opts.isNuke,
       });
+    }
+    if (!isSky) {
+      const wildlife = typeof window !== 'undefined' ? window.__edenPhase2?.wildlife : null;
+      if (wildlife) {
+        try {
+          if (opts.craterRadius > 0) {
+            wildlife.registerCraterHazard?.(detLocal, Math.max(opts.craterRadius * 1.4, 3.0));
+          }
+          wildlife.triggerPanicBurst?.(detLocal, Math.max(radius * 2.2, 14), opts.isNuke ? 4.5 : 2.8);
+        } catch {}
+      }
     }
     if (!isSky && !isWater && opts.fireCount > 0) {
       const { tan, bitan } = this._tangentBasis(detNormal, this._detTan, this._detBitan);
@@ -2484,6 +2633,7 @@ export class PlanetDestructionEngine {
       maxObstacles: opts.maxObstacles,
       isSky,
       isWater,
+      _wildlifeNotified: true,
     });
   }
 
@@ -2498,15 +2648,17 @@ export class PlanetDestructionEngine {
 
     // Sample points along the ray for instanced obstacle slicing + crater decals
     const samples = 6;
-    const maxLen = Math.min(maxDist, 65);
-    for (let s = 1; s <= samples; s++) {
-      sp.copy(startL).addScaledVector(dirL, (s / samples) * maxLen);
+    const maxLen = opts.allowLongRange ? Math.min(maxDist, 2400) : Math.min(maxDist, 65);
+    const nearLen = Math.min(maxLen, 65);
+    const sampleCount = opts.allowLongRange && maxLen > 65 ? samples - 1 : samples;
+    for (let s = 1; s <= sampleCount; s++) {
+      sp.copy(startL).addScaledVector(dirL, (s / sampleCount) * nearLen);
       safeNormalize(sn.copy(sp));
       const r = this._applyAreaDamage(sp, sn, hitRadius, {
         damage: opts.damage ?? 220,
         knockback: opts.knockback ?? 20,
         gibsKind: opts.gibsKind ?? 'molten',
-        scorch: !!opts.scorch && (s === samples || s % 2 === 0),
+        scorch: !!opts.scorch && (s === sampleCount || s % 2 === 0),
         maxObstacles: 6,
         isSky: opts.isSky,
         isWater: opts.isWater,
@@ -2515,6 +2667,29 @@ export class PlanetDestructionEngine {
       destroyed += r.destroyed;
       hits += r.hits;
     }
+
+    // Ensure long-range shots directly hit distant Cosmos targets at exact impact point
+    if (opts.allowLongRange && (maxLen > 65 || opts.terminalLocal)) {
+      if (opts.terminalLocal && isFiniteVec3(opts.terminalLocal)) {
+        sp.copy(opts.terminalLocal);
+      } else {
+        sp.copy(startL).addScaledVector(dirL, maxLen);
+      }
+      safeNormalize(sn.copy(sp));
+      const r = this._applyAreaDamage(sp, sn, Math.max(hitRadius, 3.2), {
+        damage: opts.damage ?? 220,
+        knockback: opts.knockback ?? 20,
+        gibsKind: opts.gibsKind ?? 'molten',
+        scorch: !!opts.scorch,
+        maxObstacles: 6,
+        isSky: opts.isSky,
+        isWater: opts.isWater,
+      });
+      kills += r.kills;
+      destroyed += r.destroyed;
+      hits += r.hits;
+    }
+
     return { kills, destroyed, hits };
   }
 
@@ -2531,6 +2706,16 @@ export class PlanetDestructionEngine {
     let kills = 0;
     let destroyed = 0;
     let hits = 0;
+
+    // Notify WildlifeSteeringController of nearby Eden combat/blasts
+    if (!opts.isSky && !opts._wildlifeNotified && radius >= 2.2 && typeof window !== 'undefined') {
+      const wildlife = window.__edenPhase2?.wildlife;
+      if (wildlife?.triggerPanicBurst) {
+        try {
+          wildlife.triggerPanicBurst(centerLocal, Math.max(radius * 2.2, 12), 2.2);
+        } catch {}
+      }
+    }
 
     // Scorch / bullet decal on planet surface (skip sky/water)
     if (opts.scorch !== false && !opts.isSky && !opts.isWater) {
@@ -2650,10 +2835,16 @@ export class PlanetDestructionEngine {
       const dirtyMeshes = this._dmgDirtyMeshes;
       dirtyMeshes.clear();
       const allowObsFire = !opts.isSky && !opts.isWater && opts.fireChance > 0;
+      const rawRelief = Number(this._renderer?.terrainUniforms?.uRelief?.value ?? eco.uniforms?.uRelief?.value ?? 1);
+      const relief = Number.isFinite(rawRelief) ? rawRelief : 1;
+      const rawWaterH = Number(this._renderer?.terrainUniforms?.uWaterHeight?.value ?? 0.3);
+      const waterH = Number.isFinite(rawWaterH) ? rawWaterH : 0.3;
       for (let i = 0; i < buf.length && obsDestroyed < maxObs; i++) {
         const obs = buf[i];
         if (!obs || obs.destroyed) continue;
-        const obsR = this._planetRadius + (obs.baseH ?? 0.5);
+        const obsR = obs.isIceberg
+          ? this._planetRadius + waterH
+          : this._planetRadius + (obs.baseH ?? 0.5) * relief;
         const ox = obs.nx * obsR;
         const oy = obs.ny * obsR;
         const oz = obs.nz * obsR;
@@ -2722,7 +2913,15 @@ export class PlanetDestructionEngine {
         const bw = this._localToWorld(entry.mesh.position, this._dmgWorldA);
         if (this._vfx?.fractureOrSliceObject) {
           try {
-            this._vfx.fractureOrSliceObject(entry.mesh, {
+            let fractureTarget = entry.mesh;
+            if (fractureTarget && !fractureTarget.geometry && typeof fractureTarget.traverse === 'function') {
+              let firstMesh = null;
+              fractureTarget.traverse((child) => {
+                if (!firstMesh && child?.isMesh && child.geometry) firstMesh = child;
+              });
+              if (firstMesh) fractureTarget = firstMesh;
+            }
+            this._vfx.fractureOrSliceObject(fractureTarget, {
               mode: opts.sliceMode === 'slice' ? 'slice' : 'fracture',
               fragmentCount: 6,
               impactWorldPoint: centerW,
@@ -2824,9 +3023,10 @@ export class PlanetDestructionEngine {
     }
 
     // 9) Pure Full Voxel Destruction on Exponential Genesis megacities, colonies, Orbital Ring, Dyson-Swarm, asteroids & fleets
-    if (typeof window !== 'undefined' && window.__edenGenesisExp?.cosmos?.applyVoxelBlast) {
+    const cosmosMgr = this._cosmos ?? (typeof window !== 'undefined' ? window.__edenGenesisExp?.cosmos : null);
+    if (cosmosMgr?.applyVoxelBlast) {
       try {
-        const vxBlast = window.__edenGenesisExp.cosmos.applyVoxelBlast(
+        const vxBlast = cosmosMgr.applyVoxelBlast(
           centerW,
           Math.max(radius * 1.4, 3.2),
           damage,
@@ -2937,6 +3137,11 @@ export class PlanetDestructionEngine {
         // Fallback to shader decal below
       }
     }
+    if (typeof window !== 'undefined' && window.__edenPhase2?.wildlife?.registerCraterHazard) {
+      try {
+        window.__edenPhase2.wildlife.registerCraterHazard(localPos, Math.max((Number(radiusM) || 2.4) * 1.4, 3.0));
+      } catch {}
+    }
     const r = this._renderer;
     const craters = r?.terrainUniforms?.uCraters?.value;
     if (Array.isArray(craters) && craters.length > 0) {
@@ -2984,9 +3189,13 @@ export class PlanetDestructionEngine {
     }
   }
 
-  _spawnWaveRing(localPos, maxRadius, color = 0xff7722, duration = 0.8) {
-    const grp = this._planetGroup;
-    if (!grp || !isFiniteVec3(localPos)) return;
+  _spawnWaveRing(localPos, maxRadius, color = 0xff7722, duration = 0.8, opts = {}) {
+    if (!isFiniteVec3(localPos)) return;
+    const isNonEden = Boolean(opts.isNonEden) || localPos.length() > this._planetRadius + 24;
+    const sceneParent = this._renderer?.scene ?? this._planetGroup?.parent ?? null;
+    const parent = isNonEden && sceneParent ? sceneParent : this._planetGroup;
+    if (!parent) return;
+
     if (this._waves.length >= MAX_ACTIVE_WAVES) this._disposeOldestWave();
     const mat = new THREE.MeshBasicMaterial({
       color,
@@ -2997,11 +3206,23 @@ export class PlanetDestructionEngine {
       depthWrite: false,
     });
     const mesh = new THREE.Mesh(this._ensureWaveRingGeom(), mat);
-    const n = safeNormalize(this._updNormal.copy(localPos));
-    mesh.position.copy(localPos).addScaledVector(n, 0.25);
-    this._tmpQuat.setFromUnitVectors(this._zRef, n);
-    mesh.quaternion.copy(this._tmpQuat);
-    grp.add(mesh);
+    if (isNonEden && parent === sceneParent) {
+      const wp = opts.worldPos && isFiniteVec3(opts.worldPos)
+        ? this._updVecA.copy(opts.worldPos)
+        : this._localToWorld(localPos, this._updVecA);
+      const wn = opts.worldNormal && isFiniteVec3(opts.worldNormal)
+        ? safeNormalize(this._updNormal.copy(opts.worldNormal))
+        : safeNormalize(this._updNormal.copy(wp));
+      mesh.position.copy(wp).addScaledVector(wn, 0.25);
+      this._tmpQuat.setFromUnitVectors(this._zRef, wn);
+      mesh.quaternion.copy(this._tmpQuat);
+    } else {
+      const n = safeNormalize(this._updNormal.copy(localPos));
+      mesh.position.copy(localPos).addScaledVector(n, 0.25);
+      this._tmpQuat.setFromUnitVectors(this._zRef, n);
+      mesh.quaternion.copy(this._tmpQuat);
+    }
+    parent.add(mesh);
     this._waves.push({ mesh, mat, age: 0, dur: duration, startScale: 0.5, maxScale: maxRadius, baseScale: 1 });
   }
 }

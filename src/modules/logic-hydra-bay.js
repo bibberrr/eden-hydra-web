@@ -288,6 +288,7 @@ export class LogicCircuitEngine {
   }
 
   constructor(options = {}) {
+    this._onHydraOut = typeof options.onHydraOut === 'function' ? options.onHydraOut : null;
     this._onSynthGate = typeof options.onSynthGate === 'function' ? options.onSynthGate : null;
     this._onVoxelPulse = typeof options.onVoxelPulse === 'function' ? options.onVoxelPulse : null;
 
@@ -318,7 +319,10 @@ export class LogicCircuitEngine {
     this.loadPreset(initialPreset);
   }
 
-  setCallbacks({ onSynthGate, onVoxelPulse } = {}) {
+  setCallbacks({ onHydraOut, onSynthGate, onVoxelPulse } = {}) {
+    if (onHydraOut !== undefined) {
+      this._onHydraOut = typeof onHydraOut === 'function' ? onHydraOut : null;
+    }
     if (onSynthGate !== undefined) {
       this._onSynthGate = typeof onSynthGate === 'function' ? onSynthGate : null;
     }
@@ -553,7 +557,20 @@ export class LogicCircuitEngine {
       if (this._blastEnvelope < 0.001) this._blastEnvelope = 0;
     }
 
-    return this.getOutputs();
+    const outs = this.getOutputs();
+    if (this._onHydraOut) {
+      try {
+        const hydraVals = outs.hydra.slice();
+        hydraVals.logic0 = hydraVals[0];
+        hydraVals.logic1 = hydraVals[1];
+        hydraVals.logic2 = hydraVals[2];
+        hydraVals.logic3 = hydraVals[3];
+        this._onHydraOut(hydraVals, outs);
+      } catch {
+        // Ignore observer errors.
+      }
+    }
+    return outs;
   }
 
   getOutputs() {
@@ -612,12 +629,14 @@ export class LogicHydraBay {
       ? options.engine
       : new LogicCircuitEngine({
           preset: options.preset || 'audio-gate',
+          onHydraOut: options.onHydraOut,
           onSynthGate: options.onSynthGate,
           onVoxelPulse: options.onVoxelPulse,
         });
 
-    if (options.onSynthGate || options.onVoxelPulse) {
+    if (options.onHydraOut || options.onSynthGate || options.onVoxelPulse) {
       this.engine.setCallbacks({
+        onHydraOut: options.onHydraOut,
         onSynthGate: options.onSynthGate,
         onVoxelPulse: options.onVoxelPulse,
       });
@@ -882,14 +901,20 @@ export class LogicHydraBay {
     return val;
   }
 
+  setCallbacks(callbacks) {
+    this.engine.setCallbacks(callbacks);
+    return this;
+  }
+
   update(dt = 0.016, signals = null) {
     if (this._disposed) return this.getOutputs();
     if (signals && typeof signals === 'object') {
       this._lastSignals = signals;
     }
     const out = this.engine.step(dt, signals || this._lastSignals);
-    if (this._isOpen) {
-      this._pulsePhase = (this._pulsePhase + Math.min(0.1, Math.max(0, dt)) * 1.4) % 1;
+    // Avoid duplicating _pulsePhase & meter DOM writes when internal rAF loop is running.
+    if (this._isOpen && !this._rafId) {
+      this._pulsePhase = (this._pulsePhase + Math.min(0.1, Math.max(0, dt)) * 1.35) % 1;
       this._updateMeters();
     }
     return out;

@@ -341,11 +341,11 @@ body.eden-genesis-mode:not(.fps-explorer-mode) .destroy-counter-pill {
 /* ── Mobile Portrait & Landscape Safe-Area Rules (>=44px touch targets) ─── */
 @media (max-width: 768px) {
   body.destroy-arsenal-active .portals-fps-bar {
-    top: max(158px, calc(var(--safe-top, 0px) + 152px));
+    top: max(172px, calc(var(--safe-top, 0px) + 168px));
   }
 
   .destroy-counter-pill {
-    top: max(46px, calc(env(safe-area-inset-top, 0px) + 42px));
+    top: max(62px, calc(env(safe-area-inset-top, 0px) + 60px));
     left: max(8px, env(safe-area-inset-left, 0px));
     right: auto;
     gap: 5px;
@@ -355,6 +355,7 @@ body.eden-genesis-mode:not(.fps-explorer-mode) .destroy-counter-pill {
   }
 
   .destroy-counter-pill.is-arsenal {
+    top: max(62px, calc(env(safe-area-inset-top, 0px) + 60px));
     left: 50%;
     transform: translateX(-50%);
     width: min(374px, calc(100vw - 16px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)));
@@ -405,21 +406,26 @@ body.eden-genesis-mode:not(.fps-explorer-mode) .destroy-counter-pill {
 
 @media (max-height: 520px) and (orientation: landscape) {
   body.destroy-arsenal-active .portals-fps-bar {
-    top: max(96px, calc(var(--safe-top, 0px) + 92px));
+    top: max(111px, calc(var(--safe-top, 0px) + 111px));
   }
 
   .destroy-counter-pill {
-    top: max(48px, calc(env(safe-area-inset-top, 0px) + 46px));
-    padding: 3px 6px;
+    top: max(54px, calc(env(safe-area-inset-top, 0px) + 54px));
+    padding: 2px 6px;
     gap: 5px;
   }
 
   .destroy-counter-pill.is-arsenal {
+    top: max(54px, calc(env(safe-area-inset-top, 0px) + 54px));
     left: 50%;
     transform: translateX(-50%);
   }
 
-  .destroy-loadout-toggle,
+  .destroy-weapon-col {
+    gap: 2px;
+  }
+
+  .destroy-counter-pill .destroy-loadout-toggle,
   .destroy-mini-btn,
   .destroy-weapon-badge {
     min-height: 32px;
@@ -445,4 +451,22 @@ body.eden-genesis-mode:not(.fps-explorer-mode) .destroy-counter-pill {
   .dr-seg-label {
     font-size: 8.5px;
   }
+}
+
+@media (pointer: coarse) {
+  .destroy-loadout-toggle,
+  .destroy-counter-pill .destroy-loadout-toggle,
+  .destroy-mini-btn,
+  .destroy-weapon-badge,
+  #btn-hotbar-loadout-toggle {
+    min-height: 44px;
+  }
+}
+
+body.mobile-touch-hud-active .destroy-loadout-toggle,
+body.mobile-touch-hud-active .destroy-counter-pill .destroy-loadout-toggle,
+body.mobile-touch-hud-active .destroy-mini-btn,
+body.mobile-touch-hud-active .destroy-weapon-badge,
+body.mobile-touch-hud-active #btn-hotbar-loadout-toggle {
+  min-height: 44px;
 }

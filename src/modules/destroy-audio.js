@@ -303,7 +303,7 @@ export class DestroyAudioEngine {
     if (!ctx) return;
     if (!this._noiseBuffer) {
       try {
-        const len = Math.floor(ctx.sampleRate * 1.25);
+        const len = Math.floor(ctx.sampleRate * 1.5);
         const buf = ctx.createBuffer(1, len, ctx.sampleRate);
         const data = buf.getChannelData(0);
         for (let i = 0; i < len; i++) {
@@ -316,7 +316,7 @@ export class DestroyAudioEngine {
     }
     if (!this._crackleBuffer) {
       try {
-        const len = Math.floor(ctx.sampleRate * 1.0);
+        const len = Math.floor(ctx.sampleRate * 1.5);
         const buf = ctx.createBuffer(1, len, ctx.sampleRate);
         const data = buf.getChannelData(0);
         let b0 = 0;
@@ -634,7 +634,11 @@ export class DestroyAudioEngine {
     filter.connect(amp);
     amp.connect(dst);
     this._trackVoice(src, [filter, amp], release);
-    const offset = Math.random() * Math.max(0, buf.duration - dur - 0.05);
+    const needsLoop = dur > buf.duration - 0.05;
+    if (needsLoop) src.loop = true;
+    const offset = needsLoop
+      ? Math.random() * Math.max(0, buf.duration * 0.5)
+      : Math.random() * Math.max(0, buf.duration - dur - 0.05);
     src.start(t, offset);
     src.stop(t + dur + 0.03);
   }

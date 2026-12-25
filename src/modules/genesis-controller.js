@@ -365,8 +365,30 @@ function formatOralText(text, clarity) {
   return `Uit vergeten tijden: "${core}"`;
 }
 
+const SLIDER_BINDING_KEYS = {
+  speed: ['speed'],
+  hour: ['hour', 'sun'],
+  water: ['water'],
+  relief: ['terrain'],
+  temp: ['climate'],
+  moist: ['climate'],
+  clouds: ['cloudOpacity', 'cloudShadows'],
+  atmosphere: ['atmosphere', 'bloom'],
+  rings: ['rings'],
+  eclipse: ['eclipse'],
+  biolum: ['biolum'],
+  nightLights: ['nightLights'],
+  biodiversity: ['biodiversity'],
+};
+
+const WORLD_BINDING_KEYS = [
+  'speed', 'hour', 'sun', 'water', 'terrain', 'climate', 'season',
+  'cloudOpacity', 'cloudShadows', 'atmosphere', 'bloom',
+  'rings', 'eclipse', 'biolum', 'nightLights', 'biodiversity',
+];
+
 export class EdenGenesisController {
-  constructor({ pipeline, toasts, onEnterFps, onReturnFromFps, onSyncHud, evolution, cosmos, geopolitics } = {}) {
+  constructor({ pipeline, toasts, onEnterFps, onReturnFromFps, onSyncHud, evolution, cosmos, geopolitics, observerCamera } = {}) {
     this._pipeline = pipeline ?? null;
     this._toasts = toasts ?? null;
     this._onEnterFps = typeof onEnterFps === 'function' ? onEnterFps : null;
@@ -397,7 +419,8 @@ export class EdenGenesisController {
     this._lastChronicleYear = null;
     this._oralDecayTick = 0;
     this._emergentCiv = new EmergentCivilizationEngine();
-    this._observerCam = new ObserverCameraDirector();
+    this._ownsObserverCam = !observerCamera;
+    this._observerCam = observerCamera ?? new ObserverCameraDirector();
     this._observerTimer = null;
     this._observerLastMs = 0;
     this._lastSweep = null;
@@ -427,6 +450,18 @@ export class EdenGenesisController {
 
   get _wasm() {
     return this._planet?.wasm ?? null;
+  }
+
+  _clearEvaluatorBindings(keys) {
+    const ev = this._pipeline?.evaluator;
+    if (!ev || typeof ev.clearBinding !== 'function' || !Array.isArray(keys)) return;
+    for (let i = 0; i < keys.length; i++) {
+      try {
+        ev.clearBinding(keys[i]);
+      } catch {
+        // Ignore evaluator binding cleanup failures
+      }
+    }
   }
 
   getEvolution() {
@@ -514,6 +549,15 @@ export class EdenGenesisController {
   _shouldRunObserverTimer() {
     if (this._disposed || !this._observerCam?.isEnabled?.() || this._inFpsDive) return false;
     if (typeof document !== 'undefined' && document.hidden) return false;
+    // When sharing the Phase 3 observer camera driven by the main render loop, skip duplicate timer ticks.
+    if (
+      !this._ownsObserverCam
+      && typeof window !== 'undefined'
+      && window.__edenPhase3?.observerCamera === this._observerCam
+      && typeof window.__edenPhase3?.tick === 'function'
+    ) {
+      return false;
+    }
     return true;
   }
 
@@ -538,10 +582,12 @@ export class EdenGenesisController {
         this._stopObserverTimer();
         return;
       }
+      const focused = this.getCosmos()?.getFocusedBodyId?.();
+      if (focused && focused !== 'eden') return;
       const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
       const dt = Math.min(0.2, Math.max(0.016, (now - this._observerLastMs) / 1000));
       this._observerLastMs = now;
-      const tribes = this._wasm?.getAllTribes?.(false) ?? [];
+      const tribes = this.getTribes(false);
       this._observerCam.update(dt, {
         planet: this._planet,
         renderer: this._renderer,
@@ -586,7 +632,11 @@ export class EdenGenesisController {
 
     this._stopTelemetryTimer();
     this._stopObserverTimer();
-    this._observerCam?.dispose?.();
+    if (this._ownsObserverCam) {
+      this._observerCam?.dispose?.();
+    } else {
+      this._observerCam?.setEnabled?.(false);
+    }
     this._emergentCiv?.clearCache?.();
 
     if (typeof window !== 'undefined') {
@@ -600,7 +650,7 @@ export class EdenGenesisController {
     }
 
     if (typeof document !== 'undefined') {
-      document.body?.classList.remove('eden-genesis-mode', 'genesis-power-active', 'genesis-power-dive');
+      document.body?.classList.remove('eden-genesis-mode', 'genesis-drawer-open', 'genesis-power-active', 'genesis-power-dive');
       document.querySelectorAll?.('.genesis-click-pulse')?.forEach?.((el) => el.remove());
     }
 
@@ -614,6 +664,15 @@ export class EdenGenesisController {
   }
 
   // ---------- Public API ----------
+
+  getTribes(forceRefresh = false) {
+    try {
+      const raw = this._wasm?.getAllTribes?.(Boolean(forceRefresh));
+      return Array.isArray(raw) ? raw : [];
+    } catch {
+      return [];
+    }
+  }
 
   getState() {
     const p = this._planet;
@@ -646,7 +705,7 @@ export class EdenGenesisController {
       biolum: Number(vp.bioluminescence ?? s.bioluminescence ?? 1),
       nightLights: Number(vp.nightLights ?? s.nightLights ?? 1),
       biodiversity: Number(vp.biodiversity ?? s.biodiversity ?? 1),
-      tribes: Number(s.tribes ?? this._wasm?.getAllTribes?.()?.length ?? 0),
+      tribes: Number(s.tribes ?? this.getTribes(false).length ?? 0),
       epoch: Number(s.epoch ?? 0),
       eraName: String(s.eraName ?? 'Stone'),
       alive: Number(s.alive ?? 0),
@@ -760,9 +819,12 @@ export class EdenGenesisController {
     return this._observerCam;
   }
 
-  runSweep(eras = 45) {
+  runSweep(eras = 45, seedOverride = null) {
     const st = this.getState();
-    const seed = Number.isFinite(Number(st.seed)) ? Math.floor(Number(st.seed)) : 42071;
+    const hasSeedOverride = seedOverride !== null && seedOverride !== undefined && seedOverride !== '' && Number.isFinite(Number(seedOverride));
+    const seed = hasSeedOverride
+      ? Math.floor(Number(seedOverride))
+      : (Number.isFinite(Number(st.seed)) ? Math.floor(Number(st.seed)) : 42071);
     const totalEras = Math.max(1, Math.min(500, Math.floor(Number(eras) || 45)));
     const result = runDeterminismSweep(seed, totalEras);
     this._lastSweep = result;
@@ -779,6 +841,9 @@ export class EdenGenesisController {
 
   toggleObserverCamera() {
     const on = this._observerCam.toggle();
+    if (on) {
+      this._clearEvaluatorBindings(['zoom', 'orbit', 'focus']);
+    }
     this._syncObserverTimer();
     this._syncDirectorUi();
     this.logChronicle(
@@ -850,13 +915,18 @@ export class EdenGenesisController {
     const p = this._planet;
     if (!p) return false;
 
+    this._clearEvaluatorBindings(WORLD_BINDING_KEYS);
     this._scenarioId = sc.id;
     this._season = sc.season ?? 'auto';
     this._weather = sc.weather ?? 'clear';
 
     if (sc.seed !== undefined && Number(p.state?.seed ?? p.currentSeed) !== sc.seed) {
       p.setSeed?.(sc.seed);
+      this._lastEraName = null;
+      this._lastChronicleYear = null;
+      this._oralDecayTick = 0;
     }
+    this._dynasties.clear();
     p.setWaterOverride?.(sc.water);
     p.setClimate?.(sc.temp, sc.moist);
     p.setTerrain?.(sc.relief);
@@ -1181,6 +1251,7 @@ export class EdenGenesisController {
 
     switch (fixAction) {
       case 'balance-climate': {
+        this._clearEvaluatorBindings(['climate']);
         p.setClimate?.(0.04, 0.16);
         this._weather = 'clear';
         p.setWeather?.('clear');
@@ -1189,12 +1260,14 @@ export class EdenGenesisController {
         break;
       }
       case 'balance-water': {
+        this._clearEvaluatorBindings(['water']);
         p.setWaterOverride?.(0.5);
         this.logChronicle('🌊', 'Diagnose-herstel: zeespiegel gestabiliseerd (50%)', 'fix');
         this._toast('🌊 Zeespiegel hersteld naar 50%', 'ok', 1900);
         break;
       }
       case 'sow-life': {
+        this._clearEvaluatorBindings(['biodiversity']);
         p.setBiodiversity?.(1.25);
         if (w?.spawnOrganism) {
           for (let i = 0; i < 12; i++) {
@@ -1650,11 +1723,15 @@ export class EdenGenesisController {
     const safeGeo = cloneJsonSafe(raw.geopolitics);
     const safeCosmos = cloneJsonSafe(raw.cosmos);
     const rawEraIdx = raw.evoEraIndex ?? safeEvo?.eraIndex;
-    const evoEraIndex = Number.isFinite(Number(rawEraIdx)) ? clamp(Math.floor(Number(rawEraIdx)), 0, 9) : null;
+    const evoEraIndex = rawEraIdx !== null && rawEraIdx !== undefined && rawEraIdx !== '' && Number.isFinite(Number(rawEraIdx))
+      ? clamp(Math.floor(Number(rawEraIdx)), 0, 9)
+      : null;
     const rawEvoEraName = raw.evoEraName ?? safeEvo?.eraName;
     const evoEraName = typeof rawEvoEraName === 'string' && rawEvoEraName.trim() ? rawEvoEraName.trim().slice(0, 48) : null;
     const rawKard = raw.evoKardashev ?? safeEvo?.kardashev ?? safeEvo?.rawKardashev;
-    const evoKardashev = Number.isFinite(Number(rawKard)) ? clamp(Number(rawKard), 0, 2) : null;
+    const evoKardashev = rawKard !== null && rawKard !== undefined && rawKard !== '' && Number.isFinite(Number(rawKard))
+      ? clamp(Number(rawKard), 0, 2)
+      : null;
 
     return {
       slot: Number.isFinite(Number(raw.slot)) ? clamp(Math.floor(Number(raw.slot)), 0, SLOT_COUNT - 1) : 0,
@@ -1811,10 +1888,25 @@ export class EdenGenesisController {
     const p = this._planet;
     if (!p) return false;
 
+    this._clearEvaluatorBindings(WORLD_BINDING_KEYS);
     const sl = snap.sliders ?? {};
     this._scenarioId = snap.scenarioId ?? 'oer-aarde';
     this._season = SEASONS.includes(snap.season) ? snap.season : 'auto';
     this._weather = WEATHER_OPTIONS.includes(snap.weather) ? snap.weather : 'clear';
+
+    const pd = this._pipeline?.planetDestruction
+      || (typeof window !== 'undefined' ? window.__edenDestroy?.planetDestruction : null);
+    if (typeof pd?.restoreWorld === 'function') {
+      pd.restoreWorld();
+    } else {
+      this._renderer?.voxelCrust?.clearAll?.();
+      const craters = this._renderer?.terrainUniforms?.uCraters?.value;
+      if (Array.isArray(craters)) {
+        for (const c of craters) c?.set?.(0, 1, 0, 0);
+        this._renderer.craterCursor = 0;
+      }
+      this._clearRendererFires(this._renderer);
+    }
 
     if (Number.isFinite(snap.seed)) p.setSeed?.(snap.seed);
     if (Number.isFinite(sl.water)) p.setWaterOverride?.(sl.water);
@@ -1836,9 +1928,42 @@ export class EdenGenesisController {
     if (Number.isFinite(snap.speed)) p.setSpeed?.(snap.speed);
     if (typeof snap.paused === 'boolean') p.setPaused?.(snap.paused);
 
-    if (snap.evolution) this.getEvolution()?.deserialize?.(snap.evolution);
-    if (snap.geopolitics) this.getGeopolitics()?.deserialize?.(snap.geopolitics);
-    if (snap.cosmos) this.getCosmos()?.deserialize?.(snap.cosmos);
+    const slotSeed = Number.isFinite(snap.seed) ? snap.seed : 42071;
+    const evo = this.getEvolution();
+    const geo = this.getGeopolitics();
+    const cosmos = this.getCosmos();
+
+    if (snap.evolution) {
+      evo?.deserialize?.(snap.evolution);
+    } else {
+      evo?.reset?.(slotSeed);
+    }
+    if (snap.geopolitics) {
+      geo?.deserialize?.(snap.geopolitics);
+    } else {
+      geo?.reset?.(slotSeed);
+    }
+    if (snap.cosmos) {
+      cosmos?.deserialize?.(snap.cosmos);
+    } else if (cosmos) {
+      if (typeof cosmos.reset === 'function') {
+        cosmos.reset(slotSeed);
+      } else if (typeof cosmos.deserialize === 'function') {
+        cosmos.deserialize({
+          version: 1,
+          activeBodyId: 'eden',
+          eraDeployed: Number(evo?.getState?.()?.eraIndex ?? 0) || 0,
+          totalBlocksCarved: 0,
+          destroyedIds: [],
+        });
+      } else {
+        cosmos.restoreAll?.();
+      }
+    }
+
+    this._lastEraName = p.state?.eraName ? String(p.state.eraName) : null;
+    this._lastChronicleYear = Number.isFinite(Number(p.state?.year)) ? Number(p.state.year) : null;
+    this._oralDecayTick = 0;
 
     this._dynasties.clear();
     const safeDynasties = this._sanitizeDynasties(snap.dynasties);
@@ -2491,7 +2616,12 @@ export class EdenGenesisController {
       const raw = Number(this._refs.seedInput?.value);
       const next = Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : Math.floor(Math.random() * 899999) + 10000;
       this._planet?.setSeed?.(next);
+      this._dynasties.clear();
+      this._lastEraName = null;
+      this._lastChronicleYear = null;
+      this._oralDecayTick = 0;
       this._syncControlsFromPlanet();
+      this._renderDiagnostics();
       this._renderTelemetry();
       this._renderTribes();
       this._toast(`✦ Nieuwe wereld seed: ${next}`, 'ok', 1800);
@@ -2527,6 +2657,7 @@ export class EdenGenesisController {
       el.addEventListener('input', () => {
         const val = parseFloat(el.value);
         if (!Number.isFinite(val)) return;
+        this._clearEvaluatorBindings(SLIDER_BINDING_KEYS[key] || [key]);
         handler(val);
         this._updateSliderLabel(key, val);
         if (key === 'water' || key === 'temp' || key === 'moist' || key === 'biodiversity') {
@@ -2569,6 +2700,7 @@ export class EdenGenesisController {
 
     // Season & Weather selects
     this._refs.seasonSel?.addEventListener('change', () => {
+      this._clearEvaluatorBindings(['season']);
       this._season = this._refs.seasonSel.value || 'auto';
       this._planet?.setSeason?.(this._season);
       this._renderDiagnostics();
@@ -2655,7 +2787,8 @@ export class EdenGenesisController {
       const el = this._refs.evo?.dnaSliders?.[g.key];
       if (!el) continue;
       el.addEventListener('input', () => {
-        const val = clamp(Math.round(Number(el.value) || 0), 0, 100);
+        const parsed = Number(el.value);
+        const val = clamp(Math.round(Number.isFinite(parsed) ? parsed : 50), 0, 100);
         if (this._refs.evo?.dnaVals?.[g.key]) {
           this._refs.evo.dnaVals[g.key].textContent = String(val);
         }
@@ -2819,7 +2952,8 @@ export class EdenGenesisController {
   _syncVisibility() {
     if (!this._root) return;
     if (typeof document !== 'undefined') {
-      document.body?.classList.toggle('eden-genesis-mode', !this._inFpsDive && this._open);
+      document.body?.classList.toggle('eden-genesis-mode', !this._inFpsDive);
+      document.body?.classList.toggle('genesis-drawer-open', !this._inFpsDive && this._open);
     }
     if (this._inFpsDive) {
       this._togglePill?.classList.add('is-hidden');
@@ -3143,7 +3277,9 @@ export class EdenGenesisController {
       const chronCount = Array.isArray(snap.chronicle) ? snap.chronicle.length : 0;
       const chronSuffix = chronCount > 0 ? ` · ${chronCount} kroniek` : '';
       const hasExpSummary = snap.evoEraIndex !== null && snap.evoEraIndex !== undefined;
-      const kardVal = Number.isFinite(Number(snap.evoKardashev)) ? Number(snap.evoKardashev).toFixed(2) : null;
+      const kardVal = snap.evoKardashev !== null && snap.evoKardashev !== undefined && Number.isFinite(Number(snap.evoKardashev))
+        ? Number(snap.evoKardashev).toFixed(2)
+        : null;
       const expSuffix = hasExpSummary
         ? ` · Era ${snap.evoEraIndex}${kardVal !== null ? ` (K ${kardVal})` : ''}`
         : (kardVal !== null ? ` · K ${kardVal}` : '');
@@ -3260,7 +3396,8 @@ export class EdenGenesisController {
     const selectedId = selected?.id ?? null;
 
     if (refs.speciesName) {
-      refs.speciesName.textContent = selected ? `${EVO_STAGE_ICONS[selected.stage ?? 0] ?? '🧬'} ${selected.name || selected.id}` : 'Geen soort';
+      const selIcon = selected?.icon || (selected?.stage !== undefined ? EVO_STAGE_ICONS[selected.stage] : null) || '🧬';
+      refs.speciesName.textContent = selected ? `${selIcon} ${selected.name || selected.id}` : 'Geen soort';
     }
 
     // Only update DNA slider DOM values if user isn't actively dragging that slider
@@ -3366,12 +3503,21 @@ export class EdenGenesisController {
     const st = evo.getState?.() ?? {};
     const sel = evo.getSelectedSpecies?.() ?? null;
     const sid = sel?.id ?? st.selectedSpeciesId ?? st.selectedId ?? null;
-    const overrides = {};
-    for (const g of EVO_GENES) {
-      const el = this._refs?.evo?.dnaSliders?.[g.key];
-      if (el) overrides[g.key] = clamp(Number(el.value) || 50, 0, 100) / 100;
+    if (sid !== null && sid !== undefined && typeof evo.setGene === 'function') {
+      const parentGenes = sel?.genes ?? sel?.dna ?? {};
+      for (const g of EVO_GENES) {
+        const el = this._refs?.evo?.dnaSliders?.[g.key];
+        if (!el) continue;
+        const rawVal = Number(el.value);
+        if (!Number.isFinite(rawVal)) continue;
+        const sliderNorm = clamp(rawVal, 0, 100) / 100;
+        const parentNorm = Number(parentGenes[g.key]);
+        if (!Number.isFinite(parentNorm) || Math.abs(sliderNorm - parentNorm) >= 0.01) {
+          evo.setGene(sid, g.key, sliderNorm);
+        }
+      }
     }
-    const res = evo.mutateSpecies(sid, overrides, null);
+    const res = evo.mutateSpecies(sid, {}, null);
     const childName = res?.child?.name || 'Nieuwe soort';
     const summary = res?.mutationSummary ? ` (${res.mutationSummary})` : '';
     this.logChronicle('🧬', `Soort gemuteerd → ${childName}${summary}`, 'civ');
@@ -3502,9 +3648,9 @@ export class EdenGenesisController {
     const evoSt = evo?.getState?.() ?? {};
     const st = cosmos?.getState?.() ?? null;
 
-    const kard = clamp(Number(evoSt.kardashev ?? 0) || 0, 0, 2);
+    // evoSt.kardashev already includes environmental & cosmos penalties — display directly without double-subtracting.
+    const effectiveK = clamp(Number(evoSt.kardashev ?? 0) || 0, 0, 2);
     const penalty = Math.max(0, Number(st?.kardashevPenalty ?? 0) || 0);
-    const effectiveK = clamp(kard - penalty, 0, 2);
     const kardPct = clamp((effectiveK / 2) * 100, 0, 100);
 
     if (refs.kardashevVal) refs.kardashevVal.textContent = `${effectiveK.toFixed(2)} / 2.00`;
@@ -3546,7 +3692,8 @@ export class EdenGenesisController {
       this._toast('Kosmos-engine is nog niet gekoppeld', 'warn', 1900);
       return false;
     }
-    cosmos.focusBody(bodyId, this._renderer);
+    this._clearEvaluatorBindings(['zoom', 'orbit', 'focus']);
+    cosmos.focusBody(bodyId, this._planet ?? this._renderer, this._renderer);
     this.logChronicle('🎯', `Kosmos focus: ${meta.name}`, 'info');
     this._toast(`🎯 Focus: ${meta.name}`, 'info', 1800);
     this._renderCosmos();
@@ -3565,7 +3712,11 @@ export class EdenGenesisController {
       this._toast('Kosmos-engine is nog niet gekoppeld', 'warn', 1900);
       return false;
     }
-    const res = cosmos.diveToBody(bodyId, this._renderer) ?? {};
+    this._clearEvaluatorBindings(['zoom', 'orbit', 'focus']);
+    const res = cosmos.diveToBody(bodyId, this._planet ?? this._renderer, this._renderer) ?? {};
+    if (this._planet && typeof this._planet.enterCosmosDive === 'function' && !this._planet.isFreeFly?.()) {
+      this._planet.enterCosmosDive(bodyId, cosmos);
+    }
     this.setInFpsDive(true);
     const grav = res.gravity ?? meta.gravity ?? 1.0;
     this._onEnterFps?.({ bodyId, gravity: grav, cosmosDive: true, result: res });
@@ -3707,16 +3858,21 @@ export class EdenGenesisController {
     if (action === 'tech') {
       const cur = Number(w?.getTechLevel?.(tribeId) ?? 0);
       w?.grantTechnology?.(tribeId, Math.min(23, cur + 1));
+      w?.invalidateTribesCache?.();
       this._renderTelemetry();
+      this._renderTribes();
+      this._syncHud();
       this._toast(`⚡ Tech+ voor Stam #${tribeId + 1}`, 'ok', 1600);
       return;
     }
 
     const pos = this._getTribeWorldDirection(tribeId);
     if (action === 'follow') {
+      this._clearEvaluatorBindings(['zoom', 'orbit', 'focus']);
       if (pos) {
-        const latDeg = Math.asin(clamp(pos.local.y, -1, 1)) * (180 / Math.PI);
-        const lonDeg = Math.atan2(pos.local.z, pos.local.x) * (180 / Math.PI);
+        const worldDir = pos.world ?? pos.local;
+        const latDeg = Math.asin(clamp(worldDir.y, -1, 1)) * (180 / Math.PI);
+        const lonDeg = Math.atan2(worldDir.x, worldDir.z) * (180 / Math.PI);
         p.setCameraMode?.('orbit');
         p.setFocus?.(latDeg, lonDeg);
         p.setZoom?.(82);
@@ -3799,7 +3955,13 @@ export class EdenGenesisController {
     if (!target || this._root?.contains?.(target)) return false;
     const canvas = this._pipeline?.planetCanvas ?? this._renderer?.canvas;
     const orbit = this._pipeline?.orbitLayer;
-    return target === canvas || target === orbit || target.id === 'planet-canvas' || target.id === 'orbit-layer';
+    return (
+      target === canvas
+      || target === orbit
+      || target.id === 'planet-canvas'
+      || target.id === 'orbit-layer'
+      || target.id === 'stage-orbit-layer'
+    );
   }
 
   _onPointerDown(e) {

@@ -819,6 +819,51 @@ function _createSculptor(sx, sy, sz) {
   return { grid, sx, sy, sz, palette, addMat, set, setIfEmpty, box, ellipsoid, line, cylinder };
 }
 
+/**
+ * Extrude the ground-level (`y = 0`) occupied footprint downward by `skirtLayers`
+ * solid dark-stone/basalt foundation voxels so wide structures never overhang
+ * Planet Eden's curved sphere (`R=50`), Luna (`R=14`), or sloped voxel terraces.
+ * Shifts the superstructure upward by `+skirtLayers` and tags `skirtVoxels` so
+ * both `_finalizeVoxelAsset` and `VoxelDestructibleStructure.fromPreset` place
+ * the ground-level floor/plaza cleanly at `y = 0` with the plinth extending below.
+ */
+function _withFoundationSkirt(base, skirtLayers, skirtHex = 0x3b3936) {
+  const layers = Math.max(0, skirtLayers | 0);
+  if (!base || layers === 0) return base;
+
+  const { sx, sy, sz, grid: srcGrid, palette: srcPalette } = base;
+  const out = _createSculptor(sx, sy + layers, sz);
+  for (let i = 1; i < srcPalette.length; i++) {
+    const entry = srcPalette[i];
+    out.addMat(entry.color, entry.canopy, entry.emissive);
+  }
+  const skirtMat = out.addMat(skirtHex, 0, false);
+
+  const strideXZ = sx * sz;
+  for (let z = 0; z < sz; z++) {
+    const zOff = z * sx;
+    for (let x = 0; x < sx; x++) {
+      if (srcGrid[zOff + x] > 0) {
+        for (let y = 0; y < layers; y++) {
+          out.grid[zOff + x + y * strideXZ] = skirtMat;
+        }
+      }
+    }
+  }
+
+  for (let y = 0; y < sy; y++) {
+    const srcOff = y * strideXZ;
+    const dstOff = (y + layers) * strideXZ;
+    for (let i = 0; i < strideXZ; i++) {
+      const m = srcGrid[srcOff + i];
+      if (m > 0) out.grid[dstOff + i] = m;
+    }
+  }
+
+  out.skirtVoxels = layers;
+  return out;
+}
+
 function _finalizeVoxelAsset(sculptor, opts = {}) {
   const {
     targetHeight = 1.25,
@@ -830,6 +875,10 @@ function _finalizeVoxelAsset(sculptor, opts = {}) {
     maxTris = MAX_ENTITY_TRIANGLES,
     name = 'VoxelEntity',
   } = opts;
+  const skirtVoxels = Math.max(
+    0,
+    Number.isFinite(opts.skirtVoxels) ? opts.skirtVoxels : (Number(sculptor.skirtVoxels) || 0),
+  );
 
   const { geometry } = greedyMeshBinary(
     sculptor.grid,
@@ -860,10 +909,11 @@ function _finalizeVoxelAsset(sculptor, opts = {}) {
       if (z < minZ) minZ = z;
       if (z > maxZ) maxZ = z;
     }
-    const rawH = Math.max(EPS, maxY - minY);
+    const groundY = !centerY && rootAtZero ? minY + skirtVoxels : minY;
+    const rawH = Math.max(EPS, maxY - groundY);
     const scale = targetHeight > 0 ? targetHeight / rawH : 1;
     const cx = centerXZ ? (minX + maxX) * 0.5 : 0;
-    const cy = centerY ? (minY + maxY) * 0.5 : rootAtZero ? minY : 0;
+    const cy = centerY ? (minY + maxY) * 0.5 : rootAtZero ? groundY : 0;
     const cz = centerXZ ? (minZ + maxZ) * 0.5 : 0;
     for (let i = 0; i < arr.length; i += 3) {
       arr[i] = (arr[i] - cx) * scale;
@@ -1286,7 +1336,7 @@ function _sculptBldHut() {
   // Chimney
   s.box(6, 6, 2, 6, 9, 2, chimney);
 
-  return s;
+  return _withFoundationSkirt(s, 3, 0x3e3b37);
 }
 
 function _buildBldHut() {
@@ -1319,7 +1369,7 @@ function _buildBldFarm() {
     s.box(7 + i, 4 + i, 1, 11 - i, 4 + i, 9, roof);
   }
 
-  return _finalizeVoxelAsset(s, { targetHeight: 1.15, name: 'VoxelBld_farm' });
+  return _finalizeVoxelAsset(_withFoundationSkirt(s, 3, 0x3e3b37), { targetHeight: 1.15, name: 'VoxelBld_farm' });
 }
 
 function _buildBldStorage() {
@@ -1348,7 +1398,7 @@ function _buildBldStorage() {
     s.box(i, 6 + i, 0, 10 - i, 6 + i, 10, roof);
   }
 
-  return _finalizeVoxelAsset(s, { targetHeight: 1.4, name: 'VoxelBld_storage' });
+  return _finalizeVoxelAsset(_withFoundationSkirt(s, 3, 0x3e3b37), { targetHeight: 1.4, name: 'VoxelBld_storage' });
 }
 
 function _buildBldWorkshop() {
@@ -1376,7 +1426,7 @@ function _buildBldWorkshop() {
   s.box(7, 2, 2, 9, 9, 4, chimney);
   s.set(8, 10, 3, forgeGlow);
 
-  return _finalizeVoxelAsset(s, { targetHeight: 1.75, name: 'VoxelBld_workshop' });
+  return _finalizeVoxelAsset(_withFoundationSkirt(s, 3, 0x3e3b37), { targetHeight: 1.75, name: 'VoxelBld_workshop' });
 }
 
 function _buildBldBarracks() {
@@ -1409,7 +1459,7 @@ function _buildBldBarracks() {
     s.box(2 + i, 6 + i, 2, 10 - i, 6 + i, 8, roof);
   }
 
-  return _finalizeVoxelAsset(s, { targetHeight: 1.9, name: 'VoxelBld_barracks' });
+  return _finalizeVoxelAsset(_withFoundationSkirt(s, 3, 0x3e3b37), { targetHeight: 1.9, name: 'VoxelBld_barracks' });
 }
 
 /* ========================================================================== */
@@ -1762,7 +1812,7 @@ function _sculptCityStone() {
   }
   s.set(7, 7, 9, glow);
 
-  return s;
+  return _withFoundationSkirt(s, 4, 0x252b34);
 }
 
 function _buildCityStone() {
@@ -1814,7 +1864,7 @@ function _sculptCityMetro() {
   // Street-level plaza light strips
   s.box(2, 1, 12, 6, 1, 12, winWarm);
 
-  return s;
+  return _withFoundationSkirt(s, 3, 0x252b34);
 }
 
 function _buildCityMetro() {
@@ -1870,7 +1920,7 @@ function _sculptCityArcology() {
   s.box(cx, 18, cz, cx, 19, cz, shell);
   s.set(cx, 20, cz, glow);
 
-  return s;
+  return _withFoundationSkirt(s, 3, 0x252b34);
 }
 
 function _buildCityArcology() {
@@ -1923,7 +1973,7 @@ function _sculptCitySpaceport() {
   s.cylinder(13, 12, 1, 5, 1.5, 1.5, tank);
   s.box(11, 1, 4, 12, 1, 4, gantry);
 
-  return s;
+  return _withFoundationSkirt(s, 3, 0x252b34);
 }
 
 function _buildCitySpaceport() {
@@ -1969,7 +2019,7 @@ function _sculptCityTether() {
   s.box(cx - 1, 25, cz - 1, cx + 1, 25, cz + 1, crown);
   s.set(cx, 26, cz, energy);
 
-  return s;
+  return _withFoundationSkirt(s, 3, 0x252b34);
 }
 
 function _buildCityTether() {
@@ -2192,7 +2242,7 @@ function _sculptVoxelColonyBase() {
   s.set(1, 1, 15, amber);
   s.set(15, 1, 15, amber);
 
-  return s;
+  return _withFoundationSkirt(s, 5, 0x252b34);
 }
 
 const ENTITY_BUILDERS = Object.freeze({
@@ -2573,6 +2623,8 @@ export class VoxelDestructibleStructure {
    * @param {boolean} [opts.gravityCollapse=true]
    * @param {number[]} [opts.origin]
    * @param {boolean} [opts.centerY=false]
+   * @param {number} [opts.skirtVoxels=0]
+   * @param {number|null} [opts.yOffset=null]
    */
   constructor({
     grid,
@@ -2586,6 +2638,8 @@ export class VoxelDestructibleStructure {
     gravityCollapse = true,
     origin = null,
     centerY = false,
+    skirtVoxels = 0,
+    yOffset = null,
   } = {}) {
     this.sx = Math.max(0, sx | 0);
     this.sy = Math.max(0, sy | 0);
@@ -2594,6 +2648,7 @@ export class VoxelDestructibleStructure {
     this.palette = Array.isArray(palette) ? palette.slice() : palette;
     this.name = typeof name === 'string' && name.length > 0 ? name : 'voxel_struct';
     this.gravityCollapse = Boolean(gravityCollapse);
+    this.skirtVoxels = Math.max(0, Math.trunc(Number(skirtVoxels) || 0));
 
     const total = this.sx * this.sy * this.sz;
     const srcGrid = grid instanceof Uint8Array
@@ -2611,13 +2666,20 @@ export class VoxelDestructibleStructure {
     this._initialBlocks = count;
     this._remainingBlocks = count;
 
+    const defaultOriginY = centerY
+      ? -(this.sy * this.voxelSize) * 0.5
+      : Number.isFinite(yOffset)
+        ? yOffset
+        : -(this.skirtVoxels * this.voxelSize);
+
     this._origin = Array.isArray(origin) && origin.length === 3
       ? [Number(origin[0]) || 0, Number(origin[1]) || 0, Number(origin[2]) || 0]
       : [
           -(this.sx * this.voxelSize) * 0.5,
-          centerY ? -(this.sy * this.voxelSize) * 0.5 : 0,
+          defaultOriginY,
           -(this.sz * this.voxelSize) * 0.5,
         ];
+    this.yOffset = this._origin[1];
 
     this.octree = new SubVoxelOctree();
     this._paletteCache = new Map();
@@ -2661,6 +2723,10 @@ export class VoxelDestructibleStructure {
     const seed = _normalizeSeed(opts.seed ?? 1);
     const rng = _makeRng(_hashString(`preset:${presetKey}`) ^ Math.imul(seed + 1, 2654435761));
     const sculpted = spec.build(rng);
+    const centerY = opts.centerY !== undefined ? Boolean(opts.centerY) : spec.centerY;
+    const skirtVoxels = !centerY
+      ? Math.max(0, Math.trunc(Number(opts.skirtVoxels ?? sculpted.skirtVoxels) || 0))
+      : 0;
 
     return new VoxelDestructibleStructure({
       grid: sculpted.grid,
@@ -2673,7 +2739,9 @@ export class VoxelDestructibleStructure {
       name: opts.name ?? presetKey,
       gravityCollapse: opts.gravityCollapse !== undefined ? Boolean(opts.gravityCollapse) : true,
       origin: opts.origin ?? null,
-      centerY: opts.centerY !== undefined ? Boolean(opts.centerY) : spec.centerY,
+      centerY,
+      skirtVoxels,
+      yOffset: opts.yOffset ?? null,
     });
   }
 

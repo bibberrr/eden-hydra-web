@@ -468,7 +468,7 @@ class ve {
       (t.removeEventListener("webglcontextlost", this._onContextLost),
       t.removeEventListener("webglcontextrestored", this._onContextRestored));
     try {
-      this.perf?.obs?.disconnect();
+      this.perf?.dispose?.();
     } catch {}
     try {
       this.voxelPortals?.detachFromScene?.();
@@ -517,8 +517,28 @@ class ve {
       } catch {}
     try {
       this.voxelPortals?.dispose?.();
+    } catch {}
+    try {
       this.portalGun?.dispose?.();
-      this.portalClash?.clear?.();
+    } catch {}
+    try {
+      this.portalClash?.dispose ? this.portalClash.dispose() : this.portalClash?.clear?.();
+    } catch {}
+    try {
+      this.physicsFx?.dispose?.();
+    } catch {}
+    try {
+      this.debugDraw?.dispose?.();
+    } catch {}
+    try {
+      this.exosuitRig?.dispose?.();
+    } catch {}
+    try {
+      this.fpsRig?.dispose?.();
+    } catch {}
+    try {
+      this.acoustics?.dispose?.();
+      this.acoustics?.setAudio?.(null);
     } catch {}
     try {
       this.portalRT?.dispose();

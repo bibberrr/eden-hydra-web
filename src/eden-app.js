@@ -75,6 +75,12 @@ import { EdenSandboxApi, RivalGodAgent } from './modules/sandbox-catalog-api.js'
 import { ExponentialEvolutionEngine } from './modules/exponential-evolution.js';
 import { CosmosSolarSystemManager } from './modules/cosmos-solar-system.js';
 import { GeopoliticsFiltersEngine } from './modules/geopolitics-filters.js';
+import {
+  evalVertexTerrainRadius,
+  quantizeTerrainHeight,
+  MIN_BASE_H,
+  TERRACE_STEP,
+} from './modules/terrain-surface-math.js';
 
 const edenPerf = new AdaptivePerfManager();
 if (typeof window !== 'undefined') window.__edenPerf = edenPerf;
@@ -82,7 +88,7 @@ if (typeof window !== 'undefined') window.__edenPerf = edenPerf;
 
 class z3{constructor(e={}){this.dayLengthSeconds=e.dayLengthSeconds||120,this.startHour=e.startHour||8,this.gameTime=this.startHour/24,this.day=1,this.paused=!1,this.sunAngle=0,this.moonAngle=Math.PI,this.sunIntensity=1,this.ambientIntensity=.3,this.skyColor=new dt(8900331),this.fogColor=new dt(8900331),this.dawn=.25,this.sunrise=.29,this.noon=.5,this.sunset=.75,this.dusk=.79,this.midnight=0,this.colors={night:{sky:new dt(657946),ambient:new dt(1710638),sun:new dt(2763338),fog:new dt(657946)},dawn:{sky:new dt(2956110),ambient:new dt(4862048),sun:new dt(16739179),fog:new dt(4008798)},sunrise:{sky:new dt(16752762),ambient:new dt(16766136),sun:new dt(16763904),fog:new dt(16760976)},day:{sky:new dt(8900331),ambient:new dt(16777215),sun:new dt(16777215),fog:new dt(8900331)},sunset:{sky:new dt(16744272),ambient:new dt(16752762),sun:new dt(16729344),fog:new dt(16744544)},dusk:{sky:new dt(4862048),ambient:new dt(3809360),sun:new dt(9127187),fog:new dt(3809360)}},this.onTimeChange=null,this.onDayChange=null,this.onPhaseChange=null,this.currentPhase="day",this.sunAngle=this.gameTime*Math.PI*2-Math.PI/2,this.moonAngle=this.sunAngle+Math.PI,this.updateLighting()}update(e){if(this.paused)return;const i=e/1e3/this.dayLengthSeconds;this.gameTime+=i,this.gameTime>=1&&(this.gameTime-=1,this.day++,this.onDayChange&&this.onDayChange(this.day)),this.sunAngle=this.gameTime*Math.PI*2-Math.PI/2,this.moonAngle=this.sunAngle+Math.PI,this.updateLighting(),this.onTimeChange&&this.onTimeChange(this.getTimeInfo())}updateLighting(){const e=this.gameTime;let t,i,n,s;e<this.dawn?(t="night",i=this.colors.night,n=this.colors.dawn,s=e/this.dawn):e<this.sunrise?(t="dawn",i=this.colors.dawn,n=this.colors.sunrise,s=(e-this.dawn)/(this.sunrise-this.dawn)):e<this.noon?(t="morning",i=this.colors.sunrise,n=this.colors.day,s=(e-this.sunrise)/(this.noon-this.sunrise)):e<this.sunset?(t="day",i=this.colors.day,n=this.colors.sunset,s=(e-this.noon)/(this.sunset-this.noon)):e<this.dusk?(t="sunset",i=this.colors.sunset,n=this.colors.dusk,s=(e-this.sunset)/(this.dusk-this.sunset)):(t="dusk",i=this.colors.dusk,n=this.colors.night,s=(e-this.dusk)/(1-this.dusk)),s=s*s*(3-2*s),this.skyColor.copy(i.sky).lerp(n.sky,s),this.fogColor.copy(i.fog).lerp(n.fog,s);const o=Math.sin(this.sunAngle);this.sunIntensity=Math.max(0,o)*1.5,this.ambientIntensity=.1+Math.max(0,o)*.4,t!==this.currentPhase&&(this.currentPhase=t,this.onPhaseChange&&this.onPhaseChange(t))}getTimeInfo(){const e=Math.floor(this.gameTime*24),t=Math.floor((this.gameTime*24-e)*60);return{day:this.day,gameTime:this.gameTime,hours:e,minutes:t,timeString:`${e.toString().padStart(2,"0")}:${t.toString().padStart(2,"0")}`,phase:this.currentPhase,isNight:this.gameTime<this.dawn||this.gameTime>this.dusk,sunAngle:this.sunAngle,moonAngle:this.moonAngle,sunIntensity:this.sunIntensity,ambientIntensity:this.ambientIntensity,skyColor:this.skyColor,fogColor:this.fogColor}}getSunPosition(e=200){const i=Math.sin(this.sunAngle);return new Q(Math.cos(this.sunAngle)*e,i*Math.sin(.41)*e,i*Math.cos(.41)*e)}getMoonPosition(e=180){const i=Math.sin(this.moonAngle);return new Q(Math.cos(this.moonAngle)*e,i*Math.sin(.41)*e,i*Math.cos(.41)*e)}setTime(e){this.gameTime=(e%1+1)%1,this.sunAngle=this.gameTime*Math.PI*2-Math.PI/2,this.moonAngle=this.sunAngle+Math.PI,this.updateLighting()}setHour(e){this.setTime(e/24)}pause(){this.paused=!0}resume(){this.paused=!1}setSpeed(e){this.dayLengthSeconds=120/e}}const oi={IDLE:"idle",WALKING:"walking",RUNNING:"running",EATING:"eating",ATTACKING:"attacking",GATHERING:"gathering",BUILDING:"building"};class V3{constructor(){this.animationStates=new Map,this.walkCycleSpeed=8,this.runCycleSpeed=14,this.idleBobSpeed=2,this.idleBobAmount=.05,this.smoothingFactor=.15,this.fastSmoothingFactor=.25}initAnimationState(e,t){this.animationStates.set(e,{phase:Math.random()*Math.PI*2,secondaryPhase:Math.random()*Math.PI*2,isMoving:!1,speed:0,type:t,activity:oi.IDLE,previousActivity:oi.IDLE,activityTransition:1,targetPhase:0,lastUpdate:Date.now(),targetLegRotation:[0,0,0,0],currentLegRotation:[0,0,0,0],targetArmRotation:[0,0],currentArmRotation:[0,0],targetBodyOffset:0,currentBodyOffset:0,targetBodyTilt:{x:0,z:0},currentBodyTilt:{x:0,z:0},targetHeadRotation:{x:0,y:0},currentHeadRotation:{x:0,y:0},attackPhase:0,hitReaction:0,breathPhase:Math.random()*Math.PI*2,blinkTimer:Math.random()*3,lookAroundTimer:Math.random()*5})}updateAnimationState(e,t,i,n=null){const s=this.animationStates.get(e);s&&(n&&n!==s.activity&&(s.previousActivity=s.activity,s.activity=n,s.activityTransition=0),s.isMoving=t,s.speed=i,n||(t?i>1.5?s.activity=oi.RUNNING:s.activity=oi.WALKING:s.activity=oi.IDLE))}setActivity(e,t){const i=this.animationStates.get(e);i&&i.activity!==t&&(i.previousActivity=i.activity,i.activity=t,i.activityTransition=0,t===oi.ATTACKING&&(i.attackPhase=0))}triggerHitReaction(e,t=1){const i=this.animationStates.get(e);i&&(i.hitReaction=t)}getAnimationState(e){return this.animationStates.get(e)}removeAnimationState(e){this.animationStates.delete(e)}lerp(e,t,i){return e+(t-e)*i}update(e){const t=e/1e3;for(const[i,n]of this.animationStates){switch(n.activityTransition<1&&(n.activityTransition=Math.min(1,n.activityTransition+t*3)),n.activity){case oi.RUNNING:n.phase+=t*this.runCycleSpeed*(.5+n.speed);break;case oi.WALKING:n.phase+=t*this.walkCycleSpeed*(.5+n.speed*2);break;case oi.ATTACKING:n.attackPhase+=t*8,n.phase+=t*this.walkCycleSpeed*.5;break;case oi.EATING:n.phase+=t*4;break;default:n.phase+=t*this.idleBobSpeed}n.secondaryPhase+=t*1.5,n.breathPhase+=t*2,n.blinkTimer-=t,n.blinkTimer<=0&&(n.blinkTimer=2+Math.random()*4),n.activity===oi.IDLE?(n.lookAroundTimer-=t,n.lookAroundTimer<=0&&(n.lookAroundTimer=3+Math.random()*5,n.targetHeadRotation.y=(Math.random()-.5)*.8)):n.targetHeadRotation.y=0,n.hitReaction>0&&(n.hitReaction*=.9,n.hitReaction<.01&&(n.hitReaction=0)),n.phase>Math.PI*20&&(n.phase-=Math.PI*20),n.attackPhase>Math.PI*2&&(n.attackPhase-=Math.PI*2);const s=n.activity===oi.ATTACKING?this.fastSmoothingFactor:this.smoothingFactor;for(let o=0;o<4;o++)n.currentLegRotation[o]=this.lerp(n.currentLegRotation[o],n.targetLegRotation[o],s);for(let o=0;o<2;o++)n.currentArmRotation[o]=this.lerp(n.currentArmRotation[o],n.targetArmRotation[o],s);n.currentBodyOffset=this.lerp(n.currentBodyOffset,n.targetBodyOffset,s),n.currentBodyTilt.x=this.lerp(n.currentBodyTilt.x,n.targetBodyTilt.x,s),n.currentBodyTilt.z=this.lerp(n.currentBodyTilt.z,n.targetBodyTilt.z,s),n.currentHeadRotation.x=this.lerp(n.currentHeadRotation.x,n.targetHeadRotation.x,s),n.currentHeadRotation.y=this.lerp(n.currentHeadRotation.y,n.targetHeadRotation.y,s)}}animateQuadruped(e,t){if(!e||!t)return;const i=t.phase,n=t.activity,s=[];e.traverse(f=>{f.userData.isLeg&&s.push(f)});let o=.1,l=1;switch(n){case oi.RUNNING:o=.6,l=1.5;break;case oi.WALKING:o=.4;break;case oi.ATTACKING:o=.2;break;case oi.EATING:o=.05;break;case oi.IDLE:default:o=.1}const c=t.hitReaction*.3;s.length>=4&&(t.targetLegRotation[0]=Math.sin(i*l)*o+c,t.targetLegRotation[3]=Math.sin(i*l)*o+c,t.targetLegRotation[1]=Math.sin(i*l+Math.PI)*o-c,t.targetLegRotation[2]=Math.sin(i*l+Math.PI)*o-c,s[0].rotation.x=t.currentLegRotation[0],s[3]&&(s[3].rotation.x=t.currentLegRotation[3]),s[1]&&(s[1].rotation.x=t.currentLegRotation[1]),s[2]&&(s[2].rotation.x=t.currentLegRotation[2]));let h=0,u=0,d=0;switch(n){case oi.RUNNING:h=Math.abs(Math.sin(i*2*l))*.08,u=Math.sin(i*l)*.05;break;case oi.WALKING:h=Math.abs(Math.sin(i*2))*.05;break;case oi.EATING:h=-.1+Math.sin(i)*.05,u=.2+Math.sin(i)*.1;break;case oi.ATTACKING:h=Math.sin(t.attackPhase)*.1,u=-.1+Math.sin(t.attackPhase*2)*.15;break;case oi.IDLE:default:h=Math.sin(i)*this.idleBobAmount*.5,h+=Math.sin(t.breathPhase)*.01}h+=t.hitReaction*.1,d+=t.hitReaction*.2,t.targetBodyOffset=h,t.targetBodyTilt.x=u,t.targetBodyTilt.z=d,e.traverse(f=>{if(f.userData.isBody&&(f.position.y=(f.userData.baseY||0)+t.currentBodyOffset,f.rotation.x=t.currentBodyTilt.x,f.rotation.z=t.currentBodyTilt.z),f.userData.isHead){let p=t.currentHeadRotation.x;t.currentHeadRotation.y,n===oi.EATING?p=.3+Math.sin(i*2)*.15:n===oi.ATTACKING&&(p=-.2+Math.sin(t.attackPhase)*.1),t.targetHeadRotation.x=p,f.rotation.x=t.currentHeadRotation.x,f.rotation.y=t.currentHeadRotation.y}if(f.userData.isTail){const p=n===oi.RUNNING?3:1.5,m=n===oi.ATTACKING?.1:.3;f.rotation.y=Math.sin(i*p)*m}})}animateBiped(e,t){if(!e||!t)return;const i=t.phase,n=t.activity,s=[],o=[];e.traverse(m=>{m.userData.isLeg&&s.push(m),m.userData.isArm&&o.push(m)});let l=.1,c=.05,h=1;switch(n){case oi.RUNNING:l=.7,c=.5,h=1.5;break;case oi.WALKING:l=.5,c=.3;break;case oi.ATTACKING:l=.2,c=.8;break;case oi.EATING:case oi.GATHERING:l=.1,c=.4;break;case oi.BUILDING:l=.15,c=.6;break;case oi.IDLE:default:l=.1,c=.05}const u=t.hitReaction*.3;if(s.length>=2&&(t.targetLegRotation[0]=Math.sin(i*h)*l+u,t.targetLegRotation[1]=Math.sin(i*h+Math.PI)*l-u,s[0].rotation.x=t.currentLegRotation[0],s[1].rotation.x=t.currentLegRotation[1]),o.length>=2){if(n===oi.ATTACKING){const m=Math.sin(t.attackPhase)*c;t.targetArmRotation[0]=-.5+m,t.targetArmRotation[1]=-.5+m*.8}else n===oi.EATING||n===oi.GATHERING?(t.targetArmRotation[0]=-.4+Math.sin(i)*.2,t.targetArmRotation[1]=-.4+Math.sin(i+.5)*.2):n===oi.BUILDING?(t.targetArmRotation[0]=-.8+Math.abs(Math.sin(i*2))*.6,t.targetArmRotation[1]=-.3+Math.sin(i)*.1):(t.targetArmRotation[0]=Math.sin(i*h+Math.PI)*c,t.targetArmRotation[1]=Math.sin(i*h)*c);o[0].rotation.x=t.currentArmRotation[0],o[1].rotation.x=t.currentArmRotation[1]}let d=0,f=0,p=0;switch(n){case oi.RUNNING:d=Math.abs(Math.sin(i*2*h))*.05,f=.1;break;case oi.WALKING:d=Math.abs(Math.sin(i*2))*.03;break;case oi.ATTACKING:d=Math.sin(t.attackPhase)*.05,f=-.15+Math.sin(t.attackPhase)*.1;break;case oi.EATING:case oi.GATHERING:d=-.15+Math.sin(i)*.03,f=.3;break;case oi.BUILDING:d=Math.abs(Math.sin(i*2))*.04,f=.15;break;case oi.IDLE:default:d=Math.sin(i)*this.idleBobAmount*.3,d+=Math.sin(t.breathPhase)*.015}d+=t.hitReaction*.15,p+=t.hitReaction*.25,t.targetBodyOffset=d,t.targetBodyTilt.x=f,t.targetBodyTilt.z=p,e.traverse(m=>{if(m.userData.isBody&&(m.position.y=(m.userData.baseY||.5)+t.currentBodyOffset,m.rotation.x=t.currentBodyTilt.x,m.rotation.z=t.currentBodyTilt.z),m.userData.isHead){let y=Math.sin(i*.5)*.05,v=t.currentHeadRotation.y;n===oi.EATING||n===oi.GATHERING?y=.3+Math.sin(i)*.1:n===oi.ATTACKING?y=-.1:n===oi.BUILDING&&(y=.2+Math.sin(i*2)*.05),t.targetHeadRotation.x=y,m.rotation.x=t.currentHeadRotation.x,m.rotation.y=v}})}animatePlant(e,t,i=.3,n=null){if(!e||!t)return;const s=t.phase,o=n?n.x:1,l=n?n.z:.5,c=Math.sqrt(o*o+l*l)||1;e.traverse(h=>{if(h.userData.isLeaves){const u=h.userData.swayOffset||0,d=Math.sin(s+u)*i*.15,f=Math.cos(s*.7+u)*i*.12,p=Math.sin(s*3+u*2)*i*.05,m=o/c*i*.1,y=l/c*i*.08;h.rotation.x=d+m*Math.sin(s*.3)+p,h.rotation.z=f+y*Math.sin(s*.4)+p*.5;const v=1+Math.sin(s*.5+u)*.02;h.userData.originalScale&&h.scale.setScalar(h.userData.originalScale*v)}if(h.userData.isTrunk){const u=Math.sin(s*.8)*i*.03,d=Math.cos(s*.6)*i*.03,f=o/c*i*.015,p=l/c*i*.015;h.rotation.x=u+f,h.rotation.z=d+p}if(h.userData.isPetal){const u=h.userData.petalIndex||0;h.rotation.y=Math.sin(s*.5+u*.5)*.05,h.rotation.x=Math.sin(s*.3+u)*.03}})}getActiveCount(){return this.animationStates.size}}class Q3{constructor(e,t=50,i=null){this.scene=e,this.planetRadius=t,this.getTerrainHeight=i,this.waterLevel=.5,this.minCloudAltitude=2.6,this.cloudAltitudeVariation=1.6,this.cloudMoveSpeed=3,this.cloudOpacityMultiplier=1,this._upVec=new Q(0,1,0),this._tmpNormal=new Q,this.useGpuCloudDeck=!0,this.clouds=[],this.cloudGroup=new en,this.cloudGroup.visible=!1,this.scene.add(this.cloudGroup),this.rainGroup=new en,this.scene.add(this.rainGroup),this.windDirection=new Q(1,0,.5).normalize(),this.windStrength=.2,this.gustTimer=0,this.lightningLight=null,this.activeLightningCloud=null,this.lightningTimer=0,this.onWeatherChange=null,this.lastWeatherSummary="clear",this.init()}init(){this.createClouds(),this.createLightning()}_makeSoftCloudMaterial(){return createSoftCloudMaterial();}
 
-createClouds(){const e=25+Math.floor(Math.random()*6);for(let t=0;t<e;t++){const i=this.createCloudCell(t);this.clouds.push(i),this.cloudGroup.add(i.group)}}createCloudCell(e){const t=new en;t.userData.cloudIndex=e;const i=Math.random()*Math.PI*2,n=Math.acos(2*Math.random()-1),s=Math.sin(n)*Math.cos(i),o=Math.cos(n),l=Math.sin(n)*Math.sin(i);let c=0;this.getTerrainHeight&&(c=this.getTerrainHeight(s,o,l));const h=Math.min(6,Math.max(.4,c*.45)+this.minCloudAltitude+Math.random()*this.cloudAltitudeVariation),u=this.planetRadius+h,d=u*s,f=u*o,p=u*l;t.position.set(d,f,p),this._tmpNormal.set(s,o,l).normalize(),t.quaternion.setFromUnitVectors(this._upVec,this._tmpNormal);const m=5+Math.floor(Math.random()*4),y=[],v=this._makeSoftCloudMaterial();for(let A=0;A<m;A++){const P=1.2+Math.random()*1.7,U=new Li(P,18,12),M=new at(U,v);M.position.set((Math.random()-.5)*4.6,(Math.random()-.5)*.55,(Math.random()-.5)*4.6),M.scale.set(1.22,.34+Math.random()*.12,1.22),t.add(M),y.push(M)}const g=this.createCloudRainSystem();this.rainGroup.add(g.points);const b=["clear","clear","clear","cloudy","cloudy","rain"],S=b[Math.floor(Math.random()*b.length)],E=10+Math.random()*80+e*2;return{group:t,puffs:y,rainSystem:g,orbitSpeed:2e-4+Math.random()*4e-4,orbitAxis:new Q(Math.random()-.5,1,Math.random()-.5).normalize(),weatherState:S,weatherIntensity:S==="storm"?1:S==="rain"?.7:S==="cloudy"?.3:0,targetIntensity:S==="storm"?1:S==="rain"?.7:S==="cloudy"?.3:0,stateTimer:E,stateProgress:Math.random()*10,canStorm:Math.random()>.25,lightningCharge:Math.random()*.5,moisture:S==="storm"?.7+Math.random()*.3:S==="rain"?.5+Math.random()*.3:Math.random()*.5,isOverWater:!1}}isPositionOverWater(e,t,i){return this.getTerrainHeight?this.getTerrainHeight(e,t,i)<this.waterLevel:!1}createCloudRainSystem(){const t=new Gi,i=new Float32Array(150*3),n=[];for(let l=0;l<150;l++)i[l*3]=0,i[l*3+1]=-9999,i[l*3+2]=0,n.push({speed:.5+Math.random()*.4,progress:Math.random(),offsetX:(Math.random()-.5)*6,offsetZ:(Math.random()-.5)*6});t.setAttribute("position",new Si(i,3));const s=new cf({color:11193599,size:.3,transparent:!0,opacity:0,blending:nr,depthWrite:!1}),o=new hf(t,s);return o.visible=!1,o.frustumCulled=!1,{points:o,velocities:n,geometry:t}}createLightning(){this.lightningLight=new Ld(16777215,0,100),this.scene.add(this.lightningLight),this.lightningBolt=null,this.lightningBoltGroup=new en,this.scene.add(this.lightningBoltGroup),this.onLightningStrike=null}setLightningCallback(e){this.onLightningStrike=e}createLightningBolt(e){for(;this.lightningBoltGroup.children.length>0;){const m=this.lightningBoltGroup.children[0];this.lightningBoltGroup.remove(m),m.geometry&&m.geometry.dispose(),m.material&&m.material.dispose()}const t=e.group.position.clone(),i=t.clone().normalize(),n=this.planetRadius+.5,s=i.clone().multiplyScalar(n),o=8+Math.floor(Math.random()*5),l=[];new Q().lerpVectors(t,s,.5);for(let m=0;m<=o;m++){const y=m/o,v=new Q().lerpVectors(t,s,y);if(m>0&&m<o){const g=2*(1-Math.abs(y-.5)*2),b=new Q().crossVectors(i,new Q(1,0,0)).normalize(),S=new Q().crossVectors(i,b).normalize();v.add(b.multiplyScalar((Math.random()-.5)*g)),v.add(S.multiplyScalar((Math.random()-.5)*g))}l.push(v)}const c=new Gi().setFromPoints(l),h=new vd({color:11197951,linewidth:3,transparent:!0,opacity:1}),u=new lm(c,h);this.lightningBoltGroup.add(u);const d=new vd({color:16777215,linewidth:5,transparent:!0,opacity:.8}),f=new lm(c.clone(),d);this.lightningBoltGroup.add(f);const p=1+Math.floor(Math.random()*3);for(let m=0;m<p;m++){const y=2+Math.floor(Math.random()*(o-3)),v=l[y].clone(),g=new Q((Math.random()-.5)*2,(Math.random()-.5)*2,(Math.random()-.5)*2).normalize(),b=[v];let S=v.clone();const E=2+Math.floor(Math.random()*3);for(let U=0;U<E;U++){const M=.5+Math.random()*1;S=S.clone().add(g.clone().multiplyScalar(M)),S.add(new Q((Math.random()-.5)*.5,(Math.random()-.5)*.5,(Math.random()-.5)*.5)),b.push(S)}const _=new Gi().setFromPoints(b),A=new vd({color:8961023,linewidth:1,transparent:!0,opacity:.6}),P=new lm(_,A);this.lightningBoltGroup.add(P)}return s}update(e,t){const i=e/1e3;this.updateWind(i);let n=0,s=0;for(const l of this.clouds)this.updateCloudCell(l,i,t),l.weatherState!=="clear"&&n++,l.weatherState==="storm"&&s++;this.updateLightning(i);let o="clear";s>0?o="storm":n>5?o="rain":n>0&&(o="cloudy"),o!==this.lastWeatherSummary&&(this.lastWeatherSummary=o,this.onWeatherChange&&this.onWeatherChange(o))}updateWind(e){if(this.gustTimer+=e,this.gustTimer>3+Math.random()*5){this.gustTimer=0,this.windStrength=.15+Math.random()*.4;const t=(Math.random()-.5)*.5;this.windDirection.applyAxisAngle(new Q(0,1,0),t)}this.windStrength=Math.max(.1,this.windStrength-e*.05)}updateCloudCell(e,t,i){e.group.position.applyAxisAngle(e.orbitAxis,e.orbitSpeed*this.cloudMoveSpeed);const n=this.windDirection.clone().multiplyScalar(this.windStrength*.005);e.group.position.add(n);const s=e.group.position.clone(),o=s.length(),l=s.normalize();let c=0;this.getTerrainHeight&&(c=this.getTerrainHeight(l.x,l.y,l.z)),e.isOverWater=this.isPositionOverWater(l.x,l.y,l.z),e.isOverWater?(e.moisture=Math.min(1,e.moisture+t*.08),e.moisture>.6&&e.weatherState==="clear"&&(e.weatherState="cloudy",e.targetIntensity=.4,e.stateTimer=15+Math.random()*20)):(e.moisture>.7&&(e.weatherState==="cloudy"||e.weatherState==="clear")&&(e.weatherState="rain",e.targetIntensity=.8,e.stateTimer=10+Math.random()*15),(e.weatherState==="rain"||e.weatherState==="storm")&&(e.moisture=Math.max(0,e.moisture-t*.1),e.moisture<.2&&(e.weatherState="cloudy",e.targetIntensity=.2,e.stateTimer=5+Math.random()*10)),e.moisture<.3&&e.weatherState==="cloudy"&&(e.weatherState="clear",e.targetIntensity=0,e.stateTimer=20+Math.random()*30));const h=Math.min(6.2,Math.max(.4,c*.45)+this.minCloudAltitude+Math.sin(e.stateProgress*.1)*1.1),u=this.planetRadius+h;e.group.position.copy(l).multiplyScalar(o*.95+u*.05),e.group.quaternion.setFromUnitVectors(this._upVec,l),e.stateProgress+=t,e.stateTimer-=t,e.stateTimer<=0&&this.transitionCloudState(e),e.weatherIntensity+=(e.targetIntensity-e.weatherIntensity)*t*.5;const d=.72+e.moisture*.48;e.puffs.forEach(f=>{f.scale.set(d*1.22,d*.36,d*1.22)}),this.updateCloudAppearance(e,i),this.updateCloudRain(e,t),e.weatherState==="storm"&&e.canStorm&&(e.lightningCharge+=t*.25,e.lightningCharge>1&&Math.random()<.08&&(this.triggerLightning(e),e.lightningCharge=0)),e.weatherState==="rain"&&e.canStorm&&e.moisture>.7&&(e.lightningCharge+=t*.05,e.lightningCharge>1.5&&Math.random()<.03&&(this.triggerLightning(e),e.lightningCharge=0))}transitionCloudState(e){const t=e.weatherState;let i;if(t==="clear")e.moisture>.5?i="cloudy":i=Math.random()>.6?"cloudy":"clear";else if(t==="cloudy"){const n=Math.random();e.moisture>.6&&!e.isOverWater?i=n<.4&&e.canStorm?"storm":"rain":e.moisture<.3||n<.2?i="clear":n<.6?i=e.moisture>.5?"rain":"cloudy":e.canStorm&&e.moisture>.6?i="storm":i="cloudy"}else if(t==="rain"){const n=Math.random();e.moisture<.3||n<.2?i="cloudy":n<.5&&e.canStorm&&e.moisture>.5?i="storm":i="rain"}else t==="storm"&&(i=Math.random()>.6?"storm":Math.random()>.5?"rain":"cloudy");switch(e.weatherState=i,e.stateTimer=20+Math.random()*40,e.stateProgress=0,i){case"clear":e.targetIntensity=0;break;case"cloudy":e.targetIntensity=.3;break;case"rain":e.targetIntensity=.7;break;case"storm":e.targetIntensity=1;break}}updateCloudAppearance(e,t){const i=e.weatherIntensity,n=e.puffs[0]?.material;if(!n)return;const o=.42+(t?t.sunIntensity:.6)*.58,l=t?.phase||"day";let c,h,u;if(e.weatherState==="storm"){const f=.34+(1-i)*.3;c=o*f*.52,h=o*f*.56,u=o*f*.78}else if(e.weatherState==="rain"){const f=.54+(1-i)*.28;c=o*f*.74,h=o*f*.76,u=o*f*.86}else e.weatherState==="cloudy"?(c=o*.88,h=o*.9,u=o*.95):(c=o*.96,h=o*.98,u=o);l==="sunset"||l==="dawn"||l==="sunrise"?(c=Math.min(1,c*1.16),h=Math.min(1,h*.96),u=Math.min(1,u*.84)):l==="night"&&(c*=.72,h*=.82,u*=1.05),n.color.setRGB(c,h,u);const d=.42+i*.34;n.opacity=Math.max(0,Math.min(.92,d*this.cloudOpacityMultiplier)),this.cloudGroup.visible=!this.useGpuCloudDeck&&this.cloudOpacityMultiplier>.01}setCloudOpacity(e){if(Number.isFinite(e)){this.cloudOpacityMultiplier=Math.max(0,Math.min(1.6,e)),this.cloudGroup.visible=!this.useGpuCloudDeck&&this.cloudOpacityMultiplier>.01;for(const t of this.clouds){const i=t.puffs[0]?.material;if(i){const n=.42+t.weatherIntensity*.34;i.opacity=Math.max(0,Math.min(.92,n*this.cloudOpacityMultiplier))}}}}updateCloudRain(e,t){const i=e.rainSystem,n=e.weatherState==="rain"||e.weatherState==="storm";if(i.points.visible=n,!n){i.points.material.opacity=Math.max(0,i.points.material.opacity-t*2);return}const s=e.weatherState==="storm"?.9:.6;i.points.material.opacity+=(s-i.points.material.opacity)*t*2;const o=e.group.position.clone(),l=o.clone().normalize().negate(),c=new Q(0,1,0),h=new Q().crossVectors(l,c).normalize(),u=new Q().crossVectors(h,l).normalize(),d=i.geometry.attributes.position.array,f=12;for(let p=0;p<i.velocities.length;p++){const m=i.velocities[p];m.progress+=m.speed*t*.8,m.progress>1&&(m.progress=0,m.offsetX=(Math.random()-.5)*6,m.offsetZ=(Math.random()-.5)*6);const y=m.progress*f,v=o.x+h.x*m.offsetX+u.x*m.offsetZ+l.x*y,g=o.y+h.y*m.offsetX+u.y*m.offsetZ+l.y*y,b=o.z+h.z*m.offsetX+u.z*m.offsetZ+l.z*y;d[p*3]=v,d[p*3+1]=g,d[p*3+2]=b}i.geometry.attributes.position.needsUpdate=!0}triggerLightning(e){if(!this.lightningLight)return;this.activeLightningCloud=e,this.lightningTimer=.3;const t=this.createLightningBolt(e);this.lightningLight.position.copy(t),this.lightningLight.intensity=8,this.onLightningStrike&&t&&this.onLightningStrike({position:t,cloudPosition:e.group.position.clone(),intensity:e.weatherIntensity}),console.log("[Weather] Lightning strike at",t.x.toFixed(1),t.y.toFixed(1),t.z.toFixed(1))}updateLightning(e){if(this.lightningLight)if(this.lightningTimer>0){this.lightningTimer-=e,this.lightningLight.intensity=Math.random()>.3?4+Math.random()*4:0;const t=this.lightningTimer/.3;for(const i of this.lightningBoltGroup.children)i.material&&(i.material.opacity=t)}else for(this.lightningLight.intensity=0,this.activeLightningCloud=null;this.lightningBoltGroup.children.length>0;){const t=this.lightningBoltGroup.children[0];this.lightningBoltGroup.remove(t),t.geometry&&t.geometry.dispose(),t.material&&t.material.dispose()}}getWeatherAtPosition(e){let t=null,i=1/0,n=0,s=0;for(const o of this.clouds){const l=e.distanceTo(o.group.position),c=20;if(l<c){const h=1-l/c;n+=h,s+=o.weatherIntensity*h,l<i&&(i=l,t=o)}}return{nearestCloud:t,distance:i,intensity:n>0?s/n:0,isRaining:s>.5,windStrength:this.windStrength,windDirection:this.windDirection.clone()}}getWeatherInfo(){let e=0,t=0;for(const i of this.clouds)i.weatherIntensity>e&&(e=i.weatherIntensity),i.weatherState!=="clear"&&t++;return{intensity:e,activeCloudCount:t,windStrength:this.windStrength,windDirection:this.windDirection.clone(),isRaining:t>3,isStorming:this.clouds.some(i=>i.weatherState==="storm")}}setCloudWeather(e,t){if(e>=0&&e<this.clouds.length){const i=this.clouds[e];switch(i.weatherState=t,t){case"clear":i.targetIntensity=0;break;case"cloudy":i.targetIntensity=.3;break;case"rain":i.targetIntensity=.7;break;case"storm":i.targetIntensity=1;break}}}triggerStorm(){for(const e of this.clouds)e.canStorm&&(e.weatherState="storm",e.targetIntensity=1,e.stateTimer=30)}clearWeather(){for(const e of this.clouds)e.weatherState="clear",e.targetIntensity=0,e.stateTimer=60}dispose(){for(const e of this.clouds)e.rainSystem.points&&(e.rainSystem.geometry.dispose(),e.rainSystem.points.material.dispose());this.scene.remove(this.cloudGroup),this.scene.remove(this.rainGroup),this.lightningLight&&this.scene.remove(this.lightningLight)}}
+createClouds(){const e=25+Math.floor(Math.random()*6);for(let t=0;t<e;t++){const i=this.createCloudCell(t);this.clouds.push(i),this.cloudGroup.add(i.group)}}createCloudCell(e){const t=new en;t.userData.cloudIndex=e;const i=Math.random()*Math.PI*2,n=Math.acos(2*Math.random()-1),s=Math.sin(n)*Math.cos(i),o=Math.cos(n),l=Math.sin(n)*Math.sin(i);let c=0;this.getTerrainHeight&&(c=this.getTerrainHeight(s,o,l));const h=Math.min(6,Math.max(.4,c*.45)+this.minCloudAltitude+Math.random()*this.cloudAltitudeVariation),u=this.planetRadius+h,d=u*s,f=u*o,p=u*l;t.position.set(d,f,p),this._tmpNormal.set(s,o,l).normalize(),t.quaternion.setFromUnitVectors(this._upVec,this._tmpNormal);const m=5+Math.floor(Math.random()*4),y=[],v=this._makeSoftCloudMaterial();for(let A=0;A<m;A++){const P=1.2+Math.random()*1.7,U=new Li(P,18,12),M=new at(U,v);M.position.set((Math.random()-.5)*4.6,(Math.random()-.5)*.55,(Math.random()-.5)*4.6),M.scale.set(1.22,.34+Math.random()*.12,1.22),t.add(M),y.push(M)}const g=this.createCloudRainSystem();this.rainGroup.add(g.points);const b=["clear","clear","clear","cloudy","cloudy","rain"],S=b[Math.floor(Math.random()*b.length)],E=10+Math.random()*80+e*2;return{group:t,puffs:y,rainSystem:g,orbitSpeed:2e-4+Math.random()*4e-4,orbitAxis:new Q(Math.random()-.5,1,Math.random()-.5).normalize(),weatherState:S,weatherIntensity:S==="storm"?1:S==="rain"?.7:S==="cloudy"?.3:0,targetIntensity:S==="storm"?1:S==="rain"?.7:S==="cloudy"?.3:0,stateTimer:E,stateProgress:Math.random()*10,canStorm:Math.random()>.25,lightningCharge:Math.random()*.5,moisture:S==="storm"?.7+Math.random()*.3:S==="rain"?.5+Math.random()*.3:Math.random()*.5,isOverWater:!1}}isPositionOverWater(e,t,i){return this.getTerrainHeight?this.getTerrainHeight(e,t,i)<this.waterLevel:!1}createCloudRainSystem(){const t=new Gi,i=new Float32Array(150*3),n=[];for(let l=0;l<150;l++)i[l*3]=0,i[l*3+1]=-9999,i[l*3+2]=0,n.push({speed:.5+Math.random()*.4,progress:Math.random(),offsetX:(Math.random()-.5)*6,offsetZ:(Math.random()-.5)*6});t.setAttribute("position",new Si(i,3));const s=new cf({color:11193599,size:.3,transparent:!0,opacity:0,blending:nr,depthWrite:!1}),o=new hf(t,s);return o.visible=!1,o.frustumCulled=!1,{points:o,velocities:n,geometry:t}}createLightning(){this.lightningLight=new Ld(16777215,0,100),this.scene.add(this.lightningLight),this.lightningBolt=null,this.lightningBoltGroup=new en,this.scene.add(this.lightningBoltGroup),this.onLightningStrike=null}setLightningCallback(e){this.onLightningStrike=e}createLightningBolt(e){for(;this.lightningBoltGroup.children.length>0;){const m=this.lightningBoltGroup.children[0];this.lightningBoltGroup.remove(m),m.geometry&&m.geometry.dispose(),m.material&&m.material.dispose()}const t=e.group.position.clone(),i=t.clone().normalize(),n=this.getExactSurfaceRadius?this.getExactSurfaceRadius(i.x,i.y,i.z):this.planetRadius+(this.getTerrainHeight?Math.max(MIN_BASE_H,this.getTerrainHeight(i.x,i.y,i.z)):.5),s=i.clone().multiplyScalar(n),o=8+Math.floor(Math.random()*5),l=[];new Q().lerpVectors(t,s,.5);for(let m=0;m<=o;m++){const y=m/o,v=new Q().lerpVectors(t,s,y);if(m>0&&m<o){const g=2*(1-Math.abs(y-.5)*2),b=new Q().crossVectors(i,new Q(1,0,0)).normalize(),S=new Q().crossVectors(i,b).normalize();v.add(b.multiplyScalar((Math.random()-.5)*g)),v.add(S.multiplyScalar((Math.random()-.5)*g))}l.push(v)}const c=new Gi().setFromPoints(l),h=new vd({color:11197951,linewidth:3,transparent:!0,opacity:1}),u=new lm(c,h);this.lightningBoltGroup.add(u);const d=new vd({color:16777215,linewidth:5,transparent:!0,opacity:.8}),f=new lm(c.clone(),d);this.lightningBoltGroup.add(f);const p=1+Math.floor(Math.random()*3);for(let m=0;m<p;m++){const y=2+Math.floor(Math.random()*(o-3)),v=l[y].clone(),g=new Q((Math.random()-.5)*2,(Math.random()-.5)*2,(Math.random()-.5)*2).normalize(),b=[v];let S=v.clone();const E=2+Math.floor(Math.random()*3);for(let U=0;U<E;U++){const M=.5+Math.random()*1;S=S.clone().add(g.clone().multiplyScalar(M)),S.add(new Q((Math.random()-.5)*.5,(Math.random()-.5)*.5,(Math.random()-.5)*.5)),b.push(S)}const _=new Gi().setFromPoints(b),A=new vd({color:8961023,linewidth:1,transparent:!0,opacity:.6}),P=new lm(_,A);this.lightningBoltGroup.add(P)}return s}update(e,t){const i=e/1e3;this.updateWind(i);let n=0,s=0;for(const l of this.clouds)this.updateCloudCell(l,i,t),l.weatherState!=="clear"&&n++,l.weatherState==="storm"&&s++;this.updateLightning(i);let o="clear";s>0?o="storm":n>5?o="rain":n>0&&(o="cloudy"),o!==this.lastWeatherSummary&&(this.lastWeatherSummary=o,this.onWeatherChange&&this.onWeatherChange(o))}updateWind(e){if(this.gustTimer+=e,this.gustTimer>3+Math.random()*5){this.gustTimer=0,this.windStrength=.15+Math.random()*.4;const t=(Math.random()-.5)*.5;this.windDirection.applyAxisAngle(new Q(0,1,0),t)}this.windStrength=Math.max(.1,this.windStrength-e*.05)}updateCloudCell(e,t,i){e.group.position.applyAxisAngle(e.orbitAxis,e.orbitSpeed*this.cloudMoveSpeed);const n=this.windDirection.clone().multiplyScalar(this.windStrength*.005);e.group.position.add(n);const s=e.group.position.clone(),o=s.length(),l=s.normalize();let c=0;this.getTerrainHeight&&(c=this.getTerrainHeight(l.x,l.y,l.z)),e.isOverWater=this.isPositionOverWater(l.x,l.y,l.z),e.isOverWater?(e.moisture=Math.min(1,e.moisture+t*.08),e.moisture>.6&&e.weatherState==="clear"&&(e.weatherState="cloudy",e.targetIntensity=.4,e.stateTimer=15+Math.random()*20)):(e.moisture>.7&&(e.weatherState==="cloudy"||e.weatherState==="clear")&&(e.weatherState="rain",e.targetIntensity=.8,e.stateTimer=10+Math.random()*15),(e.weatherState==="rain"||e.weatherState==="storm")&&(e.moisture=Math.max(0,e.moisture-t*.1),e.moisture<.2&&(e.weatherState="cloudy",e.targetIntensity=.2,e.stateTimer=5+Math.random()*10)),e.moisture<.3&&e.weatherState==="cloudy"&&(e.weatherState="clear",e.targetIntensity=0,e.stateTimer=20+Math.random()*30));const h=Math.min(6.2,Math.max(.4,c*.45)+this.minCloudAltitude+Math.sin(e.stateProgress*.1)*1.1),u=this.planetRadius+h;e.group.position.copy(l).multiplyScalar(o*.95+u*.05),e.group.quaternion.setFromUnitVectors(this._upVec,l),e.stateProgress+=t,e.stateTimer-=t,e.stateTimer<=0&&this.transitionCloudState(e),e.weatherIntensity+=(e.targetIntensity-e.weatherIntensity)*t*.5;const d=.72+e.moisture*.48;e.puffs.forEach(f=>{f.scale.set(d*1.22,d*.36,d*1.22)}),this.updateCloudAppearance(e,i),this.updateCloudRain(e,t),e.weatherState==="storm"&&e.canStorm&&(e.lightningCharge+=t*.25,e.lightningCharge>1&&Math.random()<.08&&(this.triggerLightning(e),e.lightningCharge=0)),e.weatherState==="rain"&&e.canStorm&&e.moisture>.7&&(e.lightningCharge+=t*.05,e.lightningCharge>1.5&&Math.random()<.03&&(this.triggerLightning(e),e.lightningCharge=0))}transitionCloudState(e){const t=e.weatherState;let i;if(t==="clear")e.moisture>.5?i="cloudy":i=Math.random()>.6?"cloudy":"clear";else if(t==="cloudy"){const n=Math.random();e.moisture>.6&&!e.isOverWater?i=n<.4&&e.canStorm?"storm":"rain":e.moisture<.3||n<.2?i="clear":n<.6?i=e.moisture>.5?"rain":"cloudy":e.canStorm&&e.moisture>.6?i="storm":i="cloudy"}else if(t==="rain"){const n=Math.random();e.moisture<.3||n<.2?i="cloudy":n<.5&&e.canStorm&&e.moisture>.5?i="storm":i="rain"}else i=t==="storm"?(Math.random()>.6?"storm":Math.random()>.5?"rain":"cloudy"):"cloudy";switch(e.weatherState=i,e.stateTimer=20+Math.random()*40,e.stateProgress=0,i){case"clear":e.targetIntensity=0;break;case"cloudy":e.targetIntensity=.3;break;case"rain":e.targetIntensity=.7;break;case"storm":e.targetIntensity=1;break}}updateCloudAppearance(e,t){const i=e.weatherIntensity,n=e.puffs[0]?.material;if(!n)return;const o=.42+(t?t.sunIntensity:.6)*.58,l=t?.phase||"day";let c,h,u;if(e.weatherState==="storm"){const f=.34+(1-i)*.3;c=o*f*.52,h=o*f*.56,u=o*f*.78}else if(e.weatherState==="rain"){const f=.54+(1-i)*.28;c=o*f*.74,h=o*f*.76,u=o*f*.86}else e.weatherState==="cloudy"?(c=o*.88,h=o*.9,u=o*.95):(c=o*.96,h=o*.98,u=o);l==="sunset"||l==="dawn"||l==="sunrise"?(c=Math.min(1,c*1.16),h=Math.min(1,h*.96),u=Math.min(1,u*.84)):l==="night"&&(c*=.72,h*=.82,u*=1.05),n.color.setRGB(c,h,u);const d=.42+i*.34;n.opacity=Math.max(0,Math.min(.92,d*this.cloudOpacityMultiplier)),this.cloudGroup.visible=!this.useGpuCloudDeck&&this.cloudOpacityMultiplier>.01}setCloudOpacity(e){if(Number.isFinite(e)){this.cloudOpacityMultiplier=Math.max(0,Math.min(1.6,e)),this.cloudGroup.visible=!this.useGpuCloudDeck&&this.cloudOpacityMultiplier>.01;for(const t of this.clouds){const i=t.puffs[0]?.material;if(i){const n=.42+t.weatherIntensity*.34;i.opacity=Math.max(0,Math.min(.92,n*this.cloudOpacityMultiplier))}}}}updateCloudRain(e,t){const i=e.rainSystem,n=e.weatherState==="rain"||e.weatherState==="storm";if(i.points.visible=n,!n){i.points.material.opacity=Math.max(0,i.points.material.opacity-t*2);return}const s=e.weatherState==="storm"?.9:.6;i.points.material.opacity+=(s-i.points.material.opacity)*t*2;const o=e.group.position.clone(),l=o.clone().normalize().negate(),c=new Q(0,1,0),h=new Q().crossVectors(l,c).normalize(),u=new Q().crossVectors(h,l).normalize(),d=i.geometry.attributes.position.array,f=12;for(let p=0;p<i.velocities.length;p++){const m=i.velocities[p];m.progress+=m.speed*t*.8,m.progress>1&&(m.progress=0,m.offsetX=(Math.random()-.5)*6,m.offsetZ=(Math.random()-.5)*6);const y=m.progress*f,v=o.x+h.x*m.offsetX+u.x*m.offsetZ+l.x*y,g=o.y+h.y*m.offsetX+u.y*m.offsetZ+l.y*y,b=o.z+h.z*m.offsetX+u.z*m.offsetZ+l.z*y;d[p*3]=v,d[p*3+1]=g,d[p*3+2]=b}i.geometry.attributes.position.needsUpdate=!0}triggerLightning(e){if(!this.lightningLight)return;this.activeLightningCloud=e,this.lightningTimer=.3;const t=this.createLightningBolt(e);this.lightningLight.position.copy(t),this.lightningLight.intensity=8,this.onLightningStrike&&t&&this.onLightningStrike({position:t,cloudPosition:e.group.position.clone(),intensity:e.weatherIntensity}),console.log("[Weather] Lightning strike at",t.x.toFixed(1),t.y.toFixed(1),t.z.toFixed(1))}updateLightning(e){if(this.lightningLight)if(this.lightningTimer>0){this.lightningTimer-=e,this.lightningLight.intensity=Math.random()>.3?4+Math.random()*4:0;const t=this.lightningTimer/.3;for(const i of this.lightningBoltGroup.children)i.material&&(i.material.opacity=t)}else for(this.lightningLight.intensity=0,this.activeLightningCloud=null;this.lightningBoltGroup.children.length>0;){const t=this.lightningBoltGroup.children[0];this.lightningBoltGroup.remove(t),t.geometry&&t.geometry.dispose(),t.material&&t.material.dispose()}}getWeatherAtPosition(e){let t=null,i=1/0,n=0,s=0;for(const o of this.clouds){const l=e.distanceTo(o.group.position),c=20;if(l<c){const h=1-l/c;n+=h,s+=o.weatherIntensity*h,l<i&&(i=l,t=o)}}return{nearestCloud:t,distance:i,intensity:n>0?s/n:0,isRaining:s>.5,windStrength:this.windStrength,windDirection:this.windDirection.clone()}}getWeatherInfo(){let e=0,t=0;for(const i of this.clouds)i.weatherIntensity>e&&(e=i.weatherIntensity),i.weatherState!=="clear"&&t++;return{intensity:e,activeCloudCount:t,windStrength:this.windStrength,windDirection:this.windDirection.clone(),isRaining:t>3,isStorming:this.clouds.some(i=>i.weatherState==="storm")}}setCloudWeather(e,t){if(e>=0&&e<this.clouds.length){const i=this.clouds[e],n=t==="clear"||t==="cloudy"||t==="rain"||t==="storm"?t:"cloudy";switch(i.weatherState=n,n){case"clear":i.targetIntensity=0;break;case"cloudy":i.targetIntensity=.3;break;case"rain":i.targetIntensity=.7;break;case"storm":i.targetIntensity=1;break}}}triggerStorm(){for(const e of this.clouds)e.canStorm&&(e.weatherState="storm",e.targetIntensity=1,e.stateTimer=30)}clearWeather(){for(const e of this.clouds)e.weatherState="clear",e.targetIntensity=0,e.stateTimer=60}dispose(){for(const e of this.clouds)e.rainSystem.points&&(e.rainSystem.geometry.dispose(),e.rainSystem.points.material.dispose());this.scene.remove(this.cloudGroup),this.scene.remove(this.rainGroup),this.lightningLight&&this.scene.remove(this.lightningLight)}}
 
 function Wu(r){return r-Math.floor(r)}function Ea(r,e,t){return r<e?e:r>t?t:r}function $n(r,e,t){const i=Ea((t-r)/(e-r),0,1);return i*i*(3-2*i)}function gm(r,e,t){return r+(e-r)*t}function ga(r,e,t){let i=Wu(r*.1031),n=Wu(e*.103),s=Wu(t*.0973);const o=i*(n+33.33)+n*(s+33.33)+s*(i+33.33);return i+=o,n+=o,s+=o,Wu((i+n)*s)}function yO(r,e,t){const i=Math.floor(r),n=Math.floor(e),s=Math.floor(t),o=r-i,l=e-n,c=t-s,h=o*o*(3-2*o),u=l*l*(3-2*l),d=c*c*(3-2*c),f=ga(i,n,s),p=ga(i+1,n,s),m=ga(i,n+1,s),y=ga(i+1,n+1,s),v=ga(i,n,s+1),g=ga(i+1,n,s+1),b=ga(i,n+1,s+1),S=ga(i+1,n+1,s+1),E=f+(p-f)*h,_=m+(y-m)*h,A=v+(g-v)*h,P=b+(S-b)*h,U=E+(_-E)*u,M=A+(P-A)*u;return U+(M-U)*d}function Ns(r,e,t,i=4){let n=0,s=.52,o=1,l=0;for(let c=0;c<i;c++)n+=s*yO(r*o,e*o,t*o),l+=s,o*=2.04,s*=.5;return n/l}function vm(r,e,t,i=4){let n=0,s=.55,o=1,l=0,c=1;for(let h=0;h<i;h++){let u=1-Math.abs(yO(r*o,e*o,t*o)*2-1);u=u*u*c,c=Ea(u*1.8,.15,1),n+=u*s,l+=s,o*=2.12,s*=.5}return n/l}function ba(r,e,t,i){const n=i?.x??0,s=i?.y??0,o=i?.z??0,l=i?.freq??1,c=r*2.15*l+n,h=e*2.15*l+s,u=t*2.15*l+o,d=(Ns(c*1.1+4.1,h*1.1,u*1.1,3)-.5)*.72,f=(Ns(c*1.1,h*1.1+7.3,u*1.1,3)-.5)*.72,p=(Ns(c*1.1,h*1.1,u*1.1+11.7,3)-.5)*.72,m=c+d,y=h+f,v=u+p,g=Ns(m*.78,y*.78,v*.78,4),b=Ns(m*2.35+19.4,y*2.35-8.2,v*2.35+5.1,3);let S=(g-.502)*11.4+(b-.5)*2.15;const E=vm(m*1.05-3.7,y*1.05+6.4,v*1.05-2.1,4),_=vm(m*2.6+12,y*2.6-4.5,v*2.6+9,3),A=$n(-.25,1.35,S),P=Math.pow(E,1.65)*5*A+_*1.35*A*$n(.45,.85,E),U=(Ns(c*6.5,h*6.5,u*6.5,2)-.5)*.48,M=Math.abs(Math.asin(Ea(e,-1,1))),B=M/(Math.PI*.5),$=(Ns(m*1.2+23.1,y*1.2-14.3,v*1.2+8.6,3)-.5)*.34,W=Ns(m*1.35-17.2,y*1.35+9.4,v*1.35-12.8,4),C=Ea((W-.5)*2.45+.5,0,1),T=S+P+U,N=$n(.42,.72,1-B+$)*(1-$n(.24,.48,C)),k=Math.floor(T*1.35)/1.35,D=gm(T,gm(T,k+.18,.48),N*$n(.55,2.2,T)*(1-$n(3.4,4.8,T))),F=(Ns(m*1.7+31,y*1.7,v*1.7,2)-.5)*.65,ee=(Ns(m*1.7,y*1.7+27,v*1.7,2)-.5)*.65,oe=Math.abs(Ns((m+F)*1.45+3.2,(y+ee)*1.45,(v-F)*1.45,3)-.5),fe=Math.abs(Ns((m-ee)*1.9-9.1,(y+F)*1.9,(v+ee)*1.9,2)-.5),ue=Math.min(oe,fe*1.18),J=gm(.04,.02,$n(.3,3.2,D)),ye=$n(.16,.45,D)*(1-$n(2.6,3.9,D)),de=$n(.22,.48,C)*(1-$n(.76,.92,B)),Fe=(1-$n(J*.35,J,ue))*ye*de,Ne=D-Fe*.24,lt=Ea(1-Math.pow(B,1.15)*1.04+$-Math.max(0,Ne-.3)*.068,0,1),Ot=(1-$n(.2,2.2,Math.abs(Ne-.3)))*.1,ot=Ea(C+Fe*.42+Ot-Math.max(0,Ne-2.8)*.06,0,1),wt=vm(m*2.1+41,y*2.1-19,v*2.1+13,3),ce=$n(.72,.9,wt)*$n(1.3,3.1,Ne),Dt=$n(-1.15,-.18,Ne)*(1-$n(-.08,.28,Ne))*$n(.46,.72,lt);return{height:Ne,temperature:lt,moisture:ot,river:Fe,volcanic:ce,coral:Dt,absLat:M,latNorm:B}}function bO(r,e=.3,t=0,i=0,n=0){const s=r.height-e,o=Ea(r.temperature+t-n*.18,0,1),l=Ea(r.moisture+i,0,1);return s<=.02?o<.16&&r.latNorm>.64?"glacier":s>-1.05&&o>.48?"coral":"ocean":r.volcanic>.42&&s>1.4?"volcanic":o<.16||s>4.2-n*.9?"glacier":o<.28||s>3.15?"tundra":o<.46?l>.38?"boreal":"tundra":o<.68?l<.32?"desert":l<.5?"savannah":"temperate":l<.34?"desert":l<.54?"savannah":"rainforest"}
 
@@ -177,6 +183,9 @@ class f5 {
       (this._carpetLastRelief = -1),
       (this._carpetLastWater = -1),
       (this._carpetLastDensity = -1),
+      (this._carpetLastVoxelStrength = -1),
+      (this._carpetSliceBudgetMs = 1.8),
+      (this._lastLandmarkVoxelStrength = -1),
       (this._carpetQBase = new bs()),
       (this._carpetQSpin = new bs()),
       (this._carpetMat4 = new Ci()),
@@ -194,6 +203,9 @@ class f5 {
       (this._dynamicObstacles = new Map()),
       (this._noiseOffsets = null),
       (this._surfaceHeightFn = null),
+      (this._exactSurfaceRFn = null),
+      (this._instanceMeta = {}),
+      (this._landmarkColliderSpecs = []),
       (this.uniforms = {
         uTime: { value: 0 },
         uRelief: { value: 1.15 },
@@ -212,6 +224,9 @@ class f5 {
         uClashColor: { value: new dt(0x24f2da) },
         uClashAccent: { value: new dt(0x9a6bff) },
         uClashMix: { value: 0 },
+        uCpuExactSeated: { value: 1.0 },
+        uVoxelStrength: { value: 1.0 },
+        uFastPath: { value: 0 },
       }),
       (this.meshes = {}),
       (this.maxCounts = {}),
@@ -231,11 +246,12 @@ class f5 {
       (this._obsCellStamp = new Uint32Array(6 * 24 * 24)),
       (this._obsQueryStamp = 1));
   }
-  rebuild(e, t, i = this.detailLevel, exactBaseHFn = null) {
+  rebuild(e, t, i = this.detailLevel, exactBaseHFn = null, exactSurfaceRFn = null) {
     (this.clear(),
       (this.detailLevel = QS[i] ? i : "high"),
       (this._noiseOffsets = t),
-      (this._exactBaseHFn = exactBaseHFn));
+      (this._exactBaseHFn = exactBaseHFn),
+      (this._exactSurfaceRFn = exactSurfaceRFn || null));
     const n = QS[this.detailLevel],
       s = i5((e ^ 2654435769) >>> 0),
       o = {
@@ -456,6 +472,54 @@ class f5 {
       this.anchors[v] ||
         (this.anchors[v] = { dir: m.clone(), lat: 0.2, lon: 0.4, height: 1 });
     this.forestCover = f > 0 ? Ta(p / f, 0, 1) : 0.35;
+    // Create biome landmarks FIRST so vantageDir -> landmark.dir corridors are known before flora culling
+    this._createBiomeLandmarks(t);
+    const _cullAnchors = [];
+    for (const a of Object.values(this.anchors)) {
+      if (a?.dir) _cullAnchors.push(a.dir);
+    }
+    const _cullCorridors = [];
+    for (const lm of Object.values(this.landmarkInfo)) {
+      if (lm?.vantageDir && lm?.dir) {
+        _cullCorridors.push({
+          ax: lm.vantageDir.x, ay: lm.vantageDir.y, az: lm.vantageDir.z,
+          bx: lm.dir.x, by: lm.dir.y, bz: lm.dir.z,
+        });
+      }
+    }
+    const _R2 = this.planetRadius * this.planetRadius;
+    const _anchorClear2 = 2.4 * 2.4;
+    const _corridorClear2 = 1.4 * 1.4;
+    const _isSpawnObstructed = (it) => {
+      const px = it.nx, py = it.ny, pz = it.nz;
+      for (let ai = 0; ai < _cullAnchors.length; ai++) {
+        const ad = _cullAnchors[ai];
+        const dx = px - ad.x, dy = py - ad.y, dz = pz - ad.z;
+        if ((dx * dx + dy * dy + dz * dz) * _R2 < _anchorClear2) return !0;
+      }
+      for (let ci = 0; ci < _cullCorridors.length; ci++) {
+        const c = _cullCorridors[ci];
+        const abx = c.bx - c.ax, aby = c.by - c.ay, abz = c.bz - c.az;
+        const abLen2 = abx * abx + aby * aby + abz * abz;
+        if (abLen2 < 1e-10) continue;
+        const apx = px - c.ax, apy = py - c.ay, apz = pz - c.az;
+        const tProj = Math.max(0, Math.min(1, (apx * abx + apy * aby + apz * abz) / abLen2));
+        const cx = c.ax + abx * tProj - px;
+        const cy = c.ay + aby * tProj - py;
+        const cz = c.az + abz * tProj - pz;
+        if ((cx * cx + cy * cy + cz * cz) * _R2 < _corridorClear2) return !0;
+      }
+      return !1;
+    };
+    for (const kKind of ["rainforest", "temperate", "boreal", "palm", "desert", "coral", "biolum", "iceberg"]) {
+      const arr = o[kKind];
+      if (!arr || !arr.length) continue;
+      const kept = [];
+      for (let ki = 0; ki < arr.length; ki++) {
+        if (!_isSpawnObstructed(arr[ki])) kept.push(arr[ki]);
+      }
+      o[kKind] = kept;
+    }
     const y = (v, g) => {
       for (let b = v.length - 1; b > 0; b--) {
         const S = Math.floor(s() * (b + 1)),
@@ -524,7 +588,6 @@ class f5 {
       this._createOceanMantas(Math.round(54 * n), t, s),
       this._createFireflies(l),
       this._buildObstacleSpatialHash(o),
-      this._createBiomeLandmarks(t),
       this._initGroundCarpet(this.detailLevel),
       this.setBiodiversity(this.biodiversity));
   }
@@ -570,20 +633,38 @@ class f5 {
       _ = new Q(),
       A = new Q(),
       P = new Ci();
-    const sinkOff = isDesert ? 0.22 : l ? 0.14 : 0.11;
+    const sinkOff = s ? 0.12 : isDesert ? 0.08 : l ? 0.08 : 0.05;
+    const waterR = this.planetRadius + (this.uniforms.uWaterHeight?.value ?? 0.3);
+    const curRelief = Math.max(0.05, this.uniforms.uRelief?.value ?? 1.15);
+    const metaDirs = new Float32Array(d * 3);
+    const metaScales = new Float32Array(d * 3);
+    const metaRotYs = new Float32Array(d);
+    const metaSeatedR = new Float32Array(d);
     for (let U = 0; U < d; U++) {
       const M = t[U];
       E.set(M.nx, M.ny, M.nz).normalize();
-      if (!s && this._exactBaseHFn) {
-        M.baseH = this._exactBaseHFn(E.x, E.y, E.z);
+      let B;
+      if (s) {
+        B = waterR - sinkOff;
+      } else if (this._exactSurfaceRFn) {
+        const sr = this._exactSurfaceRFn(E.x, E.y, E.z);
+        B = sr - sinkOff;
+        M.baseH = (sr - this.planetRadius) / curRelief;
+      } else {
+        if (this._exactBaseHFn) {
+          M.baseH = this._exactBaseHFn(E.x, E.y, E.z);
+        }
+        B = this.planetRadius + M.baseH * curRelief - sinkOff;
       }
-      const B = this.planetRadius + (s ? 0.3 : M.baseH - sinkOff);
+      M.seatedR = B;
+      const rotY = n() * Math.PI * 2;
       (A.copy(E).multiplyScalar(B),
         b.setFromUnitVectors(this._up, E),
-        S.setFromAxisAngle(this._up, n() * Math.PI * 2),
+        S.setFromAxisAngle(this._up, rotY),
         b.multiply(S));
-      const $ = M.scale;
-      (_.set($, $ * (0.88 + n() * 0.28), $),
+      const $ = M.scale,
+        sy = $ * (0.88 + n() * 0.28);
+      (_.set($, sy, $),
         P.compose(A, b, _),
         v.setMatrixAt(U, P));
       const W = 0.86 + n() * 0.28;
@@ -593,8 +674,26 @@ class f5 {
         (p[U * 3] = E.x),
         (p[U * 3 + 1] = E.y),
         (p[U * 3 + 2] = E.z),
-        (m[U] = M.phase));
+        (m[U] = M.phase),
+        (metaDirs[U * 3] = E.x),
+        (metaDirs[U * 3 + 1] = E.y),
+        (metaDirs[U * 3 + 2] = E.z),
+        (metaScales[U * 3] = $),
+        (metaScales[U * 3 + 1] = sy),
+        (metaScales[U * 3 + 2] = $),
+        (metaRotYs[U] = rotY),
+        (metaSeatedR[U] = B));
     }
+    this._instanceMeta[i] = {
+      count: d,
+      dirs: metaDirs,
+      scales: metaScales,
+      rotYs: metaRotYs,
+      seatedR: metaSeatedR,
+      sinkOff,
+      isIceberg: s,
+      obsEntries: null,
+    };
     return (
       e.setAttribute("aBaseH", new fo(f, 1)),
       e.setAttribute("aSurfDir", new fo(p, 3)),
@@ -606,6 +705,63 @@ class f5 {
       this.disposables.push(e, y),
       v
     );
+  }
+  reSeatInstances(exactSurfaceRFn, waterH) {
+    if (typeof exactSurfaceRFn === "function") {
+      this._exactSurfaceRFn = exactSurfaceRFn;
+      this._surfaceHeightFn = exactSurfaceRFn;
+    }
+    const surfFn = this._exactSurfaceRFn || this._surfaceHeightFn;
+    const effWaterH = Number.isFinite(waterH)
+      ? waterH
+      : (this.uniforms.uWaterHeight?.value ?? 0.3);
+    if (this.uniforms.uWaterHeight) this.uniforms.uWaterHeight.value = effWaterH;
+    if (this.uniforms.uCpuExactSeated) this.uniforms.uCpuExactSeated.value = 1.0;
+    const waterR = this.planetRadius + effWaterH;
+    const up = this._up;
+    const dir = this._tmpVec;
+    const pos = this._tmpPos;
+    const sc = this._tmpLook;
+    const qBase = this._carpetQBase;
+    const qSpin = this._carpetQSpin;
+    const mat4 = this._carpetMat4;
+    if (this._instanceMeta) {
+      for (const [kind, meta] of Object.entries(this._instanceMeta)) {
+        const mesh = this.meshes[kind];
+        if (!mesh || !meta) continue;
+        const { count, dirs, scales, rotYs, seatedR, sinkOff, isIceberg, obsEntries } = meta;
+        for (let u = 0; u < count; u++) {
+          const u3 = u * 3;
+          const ex = dirs[u3], ey = dirs[u3 + 1], ez = dirs[u3 + 2];
+          const r = isIceberg
+            ? (waterR - sinkOff)
+            : (surfFn ? surfFn(ex, ey, ez) - sinkOff : seatedR[u]);
+          seatedR[u] = r;
+          if (obsEntries && obsEntries[u]) obsEntries[u].seatedR = r;
+          dir.set(ex, ey, ez);
+          pos.set(ex * r, ey * r, ez * r);
+          qBase.setFromUnitVectors(up, dir);
+          qSpin.setFromAxisAngle(up, rotYs[u]);
+          qBase.multiply(qSpin);
+          sc.set(scales[u3], scales[u3 + 1], scales[u3 + 2]);
+          mat4.compose(pos, qBase, sc);
+          mesh.setMatrixAt(u, mat4);
+        }
+        mesh.instanceMatrix.needsUpdate = !0;
+      }
+    }
+    if (this.landmarkInfo && surfFn) {
+      this._lastLandmarkRelief = this.uniforms.uRelief?.value ?? 1.15;
+      this._lastLandmarkVoxelStrength = this.uniforms.uVoxelStrength?.value ?? 1.0;
+      for (const info of Object.values(this.landmarkInfo)) {
+        if (!info?.node || !info?.dir) continue;
+        const baseR = surfFn(info.dir.x, info.dir.y, info.dir.z) - 0.04;
+        info.node.position.copy(info.dir).multiplyScalar(baseR);
+        if (info.collider) info.collider.seatedR = baseR;
+      }
+    }
+    this._carpetLastRelief = -1;
+    this._carpetLastVoxelStrength = -1;
   }
   _createBirdFlocks(e, t) {
     if (e <= 0) return;
@@ -769,6 +925,9 @@ class f5 {
     ((this.uniforms.uTime.value = e),
       t &&
         (t.relief !== void 0 && (this.uniforms.uRelief.value = t.relief),
+        t.voxelStrength !== void 0 &&
+          this.uniforms.uVoxelStrength &&
+          (this.uniforms.uVoxelStrength.value = t.voxelStrength),
         t.waterHeight !== void 0 &&
           (this.uniforms.uWaterHeight.value = t.waterHeight),
         t.sunDir && this.uniforms.uSunDir.value.copy(t.sunDir).normalize(),
@@ -788,6 +947,7 @@ class f5 {
       this.fireflyPoints &&
         (this.fireflyPoints.visible =
           this.biodiversity > 0.02 && this.uniforms.uBiolum.value > 0.02));
+    const surfFn = t?.surfaceHeightFn || this._surfaceHeightFn || this._exactSurfaceRFn;
     if (this._landmarkGlowMats && this._landmarkGlowMats.length) {
       const pulse = 0.72 + 0.28 * Math.sin(e * 2.1);
       const biolum = Math.max(0.25, this.uniforms.uBiolum.value);
@@ -800,17 +960,26 @@ class f5 {
         }
       }
       const curRel = this.uniforms.uRelief.value;
-      if (Math.abs(curRel - (this._lastLandmarkRelief ?? -1)) > 0.002 && this.landmarkInfo) {
+      const curVox = this.uniforms.uVoxelStrength?.value ?? 1.0;
+      if (
+        (Math.abs(curRel - (this._lastLandmarkRelief ?? -1)) > 0.002 ||
+          Math.abs(curVox - (this._lastLandmarkVoxelStrength ?? -1)) > 0.002) &&
+        this.landmarkInfo
+      ) {
         this._lastLandmarkRelief = curRel;
+        this._lastLandmarkVoxelStrength = curVox;
         for (const info of Object.values(this.landmarkInfo)) {
           if (!info?.node || !info?.dir) continue;
-          const baseR = this.planetRadius + info.baseH * curRel - 0.04;
+          const baseR = surfFn
+            ? surfFn(info.dir.x, info.dir.y, info.dir.z) - 0.04
+            : this.planetRadius + info.baseH * curRel - 0.04;
           info.node.position.copy(info.dir).multiplyScalar(baseR);
+          if (info.collider) info.collider.seatedR = baseR;
         }
       }
     }
     if (t && t.playerLocalPos && Number.isFinite(t.altitude)) {
-      this.updateGroundCarpet(t.playerLocalPos, t.altitude, t.surfaceHeightFn || this._surfaceHeightFn);
+      this.updateGroundCarpet(t.playerLocalPos, t.altitude, surfFn);
     }
     const i = this.meshes.birds;
     if (i && i.visible && this.birdAgents.length > 0) {
@@ -839,16 +1008,25 @@ class f5 {
         h.copy(m.center)
           .addScaledVector(l, b)
           .addScaledVector(c, S)
-          .normalize()
-          .multiplyScalar(g);
+          .normalize();
+        let birdR = g;
+        if (surfFn) {
+          const gr = surfFn(h.x, h.y, h.z);
+          if (birdR < gr + 3.0) birdR = gr + 3.0;
+        }
+        h.multiplyScalar(birdR);
         const E = Math.cos(y + 0.08) * v,
           _ = Math.sin(y + 0.08) * v;
-        (u
-          .copy(m.center)
+        u.copy(m.center)
           .addScaledVector(l, E)
           .addScaledVector(c, _)
-          .normalize()
-          .multiplyScalar(g),
+          .normalize();
+        let lookR = birdR;
+        if (surfFn) {
+          const grLook = surfFn(u.x, u.y, u.z);
+          if (lookR < grLook + 3.0) lookR = grLook + 3.0;
+        }
+        (u.multiplyScalar(lookR),
           s.position.copy(h),
           s.up.copy(h).normalize(),
           s.lookAt(u),
@@ -866,36 +1044,56 @@ class f5 {
         c = this._tmpBi,
         h = this._tmpPos,
         u = this._tmpLook,
-        d = this.planetRadius + (this.uniforms.uWaterHeight.value - 0.14),
+        waterR = this.planetRadius + this.uniforms.uWaterHeight.value,
+        d = waterR - 0.16,
         f = n.count;
       for (let p = 0; p < f; p++) {
         const m = this.mantaAgents[p],
           y = m.shoal,
-          v = e * y.speed + y.basePhase - m.lag,
-          g = y.orbitRad + m.radialJitter;
+          v = e * y.speed + y.basePhase - m.lag;
+        let g = y.orbitRad + m.radialJitter;
         (l
           .crossVectors(
             y.center,
             Math.abs(y.center.y) < 0.9 ? o : this._tmpVec.set(1, 0, 0),
           )
           .normalize(),
-          c.crossVectors(y.center, l).normalize(),
-          h
-            .copy(y.center)
-            .addScaledVector(l, Math.cos(v) * g)
-            .addScaledVector(c, Math.sin(v) * g)
-            .normalize()
-            .multiplyScalar(d),
+          c.crossVectors(y.center, l).normalize());
+        h.copy(y.center)
+          .addScaledVector(l, Math.cos(v) * g)
+          .addScaledVector(c, Math.sin(v) * g)
+          .normalize();
+        let mantaR = d;
+        let scManta = m.scale;
+        if (surfFn) {
+          let gr = surfFn(h.x, h.y, h.z);
+          if (gr > waterR - 0.28) {
+            // Pull orbit inward toward deep ocean center to avoid hills & shallow reefs
+            g *= 0.45;
+            h.copy(y.center)
+              .addScaledVector(l, Math.cos(v) * g)
+              .addScaledVector(c, Math.sin(v) * g)
+              .normalize();
+            gr = surfFn(h.x, h.y, h.z);
+          }
+          if (gr > waterR - 0.22) {
+            // Hide manta if water dropped and shoal is now dry land/hill
+            scManta = 0;
+          } else {
+            mantaR = Math.min(waterR - 0.14, Math.max(d, gr + 0.16));
+          }
+        }
+        (h.multiplyScalar(mantaR),
           u
             .copy(y.center)
             .addScaledVector(l, Math.cos(v + 0.09) * g)
             .addScaledVector(c, Math.sin(v + 0.09) * g)
             .normalize()
-            .multiplyScalar(d),
+            .multiplyScalar(mantaR),
           s.position.copy(h),
           s.up.copy(h).normalize(),
           s.lookAt(u),
-          s.scale.setScalar(m.scale),
+          s.scale.setScalar(scManta),
           s.updateMatrix(),
           n.setMatrixAt(p, s.matrix));
       }
@@ -979,7 +1177,8 @@ class f5 {
       },
     ];
 
-    const addCollider = (dir, baseH, r, maxY, label) => {
+    this._landmarkColliderSpecs = [];
+    const addCollider = (dir, baseH, r, maxY, label, seatedR) => {
       const entry = {
         kind: "landmark",
         name: label,
@@ -988,59 +1187,79 @@ class f5 {
         ny: dir.y,
         nz: dir.z,
         baseH,
+        seatedR,
         scale: 1,
         radius: r,
         maxY,
         isIceberg: !1,
         alwaysSolid: !0,
       };
+      this._landmarkColliderSpecs.push(entry);
       this.obstacleList.push(entry);
       if (this._obsGrid) {
         const cell = this._cubeCellForDir(dir.x, dir.y, dir.z);
         if (!this._obsGrid[cell]) this._obsGrid[cell] = [];
         this._obsGrid[cell].push(entry);
       }
+      return entry;
     };
 
     const up = this._up;
-    this._lastLandmarkRelief = this.uniforms.uRelief.value;
+    const curRelief = Math.max(0.05, this.uniforms.uRelief?.value ?? 1.15);
+    const waterR = this.planetRadius + (this.uniforms.uWaterHeight?.value ?? 0.3);
+    const sampleR = (dx, dy, dz) =>
+      this._exactSurfaceRFn
+        ? this._exactSurfaceRFn(dx, dy, dz)
+        : this.planetRadius +
+          (this._exactBaseHFn
+            ? this._exactBaseHFn(dx, dy, dz)
+            : ba(dx, dy, dz, noiseOffsets).height) *
+            curRelief;
+    this._lastLandmarkRelief = curRelief;
+    this._lastLandmarkVoxelStrength = this.uniforms.uVoxelStrength?.value ?? 1.0;
     for (const sp of specs) {
       const anchor = this.anchors[sp.biome];
       if (!anchor || !anchor.dir) continue;
       const vantageDir = anchor.dir.clone().normalize();
-      const vH = this._exactBaseHFn
-        ? this._exactBaseHFn(vantageDir.x, vantageDir.y, vantageDir.z)
-        : ba(vantageDir.x, vantageDir.y, vantageDir.z, noiseOffsets).height;
+      const vR = sampleR(vantageDir.x, vantageDir.y, vantageDir.z);
+      const vH = (vR - this.planetRadius) / curRelief;
 
-      // Pick the flattest dry-land tangent 4.4m ahead of anchor so player at anchor NEVER spawns inside the monument!
+      // Pick the flattest dry-land tangent 4.4m ahead with unobstructed level/downhill sightline!
       const refAxis = Math.abs(vantageDir.y) < 0.9 ? new Q(0, 1, 0) : new Q(1, 0, 0);
       const tanA = new Q().crossVectors(vantageDir, refAxis).normalize();
       const tanB = new Q().crossVectors(vantageDir, tanA).normalize();
       const arcRad = 4.4 / this.planetRadius;
       let dir = vantageDir.clone().addScaledVector(tanA, arcRad).normalize();
+      let bestR = vR;
       let relH = vH;
       let bestScore = -1e9;
-      for (let ti = 0; ti < 8; ti++) {
-        const ang = (ti / 8) * Math.PI * 2;
+      for (let ti = 0; ti < 12; ti++) {
+        const ang = (ti / 12) * Math.PI * 2;
         const cand = vantageDir
           .clone()
           .addScaledVector(tanA, Math.cos(ang) * arcRad)
           .addScaledVector(tanB, Math.sin(ang) * arcRad)
           .normalize();
-        const ch = this._exactBaseHFn
-          ? this._exactBaseHFn(cand.x, cand.y, cand.z)
-          : ba(cand.x, cand.y, cand.z, noiseOffsets).height;
-        const minH = sp.biome === "coral" ? -0.35 : 0.25;
-        const dryBonus = ch >= minH ? 2.0 : -5.0;
-        const flatScore = dryBonus - Math.abs(ch - vH) * 2.5;
+        const cR = sampleR(cand.x, cand.y, cand.z);
+        const mid1 = vantageDir.clone().lerp(cand, 0.35).normalize();
+        const mid2 = vantageDir.clone().lerp(cand, 0.65).normalize();
+        const m1R = sampleR(mid1.x, mid1.y, mid1.z);
+        const m2R = sampleR(mid2.x, mid2.y, mid2.z);
+        const ch = (cR - this.planetRadius) / curRelief;
+        const minR = sp.biome === "coral" ? waterR - 0.55 : waterR + 0.08;
+        const dryBonus = cR >= minR ? 2.5 : -6.0;
+        const uphillBump = Math.max(0, m1R - (vR + 0.14)) * 9.0 + Math.max(0, m2R - (vR + 0.24)) * 5.0;
+        const uphillEnd = Math.max(0, cR - vR) * 1.4;
+        const flatScore = dryBonus - Math.abs(cR - vR) * 2.2 - uphillBump - uphillEnd;
         if (flatScore > bestScore) {
           bestScore = flatScore;
           dir = cand;
+          bestR = cR;
           relH = ch;
         }
       }
       const lookDir = dir.clone().sub(vantageDir).normalize();
-      const baseR = this.planetRadius + relH * this.uniforms.uRelief.value - 0.04;
+      const baseR = bestR - 0.04;
 
       const node = new en();
       node.name = `Landmark_${sp.biome}`;
@@ -1153,6 +1372,7 @@ class f5 {
         baseY: floatBaseY,
       });
 
+      const collider = addCollider(dir, relH, sp.radius, sp.height, sp.name, baseR);
       this.landmarkInfo[sp.biome] = {
         biome: sp.biome,
         name: sp.name,
@@ -1164,8 +1384,8 @@ class f5 {
         height: sp.height,
         glowColor: sp.glowCol,
         node,
+        collider,
       };
-      addCollider(dir, relH, sp.radius, sp.height, sp.name);
     }
 
     this.root.add(grp);
@@ -1271,11 +1491,13 @@ class f5 {
     );
     const relief = this.uniforms.uRelief.value;
     const waterH = this.uniforms.uWaterHeight.value;
+    const voxelStr = this.uniforms.uVoxelStrength?.value ?? 1.0;
     const moved = playerLocalPos.distanceTo(this._carpetCenter);
     const paramChanged =
       Math.abs(relief - this._carpetLastRelief) >= 0.005 ||
       Math.abs(waterH - this._carpetLastWater) >= 0.005 ||
-      Math.abs(dens - this._carpetLastDensity) >= 0.02;
+      Math.abs(dens - this._carpetLastDensity) >= 0.02 ||
+      Math.abs(voxelStr - (this._carpetLastVoxelStrength ?? -1)) >= 0.005;
     const needInitial = mesh.count === 0;
     const needStart =
       needInitial ||
@@ -1294,6 +1516,7 @@ class f5 {
       this._carpetLastRelief = relief;
       this._carpetLastWater = waterH;
       this._carpetLastDensity = dens;
+      this._carpetLastVoxelStrength = voxelStr;
 
       const px = playerLocalPos.x, py = playerLocalPos.y, pz = playerLocalPos.z;
       const pl = Math.hypot(px, py, pz) || this.planetRadius;
@@ -1346,8 +1569,8 @@ class f5 {
     if (!job) return;
 
     const tStart = performance.now();
-    // Keep walking rebuild slices strictly under 1.8ms per frame to guarantee zero micro-stutter!
-    const budgetMs = job.syncNow ? 9999 : 1.8;
+    // Honor dynamic _carpetSliceBudgetMs (1.1ms smooth / 1.8ms quality) to prevent micro-stutter
+    const budgetMs = job.syncNow ? 9999 : (this._carpetSliceBudgetMs || 1.8);
     const stageMat = this._carpetStageMat;
     const stageCol = this._carpetStageCol;
     const stageMeta = this._carpetStageMeta;
@@ -1475,7 +1698,7 @@ class f5 {
           glow = 0.4;
         }
 
-        dummyPos.copy(dir).multiplyScalar(groundR - 0.018);
+        dummyPos.copy(dir).multiplyScalar(groundR - 0.015);
         qBase.setFromUnitVectors(up, dir);
         qSpin.setFromAxisAngle(up, h0 * Math.PI * 2);
         qBase.multiply(qSpin);
@@ -1618,7 +1841,7 @@ class f5 {
       desert: { r: 0.44, maxY: 0.78, isIceberg: !1 },
       iceberg: { r: 0.56, maxY: 0.72, isIceberg: !0 },
       coral: { r: 0.36, maxY: 0.46, isIceberg: !1 },
-      biolum: { r: 0.085, maxY: 0.36, isIceberg: !1 },
+      biolum: { r: 0.34, maxY: 0.92, isIceberg: !1 },
     };
     const grid = new Array(6 * 24 * 24);
     const list = [];
@@ -1626,6 +1849,7 @@ class f5 {
       const arr = groups[kind];
       if (!arr || !arr.length) continue;
       const spec = SPECS[kind];
+      const obsForKind = new Array(arr.length);
       for (let i = 0; i < arr.length; i++) {
         const it = arr[i];
         const entry = {
@@ -1635,13 +1859,31 @@ class f5 {
           ny: it.ny,
           nz: it.nz,
           baseH: it.baseH,
+          seatedR: it.seatedR,
           scale: it.scale,
           radius: spec.r * it.scale,
           maxY: spec.maxY * it.scale,
           isIceberg: spec.isIceberg,
         };
+        obsForKind[i] = entry;
         list.push(entry);
         const cell = this._cubeCellForDir(it.nx, it.ny, it.nz);
+        let bucket = grid[cell];
+        if (!bucket) {
+          bucket = [];
+          grid[cell] = bucket;
+        }
+        bucket.push(entry);
+      }
+      if (this._instanceMeta?.[kind]) {
+        this._instanceMeta[kind].obsEntries = obsForKind;
+      }
+    }
+    if (this._landmarkColliderSpecs && this._landmarkColliderSpecs.length) {
+      for (let li = 0; li < this._landmarkColliderSpecs.length; li++) {
+        const entry = this._landmarkColliderSpecs[li];
+        list.push(entry);
+        const cell = this._cubeCellForDir(entry.nx, entry.ny, entry.nz);
         let bucket = grid[cell];
         if (!bucket) {
           bucket = [];
@@ -1738,6 +1980,8 @@ class f5 {
       (this.maxCounts = {}),
       (this.obstacleList = []),
       (this._obsGrid = null),
+      (this._instanceMeta = {}),
+      (this._landmarkColliderSpecs = []),
       (this.landmarkInfo = {}),
       (this.landmarkGroup = null),
       (this._landmarkGlowMats = []),
@@ -10437,6 +10681,7 @@ class p5 {
         uBiolum: this.terrainUniforms.uBiolum,
         uEclipse: this.terrainUniforms.uEclipse,
         uRainWetness: this.terrainUniforms.uRainWetness,
+        uFastPath: this.terrainUniforms.uFastPath,
       }),
       (this.overlayUniforms = {
         uMap: { value: null },
@@ -10456,6 +10701,8 @@ class p5 {
         uTime: this.terrainUniforms.uTime,
         uEruption: { value: 0 },
       }),
+      (this.planetRadius = qi),
+      (this._lastSeatedWaterH = 0.3),
       (this.planetSpinRate = 2e-4),
       (this.sunOverrideAngle = null),
       (this.waterOverrideLevel = null),
@@ -10648,8 +10895,10 @@ class p5 {
           l.add(f));
       }
       const h = this.findLandPosition(),
-        u = this.positionOnPlanetSurface(h.flatX, h.flatZ, 0.5);
-      (l.position.copy(u.position),
+        u = this.positionOnPlanetSurface(h.flatX, h.flatZ, 0),
+        rDir = u.dir || u.position.clone().normalize(),
+        fp = this._sampleFootprintMinRadius(rDir.x, rDir.y, rDir.z, 1.0);
+      (l.position.copy(rDir).multiplyScalar(fp.seatR + 0.22),
         l.quaternion.copy(u.quaternion),
         l.scale.setScalar(1.5),
         (l.userData.resourceId = t),
@@ -10660,6 +10909,7 @@ class p5 {
           amount: 50 + Math.floor(Math.random() * 50),
           flatX: h.flatX,
           flatZ: h.flatZ,
+          dir: rDir.clone(),
         }));
     }
     console.log("[Renderer] Created 15 resource nodes");
@@ -11000,7 +11250,8 @@ class p5 {
       }),
       (this.getTerrainHeight = (g, b, S) =>
         ba(g, b, S, this.noiseOffsets).height),
-      (this.isOnLand = (g, b, S) => this.getTerrainHeight(g, b, S) > 0.35));
+      (this.isOnLand = (g, b, S) =>
+        this.samplePlanetSurfaceAtDir(g, b, S).isLand));
     const s =
         this.detailLevel === "ultra"
           ? 40
@@ -11029,17 +11280,17 @@ class p5 {
         P = S / _,
         U = E / _,
         M = ba(A, P, U, this.noiseOffsets),
-        B = Math.max(M.height, -3.2),
+        B = Math.max(M.height, MIN_BASE_H),
         $ = qi + B;
       (c.setXYZ(g, A * $, P * $, U * $),
-        (u[g] = M.height),
+        (u[g] = B),
         (d[g] = Math.asin(Math.max(-1, Math.min(1, P)))),
         (f[g] = M.temperature),
         (p[g] = M.moisture),
         (m[g] = M.river),
         (y[g] = M.volcanic),
         this.terrainData.push({
-          height: M.height,
+          height: B,
           latitude: d[g],
           nx: A,
           ny: P,
@@ -11066,6 +11317,16 @@ class p5 {
       this.createSwirlingCloudDeck(),
       this.biomeEcosystem ||
         (this.biomeEcosystem = new f5(this.planetGroup, qi)),
+      this.biomeEcosystem.uniforms &&
+        ((this.biomeEcosystem.uniforms.uRelief.value =
+          this.terrainUniforms.uRelief.value),
+        (this.biomeEcosystem.uniforms.uWaterHeight.value =
+          this.terrainUniforms.uWaterHeight.value),
+        this.biomeEcosystem.uniforms.uVoxelStrength &&
+          (this.biomeEcosystem.uniforms.uVoxelStrength.value =
+            this.terrainUniforms.uVoxelStrength.value),
+        this.biomeEcosystem.uniforms.uCpuExactSeated &&
+          (this.biomeEcosystem.uniforms.uCpuExactSeated.value = 1.0)),
       this.biomeEcosystem.rebuild(
         this.seed,
         this.noiseOffsets,
@@ -11074,8 +11335,9 @@ class p5 {
           const mh = this._sampleExactTerrainMesh(dx, dy, dz, 1);
           return mh
             ? mh.radius - qi
-            : Math.max(ba(dx, dy, dz, this.noiseOffsets).height, -3.2);
+            : Math.max(ba(dx, dy, dz, this.noiseOffsets).height, MIN_BASE_H);
         },
+        (dx, dy, dz) => this.samplePlanetSurfaceAtDir(dx, dy, dz).groundRadius,
       ),
       !this.portalGate &&
         typeof PlanetPortalGate == "function" &&
@@ -11315,7 +11577,7 @@ class p5 {
       this.scene.add(this.stars));
   }
   initHydraFeedbackLayers() {
-    const e = new Li(480, 64, 40),
+    const e = new Li(1600, 64, 40),
       t = new $s({
         color: 16777215,
         side: ts,
@@ -11366,6 +11628,14 @@ class p5 {
       qi,
       this.getTerrainHeight.bind(this),
     )),
+      (this.weatherSystem.getExactSurfaceRadius = (wx, wy, wz) => {
+        const tmp = this._surfLocal.set(wx, wy, wz);
+        if (this.planetGroup) {
+          this._surfInvQ.copy(this.planetGroup.quaternion).invert();
+          tmp.applyQuaternion(this._surfInvQ);
+        }
+        return this.samplePlanetSurfaceAtDir(tmp.x, tmp.y, tmp.z).groundRadius;
+      }),
       this.weatherSystem.cloudGroup &&
         (this.weatherSystem.cloudGroup.visible = !1),
       (this.weatherSystem.onWeatherChange = (e) => {
@@ -11378,8 +11648,12 @@ class p5 {
       }));
   }
   handleLightningStrike(e) {
-    const t = e.position,
+    const t = e.position.clone(),
       i = 3;
+    if (this.planetGroup) {
+      this._surfInvQ.copy(this.planetGroup.quaternion).invert();
+      t.applyQuaternion(this._surfInvQ);
+    }
     console.log("[Renderer] Processing lightning strike");
     const n = this.wasmModule.getOrganismData();
     if (n)
@@ -11404,7 +11678,11 @@ class p5 {
         console.log(`[Lightning] Hit building ${s}!`),
         Math.random() < 0.5 &&
           this.startFire(s, "building", o.mesh.position.clone()));
-    Math.random() < 0.15 && this.startFire(null, "ground", t);
+    if (Math.random() < 0.15) {
+      const gSurf = this.samplePlanetSurfaceAtDir(t.x, t.y, t.z);
+      const gPos = t.clone().normalize().multiplyScalar(gSurf.groundRadius);
+      this.startFire(null, "ground", gPos);
+    }
   }
   startFire(e, t, i) {
     const n = this.fireIdCounter++,
@@ -11421,6 +11699,8 @@ class p5 {
     ((f.position.y = 0.5),
       s.add(f),
       s.position.copy(i),
+      i.lengthSq() > 1e-6 &&
+        s.quaternion.setFromUnitVectors(new Q(0, 1, 0), i.clone().normalize()),
       (s.userData.fireId = n),
       this.planetGroup.add(s),
       this.fires.set(n, {
@@ -11571,6 +11851,14 @@ class p5 {
       this.water.scale.setScalar(s),
       (this.water.material.opacity = 1),
       this.water.material.color.setRGB(1, 1, 1));
+    const curWH = this.baseWaterRadius * s - qi;
+    if (this.terrainUniforms?.uWaterHeight) {
+      this.terrainUniforms.uWaterHeight.value = curWH;
+    }
+    if (Math.abs(curWH - (this._lastSeatedWaterH ?? curWH)) > 0.025) {
+      this._lastSeatedWaterH = curWH;
+      this.reSeatSurfaceEntities?.();
+    }
   }
   updateWeatherDisplay(e) {
     const t = document.getElementById("weather-display");
@@ -12361,16 +12649,24 @@ class p5 {
       h = Math.cos(c) * Math.cos(l),
       u = Math.sin(c),
       d = Math.cos(c) * Math.sin(l),
-      f = this.getTerrainHeight(h, u, d),
-      p = f > 0.5,
-      y = qi + (p ? f : 0.5) + i,
+      surf = this.samplePlanetSurfaceAtDir(h, u, d),
+      p = surf.isLand,
+      y = (p ? surf.groundRadius : surf.waterRadius) + i,
       v = y * h,
       g = y * u,
       b = y * d,
       S = new Q(v, g, b),
-      E = S.clone().normalize(),
+      E = new Q(h, u, d),
       _ = new bs().setFromUnitVectors(new Q(0, 1, 0), E);
-    return { position: S, quaternion: _, isLand: p, terrainHeight: f };
+    return {
+      position: S,
+      quaternion: _,
+      isLand: p,
+      terrainHeight: surf.groundRadius - qi,
+      groundRadius: surf.groundRadius,
+      waterRadius: surf.waterRadius,
+      dir: E,
+    };
   }
   findLandPosition() {
     for (let t = 0; t < 100; t++) {
@@ -12424,7 +12720,9 @@ class p5 {
       }
       let h = t.positionsX[n],
         u = t.positionsZ[n];
-      const f = { 0: -0.2, 1: 1.25, 2: 1.25, 3: 1.2 }[o] || 0.5;
+      const f = this.orgInstancedPools
+        ? ({ 0: -0.04, 1: -0.02, 2: -0.02, 3: -0.02 }[o] ?? -0.02)
+        : ({ 0: -0.2, 1: 1.25, 2: 1.25, 3: 1.2 }[o] ?? 0.5);
       let {
         position: p,
         quaternion: m,
@@ -12433,6 +12731,8 @@ class p5 {
       if (o === 0 && !y) {
         l.visible = !1;
         continue;
+      } else if (o === 0 && !l.visible) {
+        l.visible = !0;
       }
       if (o !== 0 && this.frameCount % 10 === n % 10) {
         let b = !1;
@@ -12461,12 +12761,24 @@ class p5 {
           ((p = S.position), (m = S.quaternion));
         }
       }
-      if (
-        (l.userData.hasPosition
-          ? l.position.lerp(p, 0.15)
-          : (l.position.copy(p), (l.userData.hasPosition = !0)),
-        o !== 0)
-      ) {
+      if (o !== 0 && l.userData.hasPosition) {
+        l.position.lerp(p, 0.15);
+        const _curLen = l.position.length();
+        if (_curLen > 1e-4) {
+          const _curSurf = this.samplePlanetSurfaceAtDir(
+            l.position.x / _curLen,
+            l.position.y / _curLen,
+            l.position.z / _curLen,
+          );
+          const _curSeatR =
+            (_curSurf.isLand ? _curSurf.groundRadius : _curSurf.waterRadius) + f;
+          l.position.setLength(_curSeatR);
+        }
+      } else {
+        l.position.copy(p);
+        l.userData.hasPosition = !0;
+      }
+      if (o !== 0) {
         const b = this.previousPositions.get(s);
         if (b) {
           const S = new Q().subVectors(p, b),
@@ -12870,9 +13182,12 @@ class p5 {
         this.createHutBuilding(s, l);
         break;
     }
-    const u = this.positionOnPlanetSurface(e, t, 0);
+    const u = this.positionOnPlanetSurface(e, t, 0),
+      bDir = u.dir || u.position.clone().normalize(),
+      fp = this._sampleFootprintMinRadius(bDir.x, bDir.y, bDir.z, 2.0),
+      bPos = bDir.clone().multiplyScalar(fp.seatR);
     if (
-      (s.position.copy(u.position),
+      (s.position.copy(bPos),
       s.quaternion.copy(u.quaternion),
       (s.userData.isBuilding = !0),
       (s.userData.buildingId = o),
@@ -12888,6 +13203,8 @@ class p5 {
         type: n,
         flatX: e,
         flatZ: t,
+        dir: bDir.clone(),
+        footprintOffset: 2.0,
         createdAt: Date.now(),
         health: 100,
         capacity: h,
@@ -12896,15 +13213,14 @@ class p5 {
       }),
       (n === "hut" || n === "workshop") && this.visualEffects)
     ) {
-      const f = u.position.clone();
-      (f.add(u.position.clone().normalize().multiplyScalar(1)),
-        this.visualEffects.addCampfireGlow(o, f, n === "workshop" ? 1.5 : 1));
+      const f = bPos.clone().addScaledVector(bDir, 1);
+      this.visualEffects.addCampfireGlow(o, f, n === "workshop" ? 1.5 : 1);
     }
     this.particleSystem &&
       this.particleSystem.emitConstruction(
-        u.position.x,
-        u.position.y,
-        u.position.z,
+        bPos.x,
+        bPos.y,
+        bPos.z,
       );
     const d = this.BUILDING_COSTS[n] || this.BUILDING_COSTS.hut;
     return (
@@ -13602,19 +13918,28 @@ class p5 {
       this.sun.position.copy(h);
       this.sunLight.position.copy(h);
       this.terrainUniforms.uSunDir.value.copy(this._tmpSunDir);
+      const _cosMgr = typeof window < "u" ? window.__edenGenesisExp?.cosmos : null;
+      const _cosFocus = _cosMgr?.getFocusedBodyId?.() || "eden";
+      const _cosDive = this._planetController?.cosmosDiveBodyId || null;
+      const _viewingOuter = (_cosFocus && _cosFocus !== "eden") || (_cosDive && _cosDive !== "eden");
       const u = 1 - this.eclipseAmount * 0.78;
-      ((this.sunLight.intensity = Math.max(0.28, i.sunIntensity * 1.48 * u)),
-        this.eclipseAmount > 0.25
-          ? (this.sun.material.color.setHex(16757844),
-            this.sunLight.color.setHex(16750950))
-          : i.phase === "sunrise" || i.phase === "sunset"
-            ? (this.sun.material.color.setHex(16737792),
-              this.sunLight.color.setHex(16759671))
-            : i.isNight
-              ? (this.sun.material.color.setHex(6715289),
-                this.sunLight.color.setHex(8954572))
-              : (this.sun.material.color.setHex(16777113),
-                this.sunLight.color.setHex(16775920)));
+      ((this.sunLight.intensity = _viewingOuter
+        ? Math.max(1.45, i.sunIntensity * 1.48 * u)
+        : Math.max(0.28, i.sunIntensity * 1.48 * u)),
+        _viewingOuter
+          ? (this.sun.material.color.setHex(16777113),
+            this.sunLight.color.setHex(16775920))
+          : this.eclipseAmount > 0.25
+            ? (this.sun.material.color.setHex(16757844),
+              this.sunLight.color.setHex(16750950))
+            : i.phase === "sunrise" || i.phase === "sunset"
+              ? (this.sun.material.color.setHex(16737792),
+                this.sunLight.color.setHex(16759671))
+              : i.isNight
+                ? (this.sun.material.color.setHex(6715289),
+                  this.sunLight.color.setHex(8954572))
+                : (this.sun.material.color.setHex(16777113),
+                  this.sunLight.color.setHex(16775920)));
     }
     if (this.moon) {
       const h = this.timeSystem.getMoonPosition(Xu * 0.9);
@@ -13874,9 +14199,10 @@ class p5 {
     if (this.surfaceSkyDome) {
       this.surfaceSkyDome.visible = !this.transparentSpace && surfaceBlend > 0.008;
     }
+    const _hasCosmosMgr = !!(typeof window < "u" && window.__edenGenesisExp?.cosmos);
     this.backdropMesh && (this.backdropMesh.visible = l);
     this.sun && (this.sun.visible = !this.transparentSpace);
-    this.moon && (this.moon.visible = !this.transparentSpace);
+    this.moon && (this.moon.visible = !this.transparentSpace && !_hasCosmosMgr);
     this.stars && (this.stars.visible = !this.transparentSpace);
     if (this.stars && !this.transparentSpace) {
       const starOpOrbit = l ? 0.35 : i.isNight ? 1 : 0.45;
@@ -13896,14 +14222,14 @@ class p5 {
       if (l) {
         this._spaceBgColor.setHex(131846);
         this.scene.fog &&
-          ((this.scene.fog.density = 3e-4), this.scene.fog.color.setHex(329484));
+          ((this.scene.fog.density = 8e-5), this.scene.fog.color.setHex(329484));
       } else {
         this._spaceBgColor.copy(i.skyColor).multiplyScalar(0.14);
         if (surfaceBlend > 0.01) {
           this._spaceBgColor.lerp(zn, surfaceBlend * 0.85);
         }
         if (this.scene.fog) {
-          const orbitFogDens = 6e-4;
+          const orbitFogDens = 8e-5;
           const surfFogDens =
             (0.002 + this._rainWetness * 0.0045) * this.fogIntensity;
           this.scene.fog.density =
@@ -14072,14 +14398,11 @@ class p5 {
 
     // Update Biome Ecosystem + dynamic player-following GPU grass carpet (exact visual terrain height!)
     if (this.biomeEcosystem) {
-      const surfaceHeightFn = (dx, dy, dz) => {
-        const mh = this._sampleExactTerrainMesh(dx, dy, dz, relief);
-        return mh
-          ? mh.radius
-          : qi + Math.max(ba(dx, dy, dz, this.noiseOffsets).height, -3.2) * relief;
-      };
+      const surfaceHeightFn = (dx, dy, dz) =>
+        this.samplePlanetSurfaceAtDir(dx, dy, dz).groundRadius;
       this.biomeEcosystem.update(this._shaderTime, {
         relief,
+        voxelStrength: this.terrainUniforms.uVoxelStrength.value,
         waterHeight: this.terrainUniforms.uWaterHeight.value,
         sunDir,
         season: this.seasonProgress,
@@ -14275,8 +14598,13 @@ class p5 {
       this.visualEffects && this.visualEffects.onResize(n, s, o));
   }
   setTerrainRelief(e) {
-    Number.isFinite(e) &&
-      (this.terrainUniforms.uRelief.value = Math.max(0.1, Math.min(4, e)));
+    if (Number.isFinite(e)) {
+      const next = Math.max(0.1, Math.min(4, e));
+      if (Math.abs(next - this.terrainUniforms.uRelief.value) > 1e-4) {
+        this.terrainUniforms.uRelief.value = next;
+        this.reSeatSurfaceEntities();
+      }
+    }
   }
   setAtmosphere(e, t) {
     if (
@@ -14483,9 +14811,8 @@ class p5 {
     for (const h of t) {
       const u = new en();
       c.set(h.nx, h.ny, h.nz).normalize();
-      const d =
-        qi + Math.max(0.5, h.height) * this.terrainUniforms.uRelief.value;
-      (u.position.copy(c).multiplyScalar(d + 0.4),
+      const fp = this._sampleFootprintMinRadius(c.x, c.y, c.z, 2.2);
+      (u.position.copy(c).multiplyScalar(fp.seatR + 0.15),
         u.quaternion.setFromUnitVectors(l, c));
       const f = new at(i, n);
       ((f.position.y = 0.8), u.add(f));
@@ -14504,6 +14831,7 @@ class p5 {
         this.volcanoPositions.push({
           dir: c.clone(),
           localPos: u.position.clone(),
+          node: u,
         }));
     }
     ((this.volcanoGroup.visible = this.volcanoesEnabled),
@@ -14553,6 +14881,7 @@ class p5 {
     if (
       (t[this.craterCursor].set(e.x, e.y, e.z, 1),
       (this.craterCursor = (this.craterCursor + 1) % t.length),
+      this.reSeatSurfaceEntities(),
       this.visualEffects &&
         (this.visualEffects.triggerScreenShake(0.85, 0.45),
         this.visualEffects.triggerLightningFlash?.()),
@@ -14705,8 +15034,8 @@ class p5 {
     if (this.terrainUniforms?.uFastPath) this.terrainUniforms.uFastPath.value = v;
     if (this.waterUniforms?.uFastPath) this.waterUniforms.uFastPath.value = v;
     if (this.cloudUniforms?.uFastPath) this.cloudUniforms.uFastPath.value = v;
+    if (this.atmosphereUniforms?.uFastPath) this.atmosphereUniforms.uFastPath.value = v;
     if (this.biomeEcosystem?.uniforms?.uFastPath) this.biomeEcosystem.uniforms.uFastPath.value = v;
-    if (this.biomeEcosystem?.carpetUniforms?.uFastPath) this.biomeEcosystem.carpetUniforms.uFastPath.value = v;
     this.visualEffects?.setFastPath?.(on);
     this.portalGun?.setFastPath?.(on);
   }
@@ -14801,13 +15130,16 @@ class p5 {
   _buildTerrainTriGrid(geo) {
     if (!geo || !geo.attributes || !geo.attributes.position) {
       this._terrainTriData = null;
+      this._triVertMoist = null;
       return;
     }
     const pos = geo.attributes.position;
+    const moistAttr = geo.attributes.aMoist;
     const idx = geo.index;
     const vCount = pos.count;
     const vDir = new Float32Array(vCount * 3);
     const vBaseH = new Float32Array(vCount);
+    const vMoist = new Float32Array(vCount);
     for (let i = 0; i < vCount; i++) {
       const px = pos.getX(i),
         py = pos.getY(i),
@@ -14816,7 +15148,8 @@ class p5 {
       vDir[i * 3] = px / len;
       vDir[i * 3 + 1] = py / len;
       vDir[i * 3 + 2] = pz / len;
-      vBaseH[i] = len - qi;
+      vBaseH[i] = Math.max(len - qi, MIN_BASE_H);
+      vMoist[i] = moistAttr ? moistAttr.getX(i) : 0.5;
     }
     const triCount = idx ? Math.floor(idx.count / 3) : Math.floor(vCount / 3);
     const triVerts = new Uint32Array(triCount * 3);
@@ -14860,14 +15193,30 @@ class p5 {
       if (m12 !== c0 && m12 !== c1 && m12 !== c2 && m12 !== cm && m12 !== m01) addCell(m12, t);
       if (m20 !== c0 && m20 !== c1 && m20 !== c2 && m20 !== cm && m20 !== m01 && m20 !== m12) addCell(m20, t);
     }
-    this._terrainTriData = { vDir, vBaseH, triVerts, grid };
+    this._triVertMoist = vMoist;
+    this._terrainTriData = { vDir, vBaseH, vMoist, triVerts, grid };
     this._terrainCellStamp = new Uint32Array(6 * 400);
     this._terrainStamp = 1;
   }
   _sampleExactTerrainMesh(dx, dy, dz, relief) {
     const td = this._terrainTriData;
     if (!td) return null;
-    const { vDir, vBaseH, triVerts, grid } = td;
+    const { vDir, vBaseH, vMoist, triVerts, grid } = td;
+    const effRelief = Number.isFinite(relief)
+      ? relief
+      : (this.terrainUniforms?.uRelief?.value ?? 1.15);
+    const evalOpts =
+      this._evalSurfOpts ||
+      (this._evalSurfOpts = {
+        relief: 1.15,
+        voxelStrength: 1.0,
+        moistOffset: 0,
+        craters: null,
+      });
+    evalOpts.relief = effRelief;
+    evalOpts.voxelStrength = this.terrainUniforms?.uVoxelStrength?.value ?? 1.0;
+    evalOpts.moistOffset = this.terrainUniforms?.uMoistOffset?.value ?? 0;
+    evalOpts.craters = this.terrainUniforms?.uCraters?.value ?? null;
     const stamp = ++this._terrainStamp;
     if (stamp >= 0x7fffffff) {
       this._terrainCellStamp.fill(0);
@@ -14907,13 +15256,19 @@ class p5 {
           const i1 = triVerts[t * 3 + 1];
           const i2 = triVerts[t * 3 + 2];
 
-          const r0 = qi + vBaseH[i0] * relief;
-          const r1 = qi + vBaseH[i1] * relief;
-          const r2 = qi + vBaseH[i2] * relief;
+          const d0x = vDir[i0 * 3], d0y = vDir[i0 * 3 + 1], d0z = vDir[i0 * 3 + 2];
+          const d1x = vDir[i1 * 3], d1y = vDir[i1 * 3 + 1], d1z = vDir[i1 * 3 + 2];
+          const d2x = vDir[i2 * 3], d2y = vDir[i2 * 3 + 1], d2z = vDir[i2 * 3 + 2];
+          const m0 = vMoist ? vMoist[i0] : 0.5;
+          const m1 = vMoist ? vMoist[i1] : 0.5;
+          const m2 = vMoist ? vMoist[i2] : 0.5;
+          const r0 = evalVertexTerrainRadius(vBaseH[i0], d0x, d0y, d0z, m0, evalOpts);
+          const r1 = evalVertexTerrainRadius(vBaseH[i1], d1x, d1y, d1z, m1, evalOpts);
+          const r2 = evalVertexTerrainRadius(vBaseH[i2], d2x, d2y, d2z, m2, evalOpts);
 
-          const v0x = vDir[i0 * 3] * r0, v0y = vDir[i0 * 3 + 1] * r0, v0z = vDir[i0 * 3 + 2] * r0;
-          const v1x = vDir[i1 * 3] * r1, v1y = vDir[i1 * 3 + 1] * r1, v1z = vDir[i1 * 3 + 2] * r1;
-          const v2x = vDir[i2 * 3] * r2, v2y = vDir[i2 * 3 + 1] * r2, v2z = vDir[i2 * 3 + 2] * r2;
+          const v0x = d0x * r0, v0y = d0y * r0, v0z = d0z * r0;
+          const v1x = d1x * r1, v1y = d1y * r1, v1z = d1z * r1;
+          const v2x = d2x * r2, v2y = d2y * r2, v2z = d2z * r2;
 
           // Moller-Trumbore ray from origin (0,0,0) along (dx, dy, dz)
           const e1x = v1x - v0x, e1y = v1y - v0y, e1z = v1z - v0z;
@@ -14951,12 +15306,218 @@ class p5 {
             }
             const slopeDeg =
               Math.acos(Math.max(0, Math.min(1, dotUp))) * 57.2957795;
-            return { radius: dist, nx, ny, nz, slopeDeg };
+            return { radius: dist, nx, ny, nz, slopeDeg, triIdx: t };
           }
         }
       }
     }
     return null;
+  }
+  samplePlanetSurfaceAtDir(dx, dy, dz) {
+    const len = Math.hypot(dx, dy, dz) || 1;
+    const ux = dx / len, uy = dy / len, uz = dz / len;
+    const relief = this.terrainUniforms?.uRelief?.value ?? 1.15;
+    const waterH = this.terrainUniforms?.uWaterHeight?.value ?? 0.3;
+    const waterRadius = qi + waterH;
+    const meshHit = this._sampleExactTerrainMesh(ux, uy, uz, relief);
+    let groundRadius,
+      triIdx = -1,
+      nx = ux,
+      ny = uy,
+      nz = uz,
+      slopeDeg = 0;
+    if (meshHit && Number.isFinite(meshHit.radius)) {
+      groundRadius = meshHit.radius;
+      triIdx = meshHit.triIdx ?? -1;
+      nx = meshHit.nx;
+      ny = meshHit.ny;
+      nz = meshHit.nz;
+      slopeDeg = meshHit.slopeDeg ?? 0;
+    } else {
+      const field = ba(ux, uy, uz, this.noiseOffsets);
+      groundRadius = evalVertexTerrainRadius(
+        field.height,
+        ux,
+        uy,
+        uz,
+        field.moisture,
+        {
+          relief,
+          voxelStrength: this.terrainUniforms?.uVoxelStrength?.value ?? 1.0,
+          moistOffset: this.terrainUniforms?.uMoistOffset?.value ?? 0,
+          craters: this.terrainUniforms?.uCraters?.value ?? null,
+        },
+      );
+    }
+    const isLand = groundRadius > waterRadius + 0.02;
+    const surfaceRadius = Math.max(groundRadius, waterRadius);
+    return {
+      groundRadius,
+      waterRadius,
+      surfaceRadius,
+      isLand,
+      triIdx,
+      slopeDeg,
+      normal: { x: nx, y: ny, z: nz },
+    };
+  }
+  _sampleFootprintMinRadius(ux, uy, uz, offset = 2.0) {
+    const len = Math.hypot(ux, uy, uz) || 1;
+    const nx = ux / len, ny = uy / len, nz = uz / len;
+    const center = this.samplePlanetSurfaceAtDir(nx, ny, nz);
+    const centerR = center.groundRadius;
+    const ax = Math.abs(ny) < 0.9 ? 0 : 1;
+    const ay = Math.abs(ny) < 0.9 ? 1 : 0;
+    let tx = ny * 0 - nz * ay;
+    let ty = nz * ax - nx * 0;
+    let tz = nx * ay - ny * ax;
+    const tl = Math.hypot(tx, ty, tz) || 1;
+    tx /= tl; ty /= tl; tz /= tl;
+    const bx = ny * tz - nz * ty;
+    const by = nz * tx - nx * tz;
+    const bz = nx * ty - ny * tx;
+    const ang = Math.max(0.005, offset / qi);
+    let cornerMinR = centerR;
+    const c1 = this.samplePlanetSurfaceAtDir(nx + tx * ang, ny + ty * ang, nz + tz * ang).groundRadius;
+    const c2 = this.samplePlanetSurfaceAtDir(nx - tx * ang, ny - ty * ang, nz - tz * ang).groundRadius;
+    const c3 = this.samplePlanetSurfaceAtDir(nx + bx * ang, ny + by * ang, nz + bz * ang).groundRadius;
+    const c4 = this.samplePlanetSurfaceAtDir(nx - bx * ang, ny - by * ang, nz - bz * ang).groundRadius;
+    if (c1 < cornerMinR) cornerMinR = c1;
+    if (c2 < cornerMinR) cornerMinR = c2;
+    if (c3 < cornerMinR) cornerMinR = c3;
+    if (c4 < cornerMinR) cornerMinR = c4;
+    return {
+      centerR,
+      cornerMinR,
+      seatR: Math.min(centerR, cornerMinR + 0.2),
+      isLand: center.isLand,
+      surf: center,
+    };
+  }
+  reSeatSurfaceEntities() {
+    const waterH = this.terrainUniforms?.uWaterHeight?.value ?? 0.3;
+    this._lastSeatedWaterH = waterH;
+    const up = new Q(0, 1, 0);
+    const exactGroundRFn = (dx, dy, dz) =>
+      this.samplePlanetSurfaceAtDir(dx, dy, dz).groundRadius;
+    if (this.biomeEcosystem) {
+      if (this.biomeEcosystem.uniforms) {
+        this.biomeEcosystem.uniforms.uRelief.value =
+          this.terrainUniforms?.uRelief?.value ?? 1.15;
+        this.biomeEcosystem.uniforms.uWaterHeight.value = waterH;
+        if (this.biomeEcosystem.uniforms.uVoxelStrength) {
+          this.biomeEcosystem.uniforms.uVoxelStrength.value =
+            this.terrainUniforms?.uVoxelStrength?.value ?? 1.0;
+        }
+      }
+      this.biomeEcosystem.reSeatInstances?.(exactGroundRFn, waterH);
+      const _cc = this.biomeEcosystem._carpetCenter;
+      const _ccLen2 = _cc ? _cc.lengthSq() : 0;
+      if (
+        this.biomeEcosystem._carpetMesh &&
+        (this.biomeEcosystem._carpetMesh.visible ||
+          this.biomeEcosystem._carpetMesh.count > 0) &&
+        _ccLen2 > 100 &&
+        _ccLen2 < 100000
+      ) {
+        this.biomeEcosystem.updateGroundCarpet(_cc, 0, exactGroundRFn, !0);
+      }
+    }
+    if (this.organisms && this.organisms.size > 0) {
+      const _orgDir = new Q();
+      for (const [, l] of this.organisms) {
+        if (!l || !l.position) continue;
+        const _oLen = l.position.length();
+        if (_oLen < 1e-4) continue;
+        const _ot = l.userData?.organismType ?? 1;
+        const _off = this.orgInstancedPools
+          ? ({ 0: -0.04, 1: -0.02, 2: -0.02, 3: -0.02 }[_ot] ?? -0.02)
+          : ({ 0: -0.2, 1: 1.25, 2: 1.25, 3: 1.2 }[_ot] ?? 0.5);
+        const _nx = l.position.x / _oLen,
+          _ny = l.position.y / _oLen,
+          _nz = l.position.z / _oLen;
+        const _surf = this.samplePlanetSurfaceAtDir(_nx, _ny, _nz);
+        if (_ot === 0) {
+          l.visible = !!_surf.isLand;
+          if (!_surf.isLand) continue;
+        }
+        const _seatR =
+          (_surf.isLand ? _surf.groundRadius : _surf.waterRadius) + _off;
+        l.position.set(_nx * _seatR, _ny * _seatR, _nz * _seatR);
+        if (_ot === 0) {
+          _orgDir.set(_nx, _ny, _nz);
+          l.quaternion.setFromUnitVectors(up, _orgDir);
+        }
+      }
+      this._syncOrganismInstances?.();
+    }
+    if (this.buildings && this.buildings.size > 0) {
+      for (const [id, b] of this.buildings) {
+        if (!b?.mesh) continue;
+        let bDir = b.dir;
+        if (!bDir) {
+          const u = this.positionOnPlanetSurface(b.flatX || 0, b.flatZ || 0, 0);
+          bDir = u.dir || u.position.clone().normalize();
+          b.dir = bDir.clone();
+        }
+        const fp = this._sampleFootprintMinRadius(
+          bDir.x,
+          bDir.y,
+          bDir.z,
+          b.footprintOffset || 2.0,
+        );
+        b.mesh.position.copy(bDir).multiplyScalar(fp.seatR);
+        b.mesh.quaternion.setFromUnitVectors(up, bDir);
+        if ((b.type === "hut" || b.type === "workshop") && this.visualEffects?.addCampfireGlow) {
+          const glowPos = b.mesh.position.clone().addScaledVector(bDir, 1);
+          this.visualEffects.addCampfireGlow(id, glowPos, b.type === "workshop" ? 1.5 : 1);
+        }
+      }
+    }
+    if (this.resources && this.resources.size > 0) {
+      for (const [, r] of this.resources) {
+        if (!r?.mesh) continue;
+        let rDir = r.dir;
+        if (!rDir) {
+          const u = this.positionOnPlanetSurface(r.flatX || 0, r.flatZ || 0, 0);
+          rDir = u.dir || u.position.clone().normalize();
+          r.dir = rDir.clone();
+        }
+        const fp = this._sampleFootprintMinRadius(rDir.x, rDir.y, rDir.z, 1.0);
+        r.mesh.position.copy(rDir).multiplyScalar(fp.seatR + 0.22);
+        r.mesh.quaternion.setFromUnitVectors(up, rDir);
+      }
+    }
+    if (this.volcanoPositions && this.volcanoPositions.length > 0) {
+      for (let vi = 0; vi < this.volcanoPositions.length; vi++) {
+        const vp = this.volcanoPositions[vi];
+        if (!vp?.dir) continue;
+        const fp = this._sampleFootprintMinRadius(vp.dir.x, vp.dir.y, vp.dir.z, 2.2);
+        const rSeat = fp.seatR + 0.15;
+        if (vp.node) vp.node.position.copy(vp.dir).multiplyScalar(rSeat);
+        if (vp.localPos) vp.localPos.copy(vp.dir).multiplyScalar(rSeat);
+      }
+    }
+    if (this.fires && this.fires.size > 0) {
+      for (const [, f] of this.fires) {
+        if (!f?.mesh || f.targetType !== "ground") continue;
+        const fDir = f.mesh.position.clone().normalize();
+        if (fDir.lengthSq() > 0.1) {
+          const gr = this.samplePlanetSurfaceAtDir(fDir.x, fDir.y, fDir.z).groundRadius;
+          f.mesh.position.copy(fDir).multiplyScalar(gr);
+          f.mesh.quaternion.setFromUnitVectors(up, fDir);
+          if (f.position) f.position.copy(f.mesh.position);
+        }
+      }
+    }
+    if (typeof window < "u") {
+      try {
+        window.__edenGenesisExp?.cosmos?.reseatEdenMegacities?.();
+      } catch {}
+      try {
+        window.__edenPhase3?.rigManager?.reseatRigs?.();
+      } catch {}
+    }
   }
   resolvePlanetObstacles(worldPos, playerRadius = 0.16, feetRelY = 0, headRelY = 0.5, includeBuildings = !0) {
     if (!worldPos || !this.planetGroup) return !1;
@@ -14987,9 +15548,11 @@ class p5 {
           const obs = buf[i];
           if (obs.destroyed) continue;
           // Vertical clearance check: walk freely UNDER tree canopies/branches, collide solidly with trunks & rocks!
-          const obsBaseR = obs.isIceberg
-            ? qi + waterH
-            : qi + obs.baseH * relief - 0.06;
+          const obsBaseR = Number.isFinite(obs.seatedR)
+            ? obs.seatedR
+            : obs.isIceberg
+              ? qi + waterH - 0.12
+              : qi + obs.baseH * relief - 0.05;
           const obsTopR = obsBaseR + obs.maxY;
           const playerFeetR = curR - feetRelY;
           const playerHeadR = curR - feetRelY + headRelY;
@@ -15111,24 +15674,11 @@ class p5 {
     return collided;
   }
   sampleSurfaceRadiusAtDir(localDir) {
-    const t = this.terrainUniforms?.uRelief?.value ?? 1.15;
-    const i = this.waterUniforms?.uWaterHeight?.value ?? 0.3;
-    const n = qi + i;
-    if (!localDir) return n;
-    const s = localDir.length() || 1;
-    const o = localDir.x / s;
-    const l = localDir.y / s;
-    const c = localDir.z / s;
-    const meshHit = this._sampleExactTerrainMesh(o, l, c, t);
-    if (meshHit && Number.isFinite(meshHit.radius)) {
-      return Math.max(meshHit.radius, n);
-    }
-    const h = ba(o, l, c, this.noiseOffsets);
-    return Math.max(qi + Math.max(h.height, -3.2) * t, n);
+    if (!localDir) return qi + (this.waterUniforms?.uWaterHeight?.value ?? 0.3);
+    return this.samplePlanetSurfaceAtDir(localDir.x, localDir.y, localDir.z).surfaceRadius;
   }
   getSurfaceInfoAtWorldPos(e) {
-    const t = this.terrainUniforms?.uRelief?.value ?? 1.15,
-      i = this.waterUniforms?.uWaterHeight?.value ?? 0.3,
+    const i = this.waterUniforms?.uWaterHeight?.value ?? 0.3,
       n = qi + i;
     if (!e)
       return {
@@ -15149,23 +15699,17 @@ class p5 {
       l = this._surfLocal.y / s,
       c = this._surfLocal.z / s,
       h = ba(o, l, c, this.noiseOffsets),
-      u = Math.max(h.height, -3.2);
-    let d = qi + u * t;
-    let slopeDeg = 0;
+      u = Math.max(h.height, MIN_BASE_H),
+      surf = this.samplePlanetSurfaceAtDir(o, l, c),
+      d = surf.groundRadius,
+      slopeDeg = surf.slopeDeg ?? 0;
     const wn = this._surfWorldNorm || (this._surfWorldNorm = new Q(o, l, c));
-    wn.set(o, l, c);
-    // Exact visual tessellated terrain triangle height + surface normal (bit-exact with GPU vertex shader!)
-    const meshHit = this._sampleExactTerrainMesh(o, l, c, t);
-    if (meshHit && Number.isFinite(meshHit.radius)) {
-      d = meshHit.radius;
-      slopeDeg = meshHit.slopeDeg;
-      wn.set(meshHit.nx, meshHit.ny, meshHit.nz);
-    }
+    wn.set(surf.normal.x, surf.normal.y, surf.normal.z);
     if (this.planetGroup) {
       wn.applyQuaternion(this.planetGroup.quaternion).normalize();
     }
-    const f = Math.max(d, n),
-      p = n > d + 0.04,
+    const f = surf.surfaceRadius,
+      p = surf.waterRadius > d + 0.04,
       m = h.temperature + (this.terrainUniforms?.uTempOffset?.value ?? 0),
       y = h.moisture + (this.terrainUniforms?.uMoistOffset?.value ?? 0),
       v = p
@@ -15177,7 +15721,7 @@ class p5 {
         : bO({ ...h, temperature: m, moisture: y });
     return {
       groundRadius: d,
-      waterRadius: n,
+      waterRadius: surf.waterRadius,
       surfaceRadius: f,
       isOverWater: p,
       biome: v,
@@ -15220,9 +15764,9 @@ class p5 {
         for (let k = 0; k < obs.length; k++) {
           const o = obs[k];
           if (o.destroyed) continue;
-          const dx = this._fpsTmpDelta.x - o.dirX * lLen;
-          const dy = this._fpsTmpDelta.y - o.dirY * lLen;
-          const dz = this._fpsTmpDelta.z - o.dirZ * lLen;
+          const dx = this._fpsTmpDelta.x - o.nx * lLen;
+          const dy = this._fpsTmpDelta.y - o.ny * lLen;
+          const dz = this._fpsTmpDelta.z - o.nz * lLen;
           if (dx * dx + dy * dy + dz * dz < (o.radius + 0.14) ** 2) {
             closest = Math.min(closest, dist);
             break;
@@ -15337,10 +15881,14 @@ class p5 {
       }
     }
     if (this.volcanoPositions && this.volcanoPositions.length > 0)
-      for (let b = 0; b < this.volcanoPositions.length; b++)
-        (n.copy(this.volcanoPositions[b]),
+      for (let b = 0; b < this.volcanoPositions.length; b++) {
+        const vp = this.volcanoPositions[b];
+        const vl = vp?.localPos || vp;
+        if (!vl || !Number.isFinite(vl.x)) continue;
+        (n.copy(vl),
           this.planetGroup && n.applyQuaternion(this.planetGroup.quaternion),
           p(n, 2.2, "volcano", "Volcano Crater", `volcano-${b}`, !0));
+      }
     if (this.biomeEcosystem?.landmarkInfo) {
       for (const info of Object.values(this.biomeEcosystem.landmarkInfo)) {
         if (!info?.node) continue;
@@ -15542,6 +16090,7 @@ class p5 {
       this.initWeather(),
       this.initResourceNodes(),
       (this.volcanoesEnabled || this.enableCinema3d) && this._ensureVolcanoes(),
+      this.reSeatSurfaceEntities(),
       this.visualEffects &&
         this.weatherSystem &&
         this.weatherSystem.setLightningCallback((t) => {
@@ -15808,6 +16357,11 @@ class v5 {
   _grappleAnchorWorld = new Q();
   fpsTrauma = 0;
   fpsGravity = 15.2;
+  cosmosDiveBodyId = null;
+  _cosmosMgr = null;
+  _cosmosBodyCenter = new Q();
+  _cosmosRelPos = new Q();
+  _cosmosLocalDir = new Q();
   _planetFxGroup = null;
   _planetOrbs = [];
   _planetShards = [];
@@ -15991,6 +16545,7 @@ class v5 {
   }
   async initRenderer() {
     ((this.renderer = new p5(this.wasm)),
+      (this.renderer._planetController = this),
       await this.renderer.init({
         canvas: this.canvas,
         controlsElement: this.controlsElement,
@@ -16246,6 +16801,10 @@ class v5 {
       CLIFF_MAX_DEG = 52.0,
       PLAYER_RAD = 0.16,
       FLY_DRONE_RAD = 0.24;
+
+    if (this.cosmosDiveBodyId && this.cosmosDiveBodyId !== "eden") {
+      if (this._updateCosmosFreeFly(i, t, n)) return;
+    }
 
     // 1. Exact 100% planet-surface rotation lock (zero drift under planet spin!)
     const curPlanetRotY = this.renderer?.planetGroup?.rotation?.y ?? 0;
@@ -16517,7 +17076,7 @@ class v5 {
               surface: $.biome || "rainforest",
             });
           }
-          const effGravP = this.fpsGravity || l;
+          const effGravP = Number.isFinite(this.fpsGravity) ? this.fpsGravity : l;
           if (!this.fpsGrounded) {
             this.fpsRadialVel = Math.max(-24, this.fpsRadialVel - effGravP * i);
           }
@@ -16805,7 +17364,7 @@ class v5 {
             if (this.freeFlyPos.length() < 4) this.freeFlyPos.setLength(4);
           }
         }
-        const N = 260;
+        const N = 1200;
         if (this.freeFlyPos.length() > N) this.freeFlyPos.setLength(N);
         const k = -m * 0.09;
         this.freeFlyRoll += (k - this.freeFlyRoll) * Math.min(1, i * 7.5);
@@ -17161,9 +17720,50 @@ class v5 {
     this.renderer?.fpsExosuitRig?.setVisible(!1);
     this.updatePlanetPhysicsFx(e);
     this.updatePlanetDebugDraw();
+    const cosmosMgr =
+      typeof window < "u" ? window.__edenGenesisExp?.cosmos : null;
+    const focusedBodyId = cosmosMgr?.getFocusedBodyId?.() || "eden";
+    if (cosmosMgr && focusedBodyId && focusedBodyId !== "eden") {
+      const tf = cosmosMgr.getBodyWorldTransform?.(focusedBodyId);
+      const bodyRad = tf?.radius ?? 14;
+      i.minDistance = Math.max(12, bodyRad * 1.45);
+      i.maxDistance = 1400;
+      if (tf && !cosmosMgr._focusActive) {
+        if (tf.deltaPos) {
+          const dx = tf.deltaPos.x ?? tf.deltaPos[0] ?? 0;
+          const dy = tf.deltaPos.y ?? tf.deltaPos[1] ?? 0;
+          const dz = tf.deltaPos.z ?? tf.deltaPos[2] ?? 0;
+          i.target.x += dx;
+          i.target.y += dy;
+          i.target.z += dz;
+          t.position.x += dx;
+          t.position.y += dy;
+          t.position.z += dz;
+        } else if (tf.position) {
+          this._desiredTarget.set(
+            tf.position.x ?? tf.position[0] ?? 0,
+            tf.position.y ?? tf.position[1] ?? 0,
+            tf.position.z ?? tf.position[2] ?? 0,
+          );
+          i.target.lerp(this._desiredTarget, Math.min(1, e * 4.5));
+        }
+      }
+      if (this.userDragCooldown > 0)
+        this.userDragCooldown = Math.max(0, this.userDragCooldown - e);
+      if (this.userWheelCooldown > 0)
+        this.userWheelCooldown = Math.max(0, this.userWheelCooldown - e);
+      return;
+    } else if (i.minDistance !== 58.5) {
+      i.minDistance = 58.5;
+    }
+    const obsCam =
+      typeof window < "u" ? window.__edenPhase3?.observerCamera : null;
+    if (obsCam?.isEnabled?.() && !obsCam.isYielding?.() && !this.isUserDragging) {
+      return;
+    }
     const n = t.position.length();
     if (
-      ((!Number.isFinite(n) || n < 10 || n > 1e3) &&
+      ((!Number.isFinite(n) || n < 10 || n > 2400) &&
         (i.target.set(0, 0, 0), t.position.set(74, 58, 102), t.lookAt(0, 0, 0)),
       this.cameraMode === "tribe" &&
       !this.isUserDragging &&
@@ -17668,9 +18268,9 @@ class v5 {
         this.diveToSurface("rainforest", !0);
       } else if (t?.diveToSurface === !0) {
         this.diveToSurface("rainforest", !1);
-      } else if (!s && wantWalk && l > 18) {
+      } else if (!s && wantWalk && l > 18 && t?.diveToSurface !== !1 && !this.cosmosDiveBodyId) {
         this.diveToSurface("rainforest", !0);
-      } else if (!s && wantWalk && l <= 1.2) {
+      } else if (!s && wantWalk && l <= 1.2 && t?.diveToSurface !== !1 && !this.cosmosDiveBodyId) {
         this.fpsLocomotionMode = o?.isOverWater ? "swim" : "walk";
         this.fpsSwimming = !!o?.isOverWater;
         this.fpsGrounded = !o?.isOverWater;
@@ -17680,6 +18280,8 @@ class v5 {
       this.onCameraModeChanged?.("freefly");
     } else {
       if (!this.freeFlyActive) return;
+      const wasCosmosDive = !!(this.cosmosDiveBodyId && this.cosmosDiveBodyId !== "eden");
+      this.exitCosmosDive(!1);
       ((this.freeFlyActive = !1),
         (this.freeFlyDive = null),
         (this.fpsLocomotionMode = "fly"),
@@ -17696,11 +18298,455 @@ class v5 {
         this.renderer?.setFreeFlyActive?.(!1),
         n &&
           (n.up.set(0, 1, 0),
-          n.position.length() < 64 && n.position.setLength(84),
-          this.renderer?.controls && this.renderer.controls.target.set(0, 0, 0),
+          (wasCosmosDive || n.position.length() > 260)
+            ? n.position.set(74, 58, 102)
+            : n.position.length() < 64 && n.position.setLength(84),
+          this.renderer?.controls &&
+            (this.renderer.controls.target.set(0, 0, 0),
+            (this.renderer.controls.minDistance = 58.5)),
           n.lookAt(0, 0, 0)),
         this.setFov(60));
     }
+  }
+  enterCosmosDive(bodyId, cosmosMgr = null) {
+    const mgr =
+      cosmosMgr ||
+      this._cosmosMgr ||
+      (typeof window < "u" ? window.__edenGenesisExp?.cosmos : null);
+    const id = bodyId || "eden";
+    if (id === "eden") {
+      this.cosmosDiveBodyId = null;
+      this._cosmosMgr = mgr || null;
+      this.fpsGravity = 15.2;
+      if (mgr) {
+        mgr._activeBodyId = "eden";
+        mgr._focusedBodyId = "eden";
+        mgr._focusBodyId = "eden";
+        mgr._focusActive = !1;
+      }
+      this.diveToSurface("rainforest", !0, !0);
+      return {
+        ok: !0,
+        bodyId: "eden",
+        gravity: 1.0,
+        position: [this.freeFlyPos.x, this.freeFlyPos.y, this.freeFlyPos.z],
+      };
+    }
+    const tf = mgr?.getBodyWorldTransform?.(id) || null;
+    const rawPos = tf?.position || [0, 0, 0];
+    const cx = rawPos.x ?? rawPos[0] ?? 0;
+    const cy = rawPos.y ?? rawPos[1] ?? 0;
+    const cz = rawPos.z ?? rawPos[2] ?? 0;
+    const bodyRad = Number.isFinite(tf?.radius) ? tf.radius : 14;
+    const gravMult = Number.isFinite(tf?.gravity) ? tf.gravity : 1.0;
+    const isZeroG = gravMult <= 0.001;
+
+    this.cosmosDiveBodyId = id;
+    this._cosmosMgr = mgr || null;
+    this._cosmosBodyCenter.set(cx, cy, cz);
+    this.setFreeFly(!0, {
+      diveToSurface: !1,
+      locomotionMode: isZeroG ? "fly" : "walk",
+    });
+    this.cosmosDiveBodyId = id;
+    this._cosmosMgr = mgr || null;
+    this._cosmosBodyCenter.set(cx, cy, cz);
+    this.freeFlyDive = null;
+    this.fpsGravity = gravMult * 15.2;
+    this.fpsLocomotionMode = isZeroG ? "fly" : "walk";
+    this.fpsSwimming = !1;
+    this.fpsCrouching = !1;
+    this.fpsSliding = !1;
+    this.fpsRadialVel = 0;
+    this.freeFlyRoll = 0;
+    this.freeFlyVel.set(0, 0, 0);
+
+    const upDir = new Q();
+    const fwdDir = new Q();
+    let pitch = isZeroG ? -0.08 : 0.04;
+    if (id === "orbital_ring") {
+      this.freeFlyPos.set(cx + 66, cy + 4.5, cz);
+      upDir.copy(this.freeFlyPos).sub(this._cosmosBodyCenter).normalize();
+      fwdDir.set(0, 0, -1);
+    } else if (id === "dyson_swarm") {
+      const dr = Math.max(36, bodyRad + 4.0);
+      this.freeFlyPos.set(cx - dr, cy + 6.0, cz);
+      upDir.copy(this.freeFlyPos).sub(this._cosmosBodyCenter).normalize();
+      fwdDir.set(0, 0, 1);
+    } else {
+      // Land on Eden-facing upper hemisphere so both colony & Planet Eden fill the sky!
+      upDir.set(-cx, Math.max(12, Math.hypot(cx, cz) * 0.42), -cz);
+      if (upDir.lengthSq() < 1e-4) upDir.set(0, 1, 0);
+      upDir.normalize();
+      this._cosmosLocalDir.copy(upDir);
+      if (Number.isFinite(tf?.rotY) && Math.abs(tf.rotY) > 1e-8) {
+        this._cosmosLocalDir.applyAxisAngle(this._ffSpinAxis, -tf.rotY);
+      }
+      const surfR =
+        mgr?.getBodySurfaceRadius?.(id, this._cosmosLocalDir) ?? bodyRad;
+      this.freeFlyPos
+        .copy(this._cosmosBodyCenter)
+        .addScaledVector(upDir, surfR + this.fpsEyeHeight + 0.05);
+      fwdDir.set(-cx, 0, -cz);
+      if (fwdDir.lengthSq() < 1e-4) fwdDir.set(0, 0, -1);
+      fwdDir.normalize();
+    }
+    this.orthonormalizeForward(upDir, fwdDir);
+    this.freeFlyForward.copy(fwdDir);
+    this.freeFlyPitch = pitch;
+    this.fpsGrounded = !isZeroG;
+    this._ptPrevUp.copy(upDir);
+    this.freeFlyBiome = id;
+    this._state.focusBiome = id;
+    if (this.renderer?.camera) {
+      this.updateFreeFly(1 / 60, this.renderer.camera);
+    }
+    return {
+      ok: !0,
+      bodyId: id,
+      gravity: gravMult,
+      position: [this.freeFlyPos.x, this.freeFlyPos.y, this.freeFlyPos.z],
+    };
+  }
+  exitCosmosDive(resetCamera = !0) {
+    const wasNonEden = !!(this.cosmosDiveBodyId && this.cosmosDiveBodyId !== "eden");
+    this.cosmosDiveBodyId = null;
+    this.fpsGravity = 15.2;
+    const mgr =
+      this._cosmosMgr ||
+      (typeof window < "u" ? window.__edenGenesisExp?.cosmos : null);
+    if (mgr && wasNonEden) {
+      mgr._activeBodyId = "eden";
+      mgr._focusedBodyId = "eden";
+      mgr._focusBodyId = "eden";
+      mgr._focusActive = !1;
+    }
+    if (this.renderer?.controls) {
+      this.renderer.controls.minDistance = 58.5;
+    }
+    if (resetCamera && wasNonEden && this.renderer?.camera) {
+      this.renderer.controls?.target?.set(0, 0, 0);
+      this.renderer.camera.position.set(74, 58, 102);
+      this.renderer.camera.lookAt(0, 0, 0);
+    }
+  }
+  _updateCosmosFreeFly(i, t, n) {
+    const mgr =
+      this._cosmosMgr ||
+      (typeof window < "u" ? window.__edenGenesisExp?.cosmos : null);
+    const bodyId = this.cosmosDiveBodyId;
+    const tf = mgr?.getBodyWorldTransform?.(bodyId);
+    if (!mgr || !tf) return !1;
+
+    const rawPos = tf.position || [0, 0, 0];
+    const bodyCenter = this._cosmosBodyCenter.set(
+      rawPos.x ?? rawPos[0] ?? 0,
+      rawPos.y ?? rawPos[1] ?? 0,
+      rawPos.z ?? rawPos[2] ?? 0,
+    );
+    const bodyRad = Number.isFinite(tf.radius) ? tf.radius : 14;
+    const gravMult = Number.isFinite(tf.gravity) ? tf.gravity : 1.0;
+    const isZeroG = gravMult <= 0.001;
+    this.fpsGravity = gravMult * 15.2;
+
+    if (tf.deltaPos) {
+      this.freeFlyPos.x += tf.deltaPos.x ?? tf.deltaPos[0] ?? 0;
+      this.freeFlyPos.y += tf.deltaPos.y ?? tf.deltaPos[1] ?? 0;
+      this.freeFlyPos.z += tf.deltaPos.z ?? tf.deltaPos[2] ?? 0;
+    }
+    const dRotY = Number.isFinite(tf.deltaRotY) ? tf.deltaRotY : 0;
+    if (Math.abs(dRotY) > 1e-10) {
+      const relD = this.freeFlyPos.distanceTo(bodyCenter);
+      const spinW =
+        this.fpsLocomotionMode !== "fly"
+          ? 1
+          : Math.max(0, Math.min(1, 1 - (relD - bodyRad - 12) / 24));
+      if (spinW > 0.001) {
+        const ang = dRotY * spinW;
+        this._cosmosRelPos.copy(this.freeFlyPos).sub(bodyCenter);
+        this._cosmosRelPos.applyAxisAngle(this._ffSpinAxis, ang);
+        this.freeFlyPos.copy(bodyCenter).add(this._cosmosRelPos);
+        this.freeFlyForward.applyAxisAngle(this._ffSpinAxis, ang);
+        this.freeFlyVel.applyAxisAngle(this._ffSpinAxis, ang);
+      }
+    }
+
+    const s = 0.42,
+      o = 0.24,
+      c = 5.4;
+    const f = this.freeFlyKeys,
+      p = (f.forward ? 1 : 0) - (f.back ? 1 : 0),
+      m = (f.right ? 1 : 0) - (f.left ? 1 : 0),
+      y = (f.up || f.jump ? 1 : 0) - (f.down || f.crouch ? 1 : 0);
+
+    const sampleBodySurfR = (wp) => {
+      this._cosmosRelPos.copy(wp).sub(bodyCenter);
+      const rl = this._cosmosRelPos.length() || bodyRad;
+      this._cosmosLocalDir.copy(this._cosmosRelPos).multiplyScalar(1 / rl);
+      if (Number.isFinite(tf.rotY) && Math.abs(tf.rotY) > 1e-8) {
+        this._cosmosLocalDir.applyAxisAngle(this._ffSpinAxis, -tf.rotY);
+      }
+      return mgr.getBodySurfaceRadius?.(bodyId, this._cosmosLocalDir) ?? bodyRad;
+    };
+
+    this._cosmosRelPos.copy(this.freeFlyPos).sub(bodyCenter);
+    if (this._cosmosRelPos.lengthSq() < 1e-4) this._cosmosRelPos.set(0, bodyRad + 1, 0);
+    this._ffUp.copy(this._cosmosRelPos).normalize();
+    this._ptPrevUp.copy(this._ffUp);
+    this.orthonormalizeForward(this._ffUp, this.freeFlyForward);
+    this._ffRight.crossVectors(this.freeFlyForward, this._ffUp).normalize();
+    const cosP = Math.cos(this.freeFlyPitch),
+      sinP = Math.sin(this.freeFlyPitch);
+    this._ffLook
+      .copy(this.freeFlyForward)
+      .multiplyScalar(cosP)
+      .addScaledVector(this._ffUp, sinP)
+      .normalize();
+
+    let v = 0,
+      g = 0;
+    this.fpsColliding = !1;
+    this.fpsSwimming = !1;
+    this.fpsSlopeDeg = 0;
+    if (isZeroG && this.fpsLocomotionMode !== "fly") {
+      this.fpsLocomotionMode = "fly";
+      this.fpsGrounded = !1;
+    }
+
+    if (this.fpsLocomotionMode === "walk" && !isZeroG) {
+      const wantCrouch = !!(f.crouch || f.slow);
+      this.fpsCrouching = wantCrouch;
+      const targetEye = this.fpsCrouching ? o : s;
+      this.fpsEyeHeight += (targetEye - this.fpsEyeHeight) * (1 - Math.exp(-i * 16));
+      const hasInput = p !== 0 || m !== 0;
+      this.fpsSprinting = !!(f.turbo && !this.fpsCrouching && p > 0);
+      const baseSpd = this.fpsCrouching ? 1.4 : this.fpsSprinting ? 4.8 : 2.8,
+        spd = baseSpd * Math.max(0.5, Math.min(2.2, this.freeFlySpeedMult));
+      this._ffDesiredVel.set(0, 0, 0);
+      if (p !== 0) this._ffDesiredVel.addScaledVector(this.freeFlyForward, p);
+      if (m !== 0) this._ffDesiredVel.addScaledVector(this._ffRight, m);
+      if (this._ffDesiredVel.lengthSq() > 1e-6) {
+        this._ffDesiredVel.normalize().multiplyScalar(spd);
+      }
+      const radComp = this.freeFlyVel.dot(this._ffUp);
+      this.freeFlyVel.addScaledVector(this._ffUp, -radComp);
+      const acc = this.fpsGrounded ? (hasInput ? 20 : 26) : 5.2;
+      this.freeFlyVel.lerp(this._ffDesiredVel, 1 - Math.exp(-i * acc));
+      if (!hasInput && this.freeFlyVel.lengthSq() < 1e-4) this.freeFlyVel.set(0, 0, 0);
+
+      const wasGrounded = this.fpsGrounded;
+      let jumped = !1;
+      if (this.fpsGrounded) this.fpsCoyoteUntil = n + 120;
+      if (n <= this.fpsJumpBufferUntil && (this.fpsGrounded || n <= this.fpsCoyoteUntil)) {
+        this.fpsRadialVel = c;
+        this.fpsGrounded = !1;
+        this.fpsCoyoteUntil = 0;
+        this.fpsJumpBufferUntil = 0;
+        jumped = !0;
+        this.onFpsEvent?.({ type: "jump", surface: bodyId });
+      }
+      const effGravP = Number.isFinite(this.fpsGravity) ? this.fpsGravity : 13.8;
+      if (!this.fpsGrounded) {
+        this.fpsRadialVel = Math.max(-24, this.fpsRadialVel - effGravP * i);
+      }
+      let curRelR = this._cosmosRelPos.length();
+      this.freeFlyPos.addScaledVector(this.freeFlyVel, i);
+      curRelR = Math.max(2, curRelR + this.fpsRadialVel * i);
+      this._cosmosRelPos.copy(this.freeFlyPos).sub(bodyCenter);
+      if (this._cosmosRelPos.lengthSq() > 1e-4) {
+        this._cosmosRelPos.setLength(curRelR);
+        this.freeFlyPos.copy(bodyCenter).add(this._cosmosRelPos);
+      }
+      const surfR = sampleBodySurfR(this.freeFlyPos);
+      const Ne = surfR + this.fpsEyeHeight;
+      if (curRelR <= Ne && this.fpsRadialVel <= 0) {
+        if (!wasGrounded) {
+          const imp = Math.min(1, Math.abs(this.fpsRadialVel) / 10.5);
+          if (imp > 0.14) {
+            this.fpsLandingDip = -Math.min(0.11, 0.025 + imp * 0.085);
+            this.onFpsEvent?.({ type: "land", impact: imp, surface: bodyId });
+          }
+        }
+        this._cosmosRelPos.setLength(Ne);
+        this.freeFlyPos.copy(bodyCenter).add(this._cosmosRelPos);
+        this.fpsRadialVel = 0;
+        this.fpsGrounded = !0;
+      } else if (wasGrounded && !jumped && this.fpsRadialVel <= 0 && curRelR - Ne <= 0.45) {
+        this._cosmosRelPos.setLength(Ne);
+        this.freeFlyPos.copy(bodyCenter).add(this._cosmosRelPos);
+        this.fpsRadialVel = 0;
+        this.fpsGrounded = !0;
+      } else {
+        this.fpsGrounded = !1;
+      }
+      const hSpd = this.freeFlyVel.length();
+      if (this.fpsGrounded && hSpd > 0.25) {
+        const freq = this.fpsSprinting ? 12.8 : this.fpsCrouching ? 6.4 : 9.4;
+        this.fpsBobPhase += i * freq * Math.min(1.4, hSpd / Math.max(0.8, baseSpd));
+        const sinB = Math.sin(this.fpsBobPhase),
+          amp = this.fpsSprinting ? 0.024 : this.fpsCrouching ? 0.01 : 0.016;
+        v = sinB * amp;
+        g = Math.cos(this.fpsBobPhase * 0.5) * (amp * 0.55);
+        this.fpsLastBobSin = sinB;
+      } else {
+        this.fpsLastBobSin = 0;
+      }
+      this.freeFlyRoll += (0 - this.freeFlyRoll) * Math.min(1, i * 16);
+      if (Math.abs(this.freeFlyRoll) < 1e-4) this.freeFlyRoll = 0;
+    } else {
+      // 6DoF Flight (0g Orbital Ring / Dyson-Swarm, or jetpack over Luna / Ares / Boreas)
+      this.fpsGrounded = !1;
+      this.fpsCrouching = !1;
+      this.fpsSliding = !1;
+      this.fpsSprinting = !!f.turbo;
+      this.fpsEyeHeight += (s - this.fpsEyeHeight) * (1 - Math.exp(-i * 10));
+      const relD = this._cosmosRelPos.length();
+      const altNow = Math.max(0, relD - bodyRad);
+      let flySpd =
+        Math.max(isZeroG ? 6.0 : 2.5, Math.min(36, (isZeroG ? 8.0 : 2.5) + altNow * 0.42)) *
+        this.freeFlySpeedMult;
+      if (f.turbo) flySpd *= 2.5;
+      else if (f.slow) flySpd *= 0.35;
+      this._ffDesiredVel.set(0, 0, 0);
+      if (p !== 0) this._ffDesiredVel.addScaledVector(this._ffLook, p);
+      if (m !== 0) this._ffDesiredVel.addScaledVector(this._ffRight, m);
+      if (y !== 0) this._ffDesiredVel.addScaledVector(this._ffUp, y);
+      if (this._ffDesiredVel.lengthSq() > 1e-6) {
+        this._ffDesiredVel.normalize().multiplyScalar(flySpd);
+      }
+      this.freeFlyVel.lerp(this._ffDesiredVel, 1 - Math.exp(-i * 7.2));
+      if (this.freeFlyVel.lengthSq() < 1e-6 && this._ffDesiredVel.lengthSq() === 0) {
+        this.freeFlyVel.set(0, 0, 0);
+      }
+      this.freeFlyPos.addScaledVector(this.freeFlyVel, i);
+      this._cosmosRelPos.copy(this.freeFlyPos).sub(bodyCenter);
+      let newRelR = this._cosmosRelPos.length();
+      if (!this.fpsNoclip && !isZeroG) {
+        const surfR = sampleBodySurfR(this.freeFlyPos);
+        const minR = surfR + 0.35;
+        if (newRelR < minR) {
+          this._ptNewUp.copy(this._cosmosRelPos).normalize();
+          this._cosmosRelPos.setLength(minR);
+          this.freeFlyPos.copy(bodyCenter).add(this._cosmosRelPos);
+          const rv = this.freeFlyVel.dot(this._ptNewUp);
+          if (rv < 0) this.freeFlyVel.addScaledVector(this._ptNewUp, -rv);
+          newRelR = minR;
+          this.fpsColliding = !0;
+        }
+      } else if (newRelR < 3.0) {
+        this._cosmosRelPos.setLength(3.0);
+        this.freeFlyPos.copy(bodyCenter).add(this._cosmosRelPos);
+        newRelR = 3.0;
+      }
+      if (newRelR > 220) {
+        this._cosmosRelPos.setLength(220);
+        this.freeFlyPos.copy(bodyCenter).add(this._cosmosRelPos);
+      }
+      if (this.freeFlyPos.length() > 1200) {
+        this.freeFlyPos.setLength(1200);
+      }
+      const bank = -m * 0.09;
+      this.freeFlyRoll += (bank - this.freeFlyRoll) * Math.min(1, i * 7.5);
+    }
+
+    this._cosmosRelPos.copy(this.freeFlyPos).sub(bodyCenter);
+    if (this._cosmosRelPos.lengthSq() < 1e-4) this._cosmosRelPos.set(0, 1, 0);
+    this._ptNewUp.copy(this._cosmosRelPos).normalize();
+    this.parallelTransportBasis(this._ptPrevUp, this._ptNewUp);
+
+    if (this.fpsTrauma > 0) this.fpsTrauma = Math.max(0, this.fpsTrauma - i * 1.48);
+    this.fpsLandingDip += (0 - this.fpsLandingDip) * Math.min(1, i * 15);
+    if (Math.abs(this.fpsLandingDip) < 4e-4) this.fpsLandingDip = 0;
+    this.fpsRecoilZ += (0 - this.fpsRecoilZ) * Math.min(1, i * 16);
+    if (Math.abs(this.fpsRecoilZ) < 4e-4) this.fpsRecoilZ = 0;
+
+    this._ffUp.copy(this._ptNewUp);
+    this.orthonormalizeForward(this._ffUp, this.freeFlyForward);
+    this._ffRight.crossVectors(this.freeFlyForward, this._ffUp).normalize();
+    const S = Math.cos(this.freeFlyPitch),
+      E = Math.sin(this.freeFlyPitch);
+    this._ffLook
+      .copy(this.freeFlyForward)
+      .multiplyScalar(S)
+      .addScaledVector(this._ffUp, E)
+      .normalize();
+    this._ffCamUp.crossVectors(this._ffRight, this._ffLook).normalize();
+    if (this.fpsLocomotionMode === "fly" && Math.abs(this.freeFlyRoll) > 5e-4) {
+      this._ffCamUp.applyAxisAngle(this._ffLook, this.freeFlyRoll).normalize();
+    }
+    const bobScale = this.fpsHeadBobEnabled ? 1 : 0;
+    this._ffEyePos
+      .copy(this.freeFlyPos)
+      .addScaledVector(this._ffUp, v * bobScale + this.fpsLandingDip * (0.4 + 0.6 * bobScale))
+      .addScaledVector(this._ffRight, g * bobScale);
+    t.position.copy(this._ffEyePos);
+    t.up.copy(this._ffCamUp);
+    this._ffTargetPt.copy(this._ffEyePos).addScaledVector(this._ffLook, 12);
+    t.lookAt(this._ffTargetPt);
+    this.renderer?.updateFpsViewModel?.(
+      g * 0.45,
+      v * 0.55,
+      this.fpsLandingDip * 0.6,
+      this.fpsRecoilZ,
+    );
+    const targetFov = this.fpsSprinting
+      ? this.fpsBaseFov + 5.5
+      : this.fpsCrouching
+        ? this.fpsBaseFov - 3
+        : this.fpsBaseFov;
+    this.fpsCurrentFov += (targetFov - this.fpsCurrentFov) * Math.min(1, i * 9);
+    let projDirty = !1;
+    if (Math.abs(t.fov - this.fpsCurrentFov) > 0.08) {
+      t.fov = this.fpsCurrentFov;
+      projDirty = !0;
+    }
+    if (Math.abs(t.near - 0.05) > 0.005) {
+      t.near = 0.05;
+      projDirty = !0;
+    }
+    if (projDirty) t.updateProjectionMatrix();
+
+    this.renderer?.biomeEcosystem?.setPlayerLocalPos?.(0, -9999, 0, 0);
+    this.renderer?.setPlayerUnderwaterHint?.(!1);
+    const surfNow = sampleBodySurfR(this.freeFlyPos);
+    this.freeFlyAltitude = Math.max(
+      0,
+      this.freeFlyPos.distanceTo(bodyCenter) -
+        (surfNow + (this.fpsLocomotionMode === "walk" ? this.fpsEyeHeight : 0)),
+    );
+    this.freeFlyBiome = bodyId;
+    this.freeFlySpeedNow = Math.hypot(this.freeFlyVel.length(), this.fpsRadialVel);
+    this._state.focusBiome = bodyId;
+    this.renderer?.updateFpsExosuit?.(i, {
+      active: !0,
+      mode: this.fpsLocomotionMode,
+      grounded: this.fpsGrounded,
+      sprinting: this.fpsSprinting,
+      crouching: this.fpsCrouching,
+      swimming: !1,
+      sliding: !1,
+      mantling: !1,
+      wallRunning: !1,
+      grappling: !1,
+      speed: this.freeFlyVel.length(),
+      refRunSpeed: 4.8,
+      altitude: this.freeFlyAltitude,
+      visor: this.getVisor(),
+      bobX: g,
+      bobY: v,
+      landingDip: this.fpsLandingDip,
+      recoilZ: this.fpsRecoilZ,
+      pitch: this.freeFlyPitch,
+      eyeHeight: this.fpsEyeHeight,
+      standEyeHeight: 0.42,
+      camPos: this._ffEyePos,
+      camDir: this._ffLook,
+      upDir: this._ffUp,
+      forwardDir: this.freeFlyForward,
+      wallProximity: 0,
+      flashlightDist: 8.0,
+    });
+    return !0;
   }
   toggleFreeFly(e = !1) {
     return this.freeFlyActive
@@ -17727,19 +18773,24 @@ class v5 {
       this.setFreeFly(!0, { diveToSurface: e === "walk", locomotionMode: e });
       return;
     }
+    const isCosmos = !!(this.cosmosDiveBodyId && this.cosmosDiveBodyId !== "eden");
+    const getUp = () =>
+      isCosmos
+        ? this._ffUp.copy(this.freeFlyPos).sub(this._cosmosBodyCenter).normalize()
+        : this._ffUp.copy(this.freeFlyPos).normalize();
     if (e === "fly")
       this.fpsLocomotionMode !== "fly" &&
         ((this.fpsLocomotionMode = "fly"),
         (this.fpsGrounded = !1),
         (this.fpsCrouching = !1),
         (this.fpsSwimming = !1),
-        this._ffUp.copy(this.freeFlyPos).normalize(),
+        getUp(),
         this.freeFlyVel.addScaledVector(this._ffUp, 3.2),
         (this.fpsRadialVel = 0),
         (this.fpsTakeoffGuardUntil = performance.now() + 550),
         this.onFpsEvent?.({ type: "mode", toFly: !0 }));
     else if (this.fpsLocomotionMode === "fly") {
-      ((this.freeFlyDive = null), this._ffUp.copy(this.freeFlyPos).normalize());
+      ((this.freeFlyDive = null), getUp());
       const t = this.freeFlyVel.dot(this._ffUp);
       (this.freeFlyVel.addScaledVector(this._ffUp, -t),
         (this.fpsRadialVel = Math.max(-9, Math.min(2, t))),
@@ -18212,6 +19263,7 @@ class v5 {
   diveToSurface(e = "rainforest", t = !0, immediate = !1) {
     const i = this.renderer?.camera;
     if (!this.renderer || !i) return !1;
+    if (this.cosmosDiveBodyId) this.exitCosmosDive(!1);
     (e === "volcanic" && this.setVolcanoes(!0),
       this.freeFlyActive ||
         this.setFreeFly(!0, { diveToSurface: !1, locomotionMode: t ? "walk" : "fly" }));
@@ -18229,9 +19281,55 @@ class v5 {
         : n.normalize();
       u.set(-n.z, 0.15, n.x);
     }
-    const o = n.clone().multiplyScalar(Us + 2),
-      surf = this.renderer.getSurfaceInfoAtWorldPos?.(o),
-      c = surf?.surfaceRadius ?? Us + 0.8,
+    this.orthonormalizeForward(n, u);
+    const evalVantage = (candDir, lookTargetDir) => {
+      const sp = candDir.clone().multiplyScalar(Us + 2);
+      const sf = this.renderer.getSurfaceInfoAtWorldPos?.(sp);
+      const baseR = sf?.surfaceRadius ?? Us + 0.8;
+      const eyeR = baseR + this.fpsEyeHeight;
+      const fwd = lookTargetDir.clone();
+      this.orthonormalizeForward(candDir, fwd);
+      let block = 0;
+      for (const distAhead of [1.2, 2.0]) {
+        const probeDir = candDir.clone().addScaledVector(fwd, distAhead / Us).normalize();
+        const pSurf = this.renderer.getSurfaceInfoAtWorldPos?.(probeDir.multiplyScalar(Us + 2));
+        if (pSurf) {
+          const ov = pSurf.groundRadius - (eyeR - 0.12);
+          if (ov > block) block = ov;
+        }
+      }
+      return { surf: sf, baseR, block, fwd };
+    };
+    let best = evalVantage(n, u);
+    if (best.block > 0.02) {
+      const right = new Q().crossVectors(u, n).normalize();
+      const offsets = [
+        [0, -1.8],
+        [1.8, 0],
+        [-1.8, 0],
+        [1.6, -1.4],
+        [-1.6, -1.4],
+      ];
+      for (const [ox, oz] of offsets) {
+        const cand = n
+          .clone()
+          .addScaledVector(right, ox / Us)
+          .addScaledVector(u, oz / Us)
+          .normalize();
+        const candFwd = lm?.dir
+          ? lm.dir.clone().sub(cand).normalize()
+          : u.clone();
+        const ev = evalVantage(cand, candFwd);
+        const dryOk = !ev.surf?.isOverWater || e === "coral";
+        if (dryOk && ev.block < best.block - 0.01) {
+          n.copy(cand);
+          u.copy(ev.fwd);
+          best = ev;
+        }
+      }
+    }
+    const surf = best.surf,
+      c = best.baseR,
       h = n.clone().multiplyScalar(c + (t ? this.fpsEyeHeight : 1.35));
     this.orthonormalizeForward(n, u);
     this.fpsLocomotionMode = t ? "walk" : "fly";
@@ -18244,12 +19342,31 @@ class v5 {
       this.freeFlyRoll = 0;
       this.freeFlyVel.set(0, 0, 0);
       this.fpsRadialVel = 0;
-      this.fpsGrounded = !!t;
-      this.fpsSwimming = !!(surf && surf.isOverWater && surf.waterRadius > surf.groundRadius + 0.18);
+      if (t && !(surf && surf.isOverWater && surf.waterRadius > surf.groundRadius + 0.18)) {
+        this.renderer?.resolvePlanetObstacles?.(
+          this.freeFlyPos,
+          0.20,
+          this.fpsEyeHeight,
+          0.55,
+          !0,
+        );
+        const surfAfter = this.renderer?.getSurfaceInfoAtWorldPos?.(this.freeFlyPos);
+        if (surfAfter) {
+          this.freeFlyPos.setLength(surfAfter.groundRadius + this.fpsEyeHeight);
+        }
+      }
+      const surfFinal = this.renderer?.getSurfaceInfoAtWorldPos?.(this.freeFlyPos) ?? surf;
+      const inWater = !!(
+        surfFinal &&
+        surfFinal.isOverWater &&
+        surfFinal.waterRadius > surfFinal.groundRadius + 0.18
+      );
+      this.fpsGrounded = !!t && !inWater;
+      this.fpsSwimming = inWater;
       if (this.fpsSwimming && t) this.fpsLocomotionMode = "swim";
-      this.freeFlyBiome = surf?.biome || e;
+      this.freeFlyBiome = surfFinal?.biome || e;
       this.freeFlyAltitude = t ? 0 : 1.35;
-      this._ptPrevUp.copy(n);
+      this._ptPrevUp.copy(this.freeFlyPos).normalize();
       this.updateFreeFly(1 / 60, i);
       return !0;
     }
@@ -18298,8 +19415,11 @@ class v5 {
     if (!this.freeFlyActive) return;
     const i = Number.isFinite(e) ? e : 0,
       n = Number.isFinite(t) ? t : 0;
+    const isCosmos = !!(this.cosmosDiveBodyId && this.cosmosDiveBodyId !== "eden");
     (this.freeFlyDive && Math.hypot(i, n) > 0.04 && (this.freeFlyDive = null),
-      this._ffUp.copy(this.freeFlyPos).normalize(),
+      isCosmos
+        ? this._ffUp.copy(this.freeFlyPos).sub(this._cosmosBodyCenter).normalize()
+        : this._ffUp.copy(this.freeFlyPos).normalize(),
       Math.abs(i) > 1e-6 &&
         (this.freeFlyForward.applyAxisAngle(this._ffUp, i),
         this.orthonormalizeForward(this._ffUp, this.freeFlyForward)),
@@ -18868,7 +19988,7 @@ class v5 {
         for (let k = 0; k < obs.length; k++) {
           const o = obs[k];
           if (o.destroyed) continue;
-          const dx = loc.x - o.dirX * lLen, dy = loc.y - o.dirY * lLen, dz = loc.z - o.dirZ * lLen;
+          const dx = loc.x - o.nx * lLen, dy = loc.y - o.ny * lLen, dz = loc.z - o.nz * lLen;
           if (dx * dx + dy * dy + dz * dz < (o.radius + 0.55) ** 2) {
             hitWorld = probe.clone();
             break;
@@ -19237,12 +20357,12 @@ class v5 {
       const m = this._debugCyls[i];
       if (i < obs.length) {
         const o = obs[i];
-        dir.set(o.dirX, o.dirY, o.dirZ).normalize();
-        const r = (o.baseR || rBase);
+        dir.set(o.nx ?? o.dirX ?? 0, o.ny ?? o.dirY ?? 1, o.nz ?? o.dirZ ?? 0).normalize();
+        const r = Number.isFinite(o.seatedR) ? o.seatedR : (o.baseR || rBase);
         m.visible = !0;
         m.position.copy(dir).multiplyScalar(r);
         m.quaternion.setFromUnitVectors(upY, dir);
-        m.scale.set(o.radius || 0.35, o.height || 2.0, o.radius || 0.35);
+        m.scale.set(o.radius || 0.35, o.maxY || o.height || 2.0, o.radius || 0.35);
       } else {
         m.visible = !1;
       }
@@ -19318,14 +20438,13 @@ class v5 {
       this.renderer.camera.updateProjectionMatrix());
   }
   setWaterOverride(e) {
-    this.renderer &&
-      (e === null
-        ? (this.renderer.waterOverrideLevel = null)
-        : Number.isFinite(e) &&
-          (this.renderer.waterOverrideLevel = Math.max(
-            0.25,
-            Math.min(0.9, e),
-          )));
+    if (!this.renderer) return;
+    e === null
+      ? (this.renderer.waterOverrideLevel = null)
+      : Number.isFinite(e) &&
+        (this.renderer.waterOverrideLevel = Math.max(0.25, Math.min(0.9, e)));
+    this.renderer.updateWaterCycle?.(0, this.renderer.timeSystem?.getTimeInfo?.());
+    this.renderer.reSeatSurfaceEntities?.();
   }
   setWeather(e) {
     const t = this.renderer?.weatherSystem;
@@ -19554,6 +20673,21 @@ class v5 {
   setVoxelDdaSteps(steps) {
     this._voxelDdaSteps = Math.max(24, Math.min(128, Math.round(Number(steps) || 96)));
     this.renderer?.setVoxelDdaSteps?.(this._voxelDdaSteps);
+  }
+  setVoxelStrength(val) {
+    if (!Number.isFinite(val)) return;
+    const v = Math.max(0, Math.min(1, val));
+    if (typeof this.renderer?.setVoxelStrength === "function") {
+      this.renderer.setVoxelStrength(v);
+    } else if (this.renderer) {
+      if (this.renderer.terrainUniforms?.uVoxelStrength)
+        this.renderer.terrainUniforms.uVoxelStrength.value = v;
+      if (this.renderer.waterUniforms?.uVoxelStrength)
+        this.renderer.waterUniforms.uVoxelStrength.value = v;
+      if (this.renderer.biomeEcosystem?.uniforms?.uVoxelStrength)
+        this.renderer.biomeEcosystem.uniforms.uVoxelStrength.value = v;
+      this.renderer.reSeatSurfaceEntities?.();
+    }
   }
   getVisualParams() {
     const e = this.renderer?.getBiomeTelemetry?.();
@@ -22102,9 +23236,21 @@ class E5 {
     } catch {}
   }
   computeEffectiveDpr() {
-    const e = window.innerWidth >= 1600 ? 1 : 1.25,
+    const baseCap = window.innerWidth >= 1600 ? 1 : 1.25,
+      cfgCap = Number.isFinite(this._dprCap)
+        ? this._dprCap
+        : edenPerf.getActiveConfig?.()?.dprCap,
+      e = Number.isFinite(cfgCap) ? Math.min(baseCap, Math.max(0.5, cfgCap)) : baseCap,
       t = Math.min(window.devicePixelRatio || 1, e);
-    return Math.max(0.35, Math.min(1.25, t * this.renderScale));
+    return Math.max(0.35, Math.min(e, t * this.renderScale));
+  }
+  setDprCap(cap) {
+    if (!Number.isFinite(cap)) return;
+    const clamped = Math.max(0.5, Math.min(2.0, cap));
+    if (this._dprCap !== clamped) {
+      this._dprCap = clamped;
+      this.applyResolution();
+    }
   }
   setRenderScale(e) {
     const t = Math.max(0.5, Math.min(1, e));
@@ -22446,6 +23592,7 @@ class E5 {
           (this.transitionCanvas.style.opacity = "0")));
     }
     const _frameMs = Math.max(0.5, Math.min(250, t || 16.67));
+    edenPerf.recordFrameMs(t > 0 ? t : i, this);
     if (!this.frameHistory) {
       this.frameHistory = new Float32Array(120);
       this.frameHistory.fill(16.67);
@@ -24693,6 +25840,10 @@ class E5 {
   }
   setVoxelDdaSteps(steps) {
     this.hasPlanet && this.planet.setVoxelDdaSteps?.(steps);
+  }
+  setVoxelStrength(v) {
+    if (!Number.isFinite(v)) return;
+    this.hasPlanet && this.planet.setVoxelStrength?.(v);
   }
   setWorldAudioVolume(vol) {
     const v = Math.max(0, Math.min(1, Number.isFinite(vol) ? vol : 0.75));
@@ -35714,9 +36865,54 @@ class nU {
     this.root.remove();
   }
 }
-class sU{host;constructor(e){this.host=e}show(e,t="info",i=3400){const n=document.createElement("div");n.className=`toast toast-${t}`;const s=document.createElement("span");s.className="toast-badge",s.textContent=t==="error"?"ERR":t==="warn"?"WARN":t==="ok"?"OK":"SYS";const o=document.createElement("span");for(o.className="toast-msg",o.textContent=e,n.appendChild(s),n.appendChild(o),this.host.appendChild(n);this.host.children.length>4;)this.host.firstElementChild?.remove();requestAnimationFrame(()=>{n.classList.add("toast-visible")}),window.setTimeout(()=>{n.classList.remove("toast-visible"),window.setTimeout(()=>n.remove(),220)},i)}}const rU=new Set(["hydra","planet","portals","ab"]);function aU(r){const e=new TextEncoder().encode(r);let t="";for(let i=0;i<e.length;i++)t+=String.fromCharCode(e[i]);return btoa(t).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/g,"")}function oU(r){let e=r.replace(/-/g,"+").replace(/_/g,"/");for(;e.length%4!==0;)e+="=";const t=atob(e),i=new Uint8Array(t.length);for(let n=0;n<t.length;n++)i[n]=t.charCodeAt(n);return new TextDecoder().decode(i)}function HM(r){if(!r||typeof r!="object")return null;const e=r;if(typeof e.code!="string")return null;const t=typeof e.seed=="number"&&Number.isFinite(e.seed)?Math.max(1,Math.floor(Math.abs(e.seed))):42071,i=typeof e.timeScale=="number"&&Number.isFinite(e.timeScale)?Math.max(0,Math.min(8,e.timeScale)):1,n=typeof e.viewMode=="string"&&rU.has(e.viewMode)?e.viewMode:"hydra",s=typeof e.crossfade=="number"&&Number.isFinite(e.crossfade)?Math.max(0,Math.min(1,e.crossfade)):.5,o=typeof e.bpm=="number"&&Number.isFinite(e.bpm)?Math.max(40,Math.min(240,e.bpm)):120;return{v:1,code:e.code,seed:t,timeScale:i,viewMode:n,crossfade:s,bpm:o,presetId:typeof e.presetId=="string"?e.presetId:void 0}}function lU(r){const e=JSON.stringify(r);return`#patch=${aU(e)}`}function cU(r){if(!r||!r.includes("patch="))return null;const e=r.indexOf("patch="),t=r.slice(e+6).split("&")[0];if(!t)return null;try{const i=oU(t),n=JSON.parse(i);return HM(n)}catch{return null}}function hU(r){const e=new Blob([JSON.stringify(r,null,2)],{type:"application/json"}),t=URL.createObjectURL(e),i=document.createElement("a"),n=new Date().toISOString().replace(/[:.]/g,"-").slice(0,19);i.href=t,i.download=`eden-hydra-patch-${n}.json`,document.body.appendChild(i),i.click(),document.body.removeChild(i),setTimeout(()=>URL.revokeObjectURL(t),1e3)}async function uU(r){try{const e=await r.text(),t=JSON.parse(e);return HM(t)}catch{return null}}class dU{keepWorldOnPreset=!0;pipeline;editor;drawer;toasts;onApplyPreset;onApplyPatch;onToggleCleanStage;onOpenLauncher;onToggleCode;ac=new AbortController;btnModeMenu=document.getElementById("btn-mode-menu");statModeBadge=document.getElementById("stat-mode-badge");btnToggleCode=document.getElementById("btn-toggle-code");statFps=document.getElementById("stat-fps");statEra=document.getElementById("stat-era");statDay=document.getElementById("stat-day");viewButtons=document.querySelectorAll("#view-mode-group button[data-view]");btnViewPlanet=document.getElementById("btn-view-planet");btnViewPortals=document.getElementById("btn-view-portals");abWrap=document.getElementById("ab-crossfade-wrap");abSlider=document.getElementById("ab-crossfade");scaleButtons=document.querySelectorAll("#scale-group button[data-scale]");btnS1Mode=document.getElementById("btn-s1-mode");btnEvalAll=document.getElementById("btn-eval-all");btnPopout=document.getElementById("btn-popout");btnRecord=document.getElementById("btn-record");btnShareUrl=document.getElementById("btn-share-url");btnExportJson=document.getElementById("btn-export-json");btnImportJson=document.getElementById("btn-import-json");importInput=document.getElementById("import-json-input");btnCheatsheet=document.getElementById("btn-cheatsheet");btnHideUi=document.getElementById("btn-hide-ui");vjDock=document.getElementById("vj-dock");btnDockCollapse=document.getElementById("btn-dock-collapse");seedInput=document.getElementById("seed-input");btnSeedApply=document.getElementById("btn-seed-apply");btnSeedRandom=document.getElementById("btn-seed-random");btnSimPlay=document.getElementById("btn-sim-play");speedSlider=document.getElementById("timescale-slider");speedVal=document.getElementById("timescale-val");teleEpoch=document.getElementById("tele-epoch");teleAlive=document.getElementById("tele-alive");teleBiomass=document.getElementById("tele-biomass");teleWater=document.getElementById("tele-water");teleWeather=document.getElementById("tele-weather");teleActivity=document.getElementById("tele-activity");presetGrid=document.getElementById("preset-grid");activePresetDesc=document.getElementById("active-preset-desc");btnKeepWorld=document.getElementById("btn-keep-world");cameraButtons=document.querySelectorAll("#camera-mode-group button[data-cam]");rightDockTabs=document.querySelectorAll("#right-dock-tabs button[data-panel]");audioHeadControls=document.getElementById("audio-head-controls");fxHeadControls=document.getElementById("fx-head-controls");audioPanel=document.getElementById("audio-panel");fxPanel=document.getElementById("fx-panel");audioButtons=document.querySelectorAll("#audio-source-group button[data-audio]");btnAudioMonitor=document.getElementById("btn-audio-monitor");fftCanvas=document.getElementById("fft-meter");fftCtx;gainSlider=document.getElementById("audio-gain");gainVal=document.getElementById("audio-gain-val");smoothSlider=document.getElementById("audio-smooth");smoothVal=document.getElementById("audio-smooth-val");btnTapBpm=document.getElementById("btn-tap-bpm");bpmReadout=document.getElementById("bpm-readout");fxAlphaToggle=document.getElementById("fx-alpha-toggle");fxTerrain=document.getElementById("fx-terrain");fxTerrainVal=document.getElementById("fx-terrain-val");fxWater=document.getElementById("fx-water");fxWaterVal=document.getElementById("fx-water-val");fxAtmo=document.getElementById("fx-atmo");fxAtmoVal=document.getElementById("fx-atmo-val");fxBloom=document.getElementById("fx-bloom");fxBloomVal=document.getElementById("fx-bloom-val");fxClouds=document.getElementById("fx-clouds");fxCloudsVal=document.getElementById("fx-clouds-val");fxLights=document.getElementById("fx-lights");fxLightsVal=document.getElementById("fx-lights-val");activePresetId=_r[0].id;activeRightPanel="audio";uiIntervalId=null;fftPeaks=[0,0,0,0];constructor(e){this.pipeline=e.pipeline,this.editor=e.editor,this.drawer=e.drawer,this.toasts=e.toasts,this.onApplyPreset=e.onApplyPreset,this.onApplyPatch=e.onApplyPatch,this.onToggleCleanStage=e.onToggleCleanStage,this.onOpenLauncher=e.onOpenLauncher,this.onToggleCode=e.onToggleCode,this.fftCtx=this.fftCanvas.getContext("2d");const t=this.pipeline.features;if(this.statModeBadge&&(this.statModeBadge.textContent=t.label),this.vjDock.classList.remove("dock-collapsed"),document.body.classList.remove("dock-is-collapsed"),this.btnDockCollapse.setAttribute("aria-expanded","true"),this.btnKeepWorld.classList.toggle("active",this.keepWorldOnPreset),this.btnKeepWorld.textContent=this.keepWorldOnPreset?"Keep World":"Load Seed",this.btnS1Mode.textContent="s1: BioMap",this.btnS1Mode.classList.remove("active"),this.btnS1Mode.classList.toggle("hidden",!t.planetEden),this.btnViewPlanet?.classList.toggle("hidden",!t.planetEden),this.btnViewPortals?.classList.toggle("hidden",!t.portals),this.btnViewPortals&&!t.planetEden){const n=this.btnViewPortals.parentElement;n&&n.firstElementChild!==this.btnViewPortals&&n.insertBefore(this.btnViewPortals,n.firstElementChild)}else if(this.btnViewPortals&&this.btnViewPlanet){const n=this.btnViewPortals.parentElement,s=n?.querySelector("#btn-view-ab");n&&s&&n.insertBefore(this.btnViewPortals,s)}this.abSlider.setAttribute("aria-label",t.planetEden?"Planet to Hydra Crossfader":"Portals to Hydra Crossfader");const i=document.getElementById("btn-tab-fx");i&&i.classList.toggle("hidden",!t.planetEden),t.planetEden||this.setRightDockPanel("audio"),this.syncPopoutState(!1),this.syncRecordingState(!1,0),this.syncAudioModeUI(this.pipeline.audio.mode),this.syncViewModeUI(this.pipeline.viewMode),this.syncCodeBtn(this.editor.isVisible()),this.buildPresetButtons(),this.bindEvents(),this.registerFxMidiTargets(),this.syncFxUI(),this.startTelemetryLoop()}buildPresetButtons(){const e={signal:this.ac.signal};this.presetGrid.innerHTML="";for(const t of _r){const i=document.createElement("button");i.type="button",i.className="preset-btn",i.dataset.preset=t.id,i.textContent=t.name,i.title=t.description,i.addEventListener("click",()=>{this.onApplyPreset(t,{loadSeed:!this.keepWorldOnPreset})},e),this.presetGrid.appendChild(i)}}registerFxMidiTargets(){const e=this.pipeline.midi;if(!e)return;const t={signal:this.ac.signal},i=[{id:"fx-terrain",label:"Planet Relief",el:this.fxTerrain,min:.2,max:3,apply:n=>{this.pipeline.evaluator.clearBinding("terrain"),this.pipeline.planet.setTerrain(n)}},{id:"fx-water",label:"Water Level",el:this.fxWater,min:.28,max:.85,apply:n=>{this.pipeline.evaluator.clearBinding("water"),this.pipeline.planet.setWaterOverride(n)}},{id:"fx-atmo",label:"Atmosphere Glow",el:this.fxAtmo,min:0,max:2.4,apply:n=>{this.pipeline.evaluator.clearBinding("atmosphere"),this.pipeline.planet.setAtmosphere(n)}},{id:"fx-bloom",label:"Bloom Intensity",el:this.fxBloom,min:0,max:2,apply:n=>{this.pipeline.evaluator.clearBinding("bloom"),this.pipeline.planet.setBloom(n)}},{id:"fx-clouds",label:"Cloud Density",el:this.fxClouds,min:0,max:1.5,apply:n=>{this.pipeline.evaluator.clearBinding("cloudOpacity"),this.pipeline.planet.setCloudOpacity(n)}},{id:"fx-lights",label:"Night Lights",el:this.fxLights,min:0,max:2.8,apply:n=>{this.pipeline.evaluator.clearBinding("nightLights"),this.pipeline.planet.setNightLights(n)}}];for(const n of i)n.el.dataset.midiTarget=n.id,n.el.addEventListener("click",()=>{e.learnMode&&e.armTarget(n.id)},t),e.registerTarget({targetId:n.id,label:n.label,apply:s=>{const o=n.min+s*(n.max-n.min);n.apply(o),this.syncFxUI()}})}bindEvents(){const e={signal:this.ac.signal};this.btnModeMenu?.addEventListener("click",()=>this.onOpenLauncher(),e),this.btnToggleCode?.addEventListener("click",()=>this.onToggleCode(),e),this.viewButtons.forEach(i=>{i.addEventListener("click",()=>{const n=i.dataset.view;n&&(n==="portals"&&this.pipeline.ensurePortalsBooted(),this.pipeline.setViewMode(n),this.syncViewModeUI(n))},e)}),this.abSlider.addEventListener("input",()=>{const i=Number(this.abSlider.value);this.pipeline.setCrossfade(i)},e),this.scaleButtons.forEach(i=>{i.addEventListener("click",()=>{const n=Number(i.dataset.scale);Number.isFinite(n)&&(this.pipeline.setRenderScale(n),this.scaleButtons.forEach(s=>s.classList.toggle("active",s===i)),this.toasts.show(`Render scale set to ${n}x`,"info",1800))},e)}),this.btnS1Mode.addEventListener("click",async()=>{const i=this.pipeline.hydra.s1Mode==="biomap"?"webcam":"biomap",n=await this.pipeline.hydra.setS1Mode(i);this.btnS1Mode.textContent=n==="biomap"?"s1: BioMap":"s1: Cam",this.btnS1Mode.classList.toggle("active",n==="webcam")},e),this.btnEvalAll.addEventListener("click",()=>{this.editor.activeTab==="glsl"?this.editor.evalGlsl():this.editor.evalAll()},e),this.btnPopout.addEventListener("click",()=>{this.pipeline.togglePopout()},e),this.btnRecord.addEventListener("click",()=>{this.pipeline.toggleRecording()},e),this.btnShareUrl.addEventListener("click",async()=>{const i=this.buildCurrentPatchPayload(),n=lU(i);let s=n;try{window.history.replaceState(null,"",n),s=window.location.href}catch{}try{if(navigator.clipboard?.writeText){await navigator.clipboard.writeText(s),this.toasts.show("Shareable patch URL copied to clipboard","ok");return}}catch{}this.toasts.show("Patch encoded into URL hash","ok")},e),this.btnExportJson.addEventListener("click",()=>{hU(this.buildCurrentPatchPayload()),this.toasts.show("Patch exported as JSON","ok",2e3)},e),this.btnImportJson.addEventListener("click",()=>{this.importInput.click()},e),this.importInput.addEventListener("change",async()=>{const i=this.importInput.files?.[0];if(this.importInput.value="",!i)return;const n=await uU(i);if(!n){this.toasts.show("Invalid patch JSON file","error");return}this.onApplyPatch(n),this.toasts.show(`Loaded patch from ${i.name}`,"ok")},e),this.btnCheatsheet.addEventListener("click",()=>{const i=this.drawer.toggle();this.btnCheatsheet.classList.toggle("active",i)},e),this.btnHideUi.addEventListener("click",()=>{this.onToggleCleanStage()},e),this.btnDockCollapse.addEventListener("click",()=>{const i=this.vjDock.classList.toggle("dock-collapsed");document.body.classList.toggle("dock-is-collapsed",i),this.btnDockCollapse.setAttribute("aria-expanded",String(!i))},e);const t=()=>{const i=Number(this.seedInput.value);if(!Number.isFinite(i)||i<1)return;const n=this.pipeline.planet.setSeed(i);this.syncSeedUI(n),this.toasts.show(`Planet regenerated (seed ${n})`,"info",2e3)};this.btnSeedApply.addEventListener("click",t,e),this.seedInput.addEventListener("keydown",i=>{i.key==="Enter"&&t()},e),this.btnSeedRandom.addEventListener("click",()=>{const i=this.pipeline.planet.setSeed();this.syncSeedUI(i),this.toasts.show(`New world seeded (${i})`,"info",2e3)},e),this.btnSimPlay.addEventListener("click",()=>{const i=!this.pipeline.planet.paused;this.pipeline.planet.setPaused(i),this.syncPauseUI(i)},e),this.speedSlider.addEventListener("input",()=>{const i=Number(this.speedSlider.value);this.pipeline.evaluator.clearBinding("speed"),this.pipeline.planet.setSpeed(i),this.speedVal.textContent=`${i.toFixed(1)}x`},e),document.querySelectorAll("#vj-dock-body .evt-btn[data-evt]").forEach(i=>{i.addEventListener("click",()=>{const n=i.dataset.evt;n&&(this.triggerQuickEvent(n),i.classList.add("evt-pulse"),window.setTimeout(()=>i.classList.remove("evt-pulse"),280))},e)}),this.btnKeepWorld.addEventListener("click",()=>{this.keepWorldOnPreset=!this.keepWorldOnPreset,this.btnKeepWorld.classList.toggle("active",this.keepWorldOnPreset),this.btnKeepWorld.textContent=this.keepWorldOnPreset?"Keep World":"Load Seed",this.toasts.show(this.keepWorldOnPreset?"Presets keep your evolving planet intact":"Presets will load their curated planet seed","info",2e3)},e),this.cameraButtons.forEach(i=>{i.addEventListener("click",()=>{const n=i.dataset.cam;if(!n)return;this.pipeline.evaluator.eden.camera(n);const s=n==="walk"?"✦ Planet FPS WALK — Klik voor Pointer-Lock (WASD · Space Spring · F/2×Space = Fly · N Noclip · R Orbit)":n==="freefly"?"✦ Planet 6DoF Free-Fly — WASD · Q/Space Hoogte · F/2×Space = FPS Walk · N Noclip · R Orbit":n==="horizon"?"Horizon view":n==="tribe"?"Tracking tribe":n==="flyover"?"Low-altitude biome flyover":n==="reset"?"Camera reset":"Orbital view";this.toasts.show(s,n==="freefly"||n==="walk"?"ok":"info",n==="freefly"||n==="walk"?2400:1400)},e)}),this.rightDockTabs.forEach(i=>{i.addEventListener("click",()=>{const n=i.dataset.panel==="fx"?"fx":"audio";this.setRightDockPanel(n)},e)}),this.audioButtons.forEach(i=>{i.addEventListener("click",async()=>{const n=i.dataset.audio;n&&(await this.pipeline.audio.setMode(n),this.syncAudioModeUI(this.pipeline.audio.mode))},e)}),this.btnAudioMonitor.addEventListener("click",async()=>{const i=!this.pipeline.audio.monitorMuted;await this.pipeline.audio.setMonitorMuted(i),this.btnAudioMonitor.textContent=i?"Mute":"Audible",this.btnAudioMonitor.classList.toggle("active",!i)},e),this.gainSlider.addEventListener("input",()=>{const i=Number(this.gainSlider.value);this.pipeline.audio.setGain(i),this.gainVal.textContent=i.toFixed(2)},e),this.smoothSlider.addEventListener("input",()=>{const i=Number(this.smoothSlider.value);this.pipeline.audio.setSmooth(i),this.smoothVal.textContent=i.toFixed(2)},e),this.btnTapBpm.addEventListener("click",()=>{const i=this.pipeline.audio.tapTempo();this.syncBpmUI(i),this.btnTapBpm.classList.add("tap-flash"),window.setTimeout(()=>this.btnTapBpm.classList.remove("tap-flash"),120)},e),this.fxTerrain.addEventListener("input",()=>{const i=Number(this.fxTerrain.value);this.pipeline.evaluator.clearBinding("terrain"),this.pipeline.planet.setTerrain(i),this.fxTerrainVal.textContent=i.toFixed(2)},e),this.fxWater.addEventListener("input",()=>{const i=Number(this.fxWater.value);this.pipeline.evaluator.clearBinding("water"),this.pipeline.planet.setWaterOverride(i),this.fxWaterVal.textContent=i.toFixed(2)},e),this.fxAtmo.addEventListener("input",()=>{const i=Number(this.fxAtmo.value);this.pipeline.evaluator.clearBinding("atmosphere"),this.pipeline.planet.setAtmosphere(i),this.fxAtmoVal.textContent=i.toFixed(2)},e),this.fxBloom.addEventListener("input",()=>{const i=Number(this.fxBloom.value);this.pipeline.evaluator.clearBinding("bloom"),this.pipeline.planet.setBloom(i),this.fxBloomVal.textContent=i.toFixed(2)},e),this.fxClouds.addEventListener("input",()=>{const i=Number(this.fxClouds.value);this.pipeline.evaluator.clearBinding("cloudOpacity"),this.pipeline.planet.setCloudOpacity(i),this.fxCloudsVal.textContent=i.toFixed(2)},e),this.fxLights.addEventListener("input",()=>{const i=Number(this.fxLights.value);this.pipeline.evaluator.clearBinding("nightLights"),this.pipeline.planet.setNightLights(i),this.fxLightsVal.textContent=i.toFixed(2)},e),this.fxAlphaToggle.addEventListener("click",()=>{const n=!this.pipeline.planet.getVisualParams().transparent;this.pipeline.planet.setTransparent(n),this.syncFxUI(),this.toasts.show(n?"Alpha cutout enabled — space is transparent for .layer(planet())":"Deep space background restored","info",2e3)},e)}setRightDockPanel(e){this.activeRightPanel=e;const t=e==="fx";this.rightDockTabs.forEach(i=>{const n=i.dataset.panel===e;i.classList.toggle("active",n),i.setAttribute("aria-selected",String(n))}),this.audioHeadControls.classList.toggle("hidden",t),this.audioPanel.classList.toggle("hidden",t),this.fxHeadControls.classList.toggle("hidden",!t),this.fxPanel.classList.toggle("hidden",!t),t&&this.syncFxUI()}triggerQuickEvent(e){const t=this.pipeline.evaluator.eden;switch(e){case"storm":t.storm(),this.toasts.show("Global storm triggered","info",1800);break;case"clear":t.clear(),this.toasts.show("Skies cleared","info",1800);break;case"lightning":t.lightning(2),this.toasts.show("Lightning strike!","info",1600);break;case"fire":t.fire(2),this.toasts.show("Wildfire ignited","warn",1800);break;case"tribe":t.tribe(6),this.toasts.show("New tribe founded","ok",1800);break;case"war":t.war(),this.toasts.show("Tribal conflict erupted","warn",1800);break;case"meteor":t.event("meteor"),this.toasts.show("Meteor impact!","warn",1800);break;case"aurora":t.event("aurora"),this.toasts.show("Planetary aurora surge","ok",1800);break;case"blessing":t.blessing(),this.toasts.show("Biosphere blessing","ok",1800);break}}buildCurrentPatchPayload(){return{v:1,code:this.editor.getCode(),seed:this.pipeline.planet.state.seed,timeScale:this.pipeline.planet.timeScale,viewMode:this.pipeline.viewMode,crossfade:this.pipeline.crossfade,bpm:this.pipeline.audio.bpm,presetId:this.activePresetId}}syncCodeBtn(e){this.btnToggleCode?.classList.toggle("active",e)}syncPresetUI(e){this.activePresetId=e.id,this.activePresetDesc.textContent=e.description,this.presetGrid.querySelectorAll(".preset-btn").forEach(t=>{t.classList.toggle("active",t.dataset.preset===e.id)})}syncCameraModeUI(e){let t=e==="reset"?"orbit":e;if(t==="freefly"){const s=this.pipeline.planet.getFreeFlyTelemetry?.();s?.active&&(s.locomotionMode==="walk"||s.locomotionMode==="swim")&&(t="walk")}this.cameraButtons.forEach(i=>{i.classList.toggle("active",i.dataset.cam===t)})}syncFxUI(){const e=this.pipeline.planet.getVisualParams(),t=document.activeElement;t!==this.fxTerrain&&(this.fxTerrain.value=String(Math.max(.2,Math.min(3,e.terrain))),this.fxTerrainVal.textContent=e.terrain.toFixed(2)),t!==this.fxWater&&(this.fxWater.value=String(Math.max(.28,Math.min(.85,e.water))),this.fxWaterVal.textContent=e.water.toFixed(2)),t!==this.fxAtmo&&(this.fxAtmo.value=String(Math.max(0,Math.min(2.4,e.atmosphere))),this.fxAtmoVal.textContent=e.atmosphere.toFixed(2)),t!==this.fxBloom&&(this.fxBloom.value=String(Math.max(0,Math.min(2,e.bloom))),this.fxBloomVal.textContent=e.bloom.toFixed(2)),t!==this.fxClouds&&(this.fxClouds.value=String(Math.max(0,Math.min(1.5,e.cloudOpacity))),this.fxCloudsVal.textContent=e.cloudOpacity.toFixed(2)),t!==this.fxLights&&(this.fxLights.value=String(Math.max(0,Math.min(2.8,e.nightLights))),this.fxLightsVal.textContent=e.nightLights.toFixed(2)),this.fxAlphaToggle.classList.toggle("active",e.transparent),this.fxAlphaToggle.textContent=e.transparent?"Alpha: On":"Alpha: Off"}syncViewModeUI(e){this.viewButtons.forEach(t=>t.classList.toggle("active",t.dataset.view===e)),this.abWrap.classList.toggle("hidden",e!=="ab"),this.abSlider.value=String(this.pipeline.crossfade)}syncSeedUI(e){this.seedInput.value=String(e)}syncSpeedUI(e){const t=Math.max(0,Math.min(6,e));this.speedSlider.value=String(t),this.speedVal.textContent=`${e.toFixed(1)}x`}syncPauseUI(e){this.btnSimPlay.textContent=e?"Play":"Pause",this.btnSimPlay.classList.toggle("active",!e)}syncBpmUI(e){this.bpmReadout.textContent=String(Math.round(e))}syncAudioModeUI(e){this.audioButtons.forEach(t=>t.classList.toggle("active",t.dataset.audio===e)),this.btnAudioMonitor.disabled=e!=="test"}syncFps(e,t){const m=Number.isFinite(t)?t:(1e3/Math.max(1,e||60));this.statFps.textContent=`${e}·${Math.round(m)}ms`;this.statFps.classList.toggle("fps-90",m<=11.5);this.statFps.classList.toggle("fps-60",m>11.5&&m<=17.5);this.statFps.classList.toggle("fps-warn",m>17.5&&m<=34);this.statFps.classList.toggle("fps-bad",m>34)}syncPopoutState(e){this.btnPopout.classList.toggle("active",e),this.btnPopout.textContent=e?"Proj On":"Pop-out"}syncRecordingState(e,t){if(this.btnRecord.classList.toggle("rec-active",e),e){const i=String(Math.floor(t/60)).padStart(2,"0"),n=String(t%60).padStart(2,"0");this.btnRecord.textContent=`REC ${i}:${n}`}else this.btnRecord.textContent="Rec"}syncCheatsheetBtn(e){this.btnCheatsheet.classList.toggle("active",e)}startTelemetryLoop(){const e=()=>{const t=this.pipeline.planet.state,i=this.pipeline.portals;if(!!i&&(!this.pipeline.features.planetEden||this.pipeline.viewMode==="portals"&&i.isBooted())&&i){const s=i.state,o=(s.worldName||(s.booting?"LOADING PORTALS":"AI PORTALS")).toUpperCase(),l=s.category?s.category.toUpperCase():"";if(this.statEra.textContent=o.length>24?`${o.slice(0,23)}…`:o,s.freeFly){const c=Number.isFinite(s.portalDist)?`${Math.round(s.portalDist)}M`:"--M";this.statDay.textContent=`FREE-FLY · ${c}`}else{const c=Math.round(Math.max(0,Math.min(1,s.progress))*100);this.statDay.textContent=l?`${l} · ${c}%`:`${c}%`}}else this.statEra.textContent=t.eraName.toUpperCase(),this.statDay.textContent=`DAY ${t.day}`;this.teleEpoch.textContent=t.epoch.toFixed(2),this.teleAlive.textContent=String(t.alive),this.teleBiomass.textContent=`${Math.round(t.biomass*100)}%`,this.teleWater.textContent=`${Math.round(t.water*100)}%`,this.teleWeather.textContent=t.weatherName.toUpperCase(),this.teleActivity.textContent=`${Math.round(t.activity*100)}%`,this.drawer.updateLiveValues(),this.activeRightPanel==="audio"?this.drawFftMeter():this.syncFxUI()};e(),this.uiIntervalId=window.setInterval(e,75)}drawFftMeter(){const e=this.fftCtx;if(!e)return;const t=this.fftCanvas.width,i=this.fftCanvas.height,n=this.pipeline.audio.fft,s=Math.min(4,n.length);e.clearRect(0,0,t,i),e.fillStyle="rgba(7, 10, 14, 0.85)",e.fillRect(0,0,t,i),e.strokeStyle="rgba(255, 255, 255, 0.06)",e.lineWidth=1,e.beginPath(),e.moveTo(0,i*.5),e.lineTo(t,i*.5),e.stroke();const o=["SUB","BAS","MID","HI"],l=6,c=6,h=(t-c*2-l*(s-1))/s,u=i-14;for(let d=0;d<s;d++){const f=Math.max(0,Math.min(1,n[d]??0));this.fftPeaks[d]=Math.max(f,(this.fftPeaks[d]??0)*.9);const p=c+d*(h+l),m=Math.max(2,f*u),y=i-11-m;e.fillStyle="rgba(255, 255, 255, 0.06)",e.fillRect(p,3,h,u),e.fillStyle=f>.78?"#f2a93b":"#38d9c0",e.fillRect(p,y,h,m);const v=i-11-Math.max(2,this.fftPeaks[d]*u);e.fillStyle="#f2a93b",e.fillRect(p,v,h,1.5),e.fillStyle="rgba(182, 198, 214, 0.65)",e.font="9px JetBrains Mono, monospace",e.textAlign="center",e.fillText(o[d]??`B${d}`,p+h/2,i-2)}}dispose(){this.uiIntervalId!==null&&(clearInterval(this.uiIntervalId),this.uiIntervalId=null),this.ac.abort(),this.presetGrid.innerHTML="",this.btnViewPlanet?.classList.remove("hidden"),this.btnViewPortals?.classList.add("hidden"),this.btnS1Mode.classList.remove("hidden"),document.getElementById("btn-tab-fx")?.classList.remove("hidden");for(const e of[this.fxTerrain,this.fxWater,this.fxAtmo,this.fxBloom,this.fxClouds,this.fxLights])delete e.dataset.midiTarget}}function dd(r){const e=document.getElementById(r),t=document.createElement("canvas");return t.id=r,e&&e.parentNode&&e.parentNode.replaceChild(t,e),t}function fU(){if(document.pointerLockElement)return!0;try{if(document.getElementById("portals-frame")?.contentDocument?.pointerLockElement)return!0}catch{}return!1}function pU(){const r=document.getElementById("launcher-screen"),e=document.getElementById("stage-orbit-layer"),t=document.getElementById("code-overlay"),i=document.getElementById("editor-host"),n=document.getElementById("toast-stack"),s=document.getElementById("boot-veil"),o=document.getElementById("boot-status"),l=new sU(n);let c=null,h=!1,u;const d=()=>{window.__edenHydra={activeMode:c?.mode??null,pipeline:c?.pipeline??null,editor:c?.editor??null,hud:c?.hud??null,modePanels:c?.modePanels??null,studioBank:c?.studioBank??null,drawer:c?.drawer??null,gallery:c?.gallery??null,presets:_r,launchMode:m,returnToLauncher:p,applyPreset:(v,g)=>c?.applyPreset(v,g)??!1,toggleCleanStage:()=>c?.toggleCleanStage()??!1}},f=v=>{if(document.pointerLockElement)try{document.exitPointerLock?.()}catch{}if(c){const _=c;c=null,_.autosaveTimerId!==null&&window.clearInterval(_.autosaveTimerId),_.zenIdleTimerId!==null&&window.clearTimeout(_.zenIdleTimerId),_.titleCardTimerId!==null&&window.clearTimeout(_.titleCardTimerId);try{_.pipeline.snapshots.saveAutosave({workspaceMode:_.mode,viewMode:_.pipeline.viewMode,worldId:_.pipeline.portals?.state.worldId||"",synth:_.pipeline.planetSynth.captureSnapshotState(),immersion:_.pipeline.portals?.getImmersionSettings()??{hrtf:!0,haptics:!0,warpIntensity:.72,particles:!0,touchWorld:!0,inertia:!0,titleCard:!0,kinesthetic:!1,edenFrequency:"rare",vrOrbs:!1,vrTheremin:!1,zenAutoHide:!1}})}catch{}document.getElementById("eden-return-portal-btn")?.classList.add("hidden"),document.getElementById("eden-world-title-card")?.classList.add("hidden"),_.ac.abort(),_.cmdPalette.dispose(),_.hotkeyOverlay.dispose(),_.genesis?.dispose?.(),_.mobileHud?.dispose?.(),_.mobileStudio?.dispose?.(),_.destroyApi?.dispose?.(),window.__edenGenesis=null,window.__edenMobileHud=null,delete window.__edenDestroy,_.gallery?.dispose(),_.modePanels.dispose(),_.hud.dispose(),_.drawer.dispose(),_.editor.dispose(),_.pipeline.dispose()}i.innerHTML="";const g=document.getElementById("synth-rack-overlay");g&&(g.classList.add("hidden"),g.innerHTML="");const b=document.getElementById("portals-host");b&&(b.innerHTML="",b.style.opacity="0",b.style.pointerEvents="none");const S=document.getElementById("portal-compass-hud");S&&S.classList.add("hidden");const E=document.getElementById("portals-gallery-modal");E&&(E.classList.add("hidden"),E.innerHTML=""),document.body.classList.remove("ui-hidden","dock-is-collapsed","midi-learn-active","fps-explorer-mode","fps-pause-open"),["fps-game-hud","fps-hotbar","fps-pause-menu"].forEach(id=>document.getElementById(id)?.classList.add("hidden")),t.classList.remove("editor-collapsed");for(const _ of["multicam-canvas","transition-canvas"]){const A=document.getElementById(_);A&&(A.style.opacity="0",A.getContext("2d")?.clearRect(0,0,A.width,A.height))}dd("planet-canvas"),dd("hydra-canvas"),d(),v&&u.show()},p=()=>{h||(f(!0),l.show("Returned to Workspace Launcher — GPU & audio released","info",2e3))},m=async(v,g=null)=>{if(h)return!1;h=!0;const b=cg[v]??cg["full-studio"];o.textContent=b.planetEden?`Loading ${b.label} (WASM biosphere & Three.js r187 WebGPU)...`:`Loading ${b.label} (477 AI Portals Three.js r187)...`,s.classList.remove("boot-done");try{f(!1);const S=dd("planet-canvas"),E=dd("hydra-canvas"),_=document.getElementById("portals-host"),A=document.getElementById("transition-canvas"),P=document.getElementById("multicam-canvas"),U=(g?.presetId?Ol(g.presetId):void 0)??Ol(b.defaultPresetId)??_r[0],M=g?.seed??U.seed,B=g?.bpm??U.bpm;let $=null,W=null,C=null,T=null,N="",k=null,_gen=null,_mhud=null,_mstd=null,_dapi=null;const D=ge=>{const O=document.getElementById("eden-world-title-card");if(!O)return;const R=document.getElementById("wtc-title"),me=document.getElementById("wtc-sub"),Te=document.getElementById("wtc-musical");R&&(R.textContent=ge.title),me&&(me.textContent=ge.subtitle),Te&&(Te.textContent=ge.musical),O.classList.toggle("is-eden",!!ge.isEden),O.classList.remove("hidden","fade-out"),k!==null&&window.clearTimeout(k),k=window.setTimeout(()=>{O.classList.add("fade-out"),k=window.setTimeout(()=>{O.classList.add("hidden"),k=null},600)},3800)},F=new E5({planetCanvas:S,hydraCanvas:E,portalsHost:_,transitionCanvas:A,multicamCanvas:P,orbitLayer:e,features:b,initialSeed:M,initialBpm:B,callbacks:{onFrameStats:(ge,ms)=>{$?.syncFps(ge,ms);edenPerf.recordFrameMs(ms,F)},onRuntimeError:ge=>l.show(ge,"error",4200),onStatusMessage:(ge,O)=>l.show(ge,O),onSeedChanged:ge=>$?.syncSeedUI(ge),onSpeedChanged:ge=>$?.syncSpeedUI(ge),onPauseChanged:ge=>$?.syncPauseUI(ge),onBpmChanged:ge=>$?.syncBpmUI(ge),onCameraModeChanged:ge=>$?.syncCameraModeUI(ge),onRecordingStateChange:(ge,O)=>$?.syncRecordingState(ge,O),onPopoutStateChange:ge=>$?.syncPopoutState(ge),onBar:()=>W?.onBar(),onDeckChange:()=>W?.refreshLiveElements(),onMidiChange:()=>W?.refreshLiveElements(),onPadsChange:()=>W?.refreshLiveElements(),onSynthChange:()=>W?.refreshLiveElements(),onPortalsStateChange:ge=>{W?.refreshLiveElements();const O=`${ge.booted}:${ge.loadedWorlds}:${ge.worldId}:${ge.journeyId??""}`;T?.isOpen()&&O!==N&&(N=O,T.render())},onShaderCompiled:ge=>C?.setGlslCode(ge),onAutoPilotAdvance:()=>W?.advanceAutoPilotDeck(),onWorldTitleCard:ge=>D(ge),onEdenPortalTransition:ge=>{const O=document.getElementById("eden-return-portal-btn");O&&O.classList.toggle("hidden",!ge||!b.portals),$?.syncViewModeUI(F.viewMode)}}});await F.init();const ee=b.liveStudio?new T5(_r,()=>W?.refreshStudioUI()):null,oe=(ge,O)=>{const R=F.evaluator.evalCode(ge,O);if(!R.ok){const me=R.line?`Line ${R.line}: `:"";return l.show(`${me}${R.error??"Evaluation failed"}`,"error",4500),!1}return $?.syncFxUI(),$?.syncCameraModeUI(F.planet.getCameraMode()),W?.refreshLiveElements(),!0},fe=ge=>{const R=F.ensureCustomShader().compile(ge);return R.ok?(l.show("GLSL shader compiled → s3 / glsl()","ok",1600),!0):(l.show(`GLSL error: ${R.error??"compile failed"}`,"error",4500),!1)},ue=new qN({host:i,overlayEl:t,initialCode:g?.code??U.code,initialGlsl:ee?.slots[0]?.glslCode??Hr[0].code,enableStudioFeatures:b.liveStudio,onEval:oe,onEvalGlsl:fe,onVisibilityChange:ge=>$?.syncCodeBtn(ge)});C=ue,ue.setVisible(b.editorOpenByDefault);const J=new L5({drawerEl:document.getElementById("cheatsheet-drawer"),contentEl:document.getElementById("drawer-content"),tabsContainer:document.getElementById("drawer-tabs"),closeBtn:document.getElementById("btn-drawer-close"),getState:()=>F.planet.state,onInsertSnippet:ge=>{ue.setVisible(!0),ue.insertSnippet(ge),l.show("Inserted snippet — press Ctrl+Enter to eval","info",1800)},onToggleStateChange:ge=>$?.syncCheatsheetBtn(ge)}),ye=document.getElementById("portals-gallery-modal"),de=b.portals&&ye?new tU({modalEl:ye,pipeline:F,toasts:l,onViewModeSync:ge=>$?.syncViewModeUI(ge)}):null;T=de;let Fe=!1;const Ne=()=>(Fe=!Fe,document.body.classList.toggle("ui-hidden",Fe),Fe&&l.show("Zen Stage — press H, Ctrl+Shift+H, or Esc to restore UI","info",2400),Fe),lt=(ge,O)=>{const R=typeof ge=="string"?Ol(ge):ge;if(!R)return!1;const me=!!O?.immediate,Te=O?.loadSeed??!($?.keepWorldOnPreset??!0),Ae=!b.planetEden&&R.viewMode==="planet"?"portals":!b.portals&&R.viewMode==="portals"?"hydra":R.viewMode;me||F.triggerPresetCrossfade(800),b.portals&&(Ae==="portals"||R.code.includes("portals")||R.code.includes("s4"))&&F.ensurePortalsBooted(),b.planetEden&&(Te&&F.planet.state.seed!==R.seed&&F.planet.setSeed(R.seed),F.planet.setSunOverride(null),F.planet.setHour(11),F.planet.setWeather("clear"),F.planet.setClimate(0,0),F.planet.setSeason("auto"),F.planet.setBiodiversity(1),F.planet.setBioluminescence(1),F.planet.setSpeed(R.timeScale)),F.audio.setBpm(R.bpm),F.setViewMode(Ae),ue.setCode(R.code);const tt=ue.evalAll();return $?.syncPresetUI(R),$?.syncSeedUI(F.planet.state.seed),$?.syncSpeedUI(R.timeScale),$?.syncBpmUI(R.bpm),$?.syncViewModeUI(Ae),$?.syncFxUI(),$?.syncCameraModeUI(F.planet.getCameraMode()),W?.refreshLiveElements(),tt&&!me&&l.show(`Preset: ${R.name}`,"ok",1800),tt},Ot=ge=>{F.triggerPresetCrossfade(650);const O=!b.planetEden&&ge.viewMode==="planet"?"portals":!b.portals&&ge.viewMode==="portals"?"hydra":ge.viewMode;if(b.portals&&(O==="portals"||ge.code.includes("portals")||ge.code.includes("s4"))&&F.ensurePortalsBooted(),b.planetEden&&F.planet.state.seed!==ge.seed&&F.planet.setSeed(ge.seed),F.planet.setSpeed(ge.timeScale),F.audio.setBpm(ge.bpm),F.setCrossfade(ge.crossfade),F.setViewMode(O),ue.setCode(ge.code),ue.evalAll(),ge.presetId){const R=Ol(ge.presetId);R&&$?.syncPresetUI(R)}$?.syncSeedUI(ge.seed),$?.syncSpeedUI(ge.timeScale),$?.syncBpmUI(ge.bpm),$?.syncViewModeUI(O),$?.syncFxUI(),$?.syncCameraModeUI(F.planet.getCameraMode()),W?.refreshLiveElements()},ot=(ge,O,R,me,Te)=>{F.triggerPresetCrossfade(500),F.audio.setBpm(R),F.planet.setSpeed(me),O&&F.customShader&&(ue.setGlslCode(O),F.customShader.compile(O)),ue.setCode(ge),ue.evalAll(),$?.syncBpmUI(R),$?.syncSpeedUI(me),$?.syncFxUI(),W?.refreshLiveElements(),l.show(Te,"ok",1800)};$=new dU({pipeline:F,editor:ue,drawer:J,toasts:l,onApplyPreset:lt,onApplyPatch:Ot,onToggleCleanStage:Ne,onOpenLauncher:p,onToggleCode:()=>ue.toggleVisible()}),W=new YN({pipeline:F,editor:ue,toasts:l,studioBank:ee,onApplyPreset:lt,onLoadStudioCode:ot,onOpenLauncher:p,onOpenPortalsGallery:()=>de?.open(),onTogglePortalsGallery:()=>de?.toggle(),isPortalsGalleryOpen:()=>!!de?.isOpen()});const wt=new AbortController,ce=new nU,Dt=()=>{document.fullscreenElement?document.exitFullscreen?.().catch(()=>{}):document.documentElement.requestFullscreen?.().catch(()=>{})},At=()=>{const ge=F.captureScreenshotPng();ge?l.show(`PNG Screenshot saved: ${ge}`,"ok",2e3):l.show("Screenshot failed","warn",1800)},Ke=()=>{const ge=F.snapshots.loadAutosave();if(!ge){l.show("No previous autosave session found","info",1800);return}F.planetSynth.applySnapshotState(ge.synth),F.setImmersionSettings(ge.immersion),ge.worldId&&F.portals&&F.portals.jumpToWorld(ge.worldId),W?.refreshLiveElements(),l.show("Previous session restored!","ok",2200)},mt=()=>{const ge=[],O=F.portals,R=F.planetSynth;ge.push({id:"nl-profiler",title:"✦ Tracy Live Frame Profiler (F3)",subtitle:"120-frame ms graph, draw calls, BVH tris, SGSR & acoustics",group:"Action",shortcut:"F3",keywords:"tracy profiler fps ms performance debug",run:()=>{W?.toggleProfiler?.()}});
+class sU{host;constructor(e){this.host=e}show(e,t="info",i=3400){const n=document.createElement("div");n.className=`toast toast-${t}`;const s=document.createElement("span");s.className="toast-badge",s.textContent=t==="error"?"ERR":t==="warn"?"WARN":t==="ok"?"OK":"SYS";const o=document.createElement("span");for(o.className="toast-msg",o.textContent=e,n.appendChild(s),n.appendChild(o),this.host.appendChild(n);this.host.children.length>4;)this.host.firstElementChild?.remove();requestAnimationFrame(()=>{n.classList.add("toast-visible")}),window.setTimeout(()=>{n.classList.remove("toast-visible"),window.setTimeout(()=>n.remove(),220)},i)}}const rU=new Set(["hydra","planet","portals","ab"]);function aU(r){const e=new TextEncoder().encode(r);let t="";for(let i=0;i<e.length;i++)t+=String.fromCharCode(e[i]);return btoa(t).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/g,"")}function oU(r){let e=r.replace(/-/g,"+").replace(/_/g,"/");for(;e.length%4!==0;)e+="=";const t=atob(e),i=new Uint8Array(t.length);for(let n=0;n<t.length;n++)i[n]=t.charCodeAt(n);return new TextDecoder().decode(i)}function HM(r){if(!r||typeof r!="object")return null;const e=r;if(typeof e.code!="string")return null;const t=typeof e.seed=="number"&&Number.isFinite(e.seed)?Math.max(1,Math.floor(Math.abs(e.seed))):42071,i=typeof e.timeScale=="number"&&Number.isFinite(e.timeScale)?Math.max(0,Math.min(8,e.timeScale)):1,n=typeof e.viewMode=="string"&&rU.has(e.viewMode)?e.viewMode:"hydra",s=typeof e.crossfade=="number"&&Number.isFinite(e.crossfade)?Math.max(0,Math.min(1,e.crossfade)):.5,o=typeof e.bpm=="number"&&Number.isFinite(e.bpm)?Math.max(40,Math.min(240,e.bpm)):120;return{v:1,code:e.code,seed:t,timeScale:i,viewMode:n,crossfade:s,bpm:o,presetId:typeof e.presetId=="string"?e.presetId:void 0}}function lU(r){const e=JSON.stringify(r);return`#patch=${aU(e)}`}function cU(r){if(!r||!r.includes("patch="))return null;const e=r.indexOf("patch="),t=r.slice(e+6).split("&")[0];if(!t)return null;try{const i=oU(t),n=JSON.parse(i);return HM(n)}catch{return null}}function hU(r){const e=new Blob([JSON.stringify(r,null,2)],{type:"application/json"}),t=URL.createObjectURL(e),i=document.createElement("a"),n=new Date().toISOString().replace(/[:.]/g,"-").slice(0,19);i.href=t,i.download=`eden-hydra-patch-${n}.json`,document.body.appendChild(i),i.click(),document.body.removeChild(i),setTimeout(()=>URL.revokeObjectURL(t),1e3)}async function uU(r){try{const e=await r.text(),t=JSON.parse(e);return HM(t)}catch{return null}}class dU{keepWorldOnPreset=!0;pipeline;editor;drawer;toasts;onApplyPreset;onApplyPatch;onToggleCleanStage;onOpenLauncher;onToggleCode;ac=new AbortController;btnModeMenu=document.getElementById("btn-mode-menu");statModeBadge=document.getElementById("stat-mode-badge");btnToggleCode=document.getElementById("btn-toggle-code");statFps=document.getElementById("stat-fps");statEra=document.getElementById("stat-era");statDay=document.getElementById("stat-day");viewButtons=document.querySelectorAll("#view-mode-group button[data-view]");btnViewPlanet=document.getElementById("btn-view-planet");btnViewPortals=document.getElementById("btn-view-portals");abWrap=document.getElementById("ab-crossfade-wrap");abSlider=document.getElementById("ab-crossfade");scaleButtons=document.querySelectorAll("#scale-group button[data-scale]");btnS1Mode=document.getElementById("btn-s1-mode");btnEvalAll=document.getElementById("btn-eval-all");btnPopout=document.getElementById("btn-popout");btnRecord=document.getElementById("btn-record");btnShareUrl=document.getElementById("btn-share-url");btnExportJson=document.getElementById("btn-export-json");btnImportJson=document.getElementById("btn-import-json");importInput=document.getElementById("import-json-input");btnCheatsheet=document.getElementById("btn-cheatsheet");btnHideUi=document.getElementById("btn-hide-ui");vjDock=document.getElementById("vj-dock");btnDockCollapse=document.getElementById("btn-dock-collapse");seedInput=document.getElementById("seed-input");btnSeedApply=document.getElementById("btn-seed-apply");btnSeedRandom=document.getElementById("btn-seed-random");btnSimPlay=document.getElementById("btn-sim-play");speedSlider=document.getElementById("timescale-slider");speedVal=document.getElementById("timescale-val");teleEpoch=document.getElementById("tele-epoch");teleAlive=document.getElementById("tele-alive");teleBiomass=document.getElementById("tele-biomass");teleWater=document.getElementById("tele-water");teleWeather=document.getElementById("tele-weather");teleActivity=document.getElementById("tele-activity");presetGrid=document.getElementById("preset-grid");activePresetDesc=document.getElementById("active-preset-desc");btnKeepWorld=document.getElementById("btn-keep-world");cameraButtons=document.querySelectorAll("#camera-mode-group button[data-cam]");rightDockTabs=document.querySelectorAll("#right-dock-tabs button[data-panel]");audioHeadControls=document.getElementById("audio-head-controls");fxHeadControls=document.getElementById("fx-head-controls");audioPanel=document.getElementById("audio-panel");fxPanel=document.getElementById("fx-panel");audioButtons=document.querySelectorAll("#audio-source-group button[data-audio]");btnAudioMonitor=document.getElementById("btn-audio-monitor");fftCanvas=document.getElementById("fft-meter");fftCtx;gainSlider=document.getElementById("audio-gain");gainVal=document.getElementById("audio-gain-val");smoothSlider=document.getElementById("audio-smooth");smoothVal=document.getElementById("audio-smooth-val");btnTapBpm=document.getElementById("btn-tap-bpm");bpmReadout=document.getElementById("bpm-readout");fxAlphaToggle=document.getElementById("fx-alpha-toggle");fxTerrain=document.getElementById("fx-terrain");fxTerrainVal=document.getElementById("fx-terrain-val");fxWater=document.getElementById("fx-water");fxWaterVal=document.getElementById("fx-water-val");fxAtmo=document.getElementById("fx-atmo");fxAtmoVal=document.getElementById("fx-atmo-val");fxBloom=document.getElementById("fx-bloom");fxBloomVal=document.getElementById("fx-bloom-val");fxClouds=document.getElementById("fx-clouds");fxCloudsVal=document.getElementById("fx-clouds-val");fxLights=document.getElementById("fx-lights");fxLightsVal=document.getElementById("fx-lights-val");activePresetId=_r[0].id;activeRightPanel="audio";uiIntervalId=null;fftPeaks=[0,0,0,0];constructor(e){this.pipeline=e.pipeline,this.editor=e.editor,this.drawer=e.drawer,this.toasts=e.toasts,this.onApplyPreset=e.onApplyPreset,this.onApplyPatch=e.onApplyPatch,this.onToggleCleanStage=e.onToggleCleanStage,this.onOpenLauncher=e.onOpenLauncher,this.onToggleCode=e.onToggleCode,this.fftCtx=this.fftCanvas.getContext("2d");const t=this.pipeline.features;if(this.statModeBadge&&(this.statModeBadge.textContent=t.label),this.vjDock.classList.remove("dock-collapsed"),document.body.classList.remove("dock-is-collapsed"),this.btnDockCollapse.setAttribute("aria-expanded","true"),this.btnKeepWorld.classList.toggle("active",this.keepWorldOnPreset),this.btnKeepWorld.textContent=this.keepWorldOnPreset?"Keep World":"Load Seed",this.btnS1Mode.textContent="s1: BioMap",this.btnS1Mode.classList.remove("active"),this.btnS1Mode.classList.toggle("hidden",!t.planetEden),this.btnViewPlanet?.classList.toggle("hidden",!t.planetEden),this.btnViewPortals?.classList.toggle("hidden",!t.portals),this.btnViewPortals&&!t.planetEden){const n=this.btnViewPortals.parentElement;n&&n.firstElementChild!==this.btnViewPortals&&n.insertBefore(this.btnViewPortals,n.firstElementChild)}else if(this.btnViewPortals&&this.btnViewPlanet){const n=this.btnViewPortals.parentElement,s=n?.querySelector("#btn-view-ab");n&&s&&n.insertBefore(this.btnViewPortals,s)}this.abSlider.setAttribute("aria-label",t.planetEden?"Planet to Hydra Crossfader":"Portals to Hydra Crossfader");const i=document.getElementById("btn-tab-fx");i&&i.classList.toggle("hidden",!t.planetEden),t.planetEden||this.setRightDockPanel("audio"),this.syncPopoutState(!1),this.syncRecordingState(!1,0),this.syncAudioModeUI(this.pipeline.audio.mode),this.syncViewModeUI(this.pipeline.viewMode),this.syncCodeBtn(this.editor.isVisible()),this.buildPresetButtons(),this.bindEvents(),this.registerFxMidiTargets(),this.syncFxUI(),this.startTelemetryLoop()}buildPresetButtons(){const e={signal:this.ac.signal};this.presetGrid.innerHTML="";for(const t of _r){const i=document.createElement("button");i.type="button",i.className="preset-btn",i.dataset.preset=t.id,i.textContent=t.name,i.title=t.description,i.addEventListener("click",()=>{this.onApplyPreset(t,{loadSeed:!this.keepWorldOnPreset})},e),this.presetGrid.appendChild(i)}}registerFxMidiTargets(){const e=this.pipeline.midi;if(!e)return;const t={signal:this.ac.signal},i=[{id:"fx-terrain",label:"Planet Relief",el:this.fxTerrain,min:.2,max:3,apply:n=>{this.pipeline.evaluator.clearBinding("terrain"),this.pipeline.planet.setTerrain(n)}},{id:"fx-water",label:"Water Level",el:this.fxWater,min:.28,max:.85,apply:n=>{this.pipeline.evaluator.clearBinding("water"),this.pipeline.planet.setWaterOverride(n)}},{id:"fx-atmo",label:"Atmosphere Glow",el:this.fxAtmo,min:0,max:2.4,apply:n=>{this.pipeline.evaluator.clearBinding("atmosphere"),this.pipeline.planet.setAtmosphere(n)}},{id:"fx-bloom",label:"Bloom Intensity",el:this.fxBloom,min:0,max:2,apply:n=>{this.pipeline.evaluator.clearBinding("bloom"),this.pipeline.planet.setBloom(n)}},{id:"fx-clouds",label:"Cloud Density",el:this.fxClouds,min:0,max:1.5,apply:n=>{this.pipeline.evaluator.clearBinding("cloudOpacity"),this.pipeline.planet.setCloudOpacity(n)}},{id:"fx-lights",label:"Night Lights",el:this.fxLights,min:0,max:2.8,apply:n=>{this.pipeline.evaluator.clearBinding("nightLights"),this.pipeline.planet.setNightLights(n)}}];for(const n of i)n.el.dataset.midiTarget=n.id,n.el.addEventListener("click",()=>{e.learnMode&&e.armTarget(n.id)},t),e.registerTarget({targetId:n.id,label:n.label,apply:s=>{const o=n.min+s*(n.max-n.min);n.apply(o),this.syncFxUI()}})}bindEvents(){const e={signal:this.ac.signal};this.btnModeMenu?.addEventListener("click",()=>this.onOpenLauncher(),e),this.btnToggleCode?.addEventListener("click",()=>this.onToggleCode(),e),this.viewButtons.forEach(i=>{i.addEventListener("click",()=>{const n=i.dataset.view;n&&(n==="portals"&&this.pipeline.ensurePortalsBooted(),this.pipeline.setViewMode(n),this.syncViewModeUI(n))},e)}),this.abSlider.addEventListener("input",()=>{const i=Number(this.abSlider.value);this.pipeline.setCrossfade(i)},e),this.scaleButtons.forEach(i=>{i.addEventListener("click",()=>{const n=Number(i.dataset.scale);Number.isFinite(n)&&(this.pipeline.setRenderScale(n),this.scaleButtons.forEach(s=>s.classList.toggle("active",s===i)),this.toasts.show(`Render scale set to ${n}x`,"info",1800))},e)}),this.btnS1Mode.addEventListener("click",async()=>{const i=this.pipeline.hydra.s1Mode==="biomap"?"webcam":"biomap",n=await this.pipeline.hydra.setS1Mode(i);this.btnS1Mode.textContent=n==="biomap"?"s1: BioMap":"s1: Cam",this.btnS1Mode.classList.toggle("active",n==="webcam")},e),this.btnEvalAll.addEventListener("click",()=>{this.editor.activeTab==="glsl"?this.editor.evalGlsl():this.editor.evalAll()},e),this.btnPopout.addEventListener("click",()=>{this.pipeline.togglePopout()},e),this.btnRecord.addEventListener("click",()=>{this.pipeline.toggleRecording()},e),this.btnShareUrl.addEventListener("click",async()=>{const i=this.buildCurrentPatchPayload(),n=lU(i);let s=n;try{window.history.replaceState(null,"",n),s=window.location.href}catch{}try{if(navigator.clipboard?.writeText){await navigator.clipboard.writeText(s),this.toasts.show("Shareable patch URL copied to clipboard","ok");return}}catch{}this.toasts.show("Patch encoded into URL hash","ok")},e),this.btnExportJson.addEventListener("click",()=>{hU(this.buildCurrentPatchPayload()),this.toasts.show("Patch exported as JSON","ok",2e3)},e),this.btnImportJson.addEventListener("click",()=>{this.importInput.click()},e),this.importInput.addEventListener("change",async()=>{const i=this.importInput.files?.[0];if(this.importInput.value="",!i)return;const n=await uU(i);if(!n){this.toasts.show("Invalid patch JSON file","error");return}this.onApplyPatch(n),this.toasts.show(`Loaded patch from ${i.name}`,"ok")},e),this.btnCheatsheet.addEventListener("click",()=>{const i=this.drawer.toggle();this.btnCheatsheet.classList.toggle("active",i)},e),this.btnHideUi.addEventListener("click",()=>{this.onToggleCleanStage()},e),this.btnDockCollapse.addEventListener("click",()=>{const i=this.vjDock.classList.toggle("dock-collapsed");document.body.classList.toggle("dock-is-collapsed",i),this.btnDockCollapse.setAttribute("aria-expanded",String(!i))},e);const t=()=>{const i=Number(this.seedInput.value);if(!Number.isFinite(i)||i<1)return;const n=this.pipeline.planet.setSeed(i);this.syncSeedUI(n),this.toasts.show(`Planet regenerated (seed ${n})`,"info",2e3)};this.btnSeedApply.addEventListener("click",t,e),this.seedInput.addEventListener("keydown",i=>{i.key==="Enter"&&t()},e),this.btnSeedRandom.addEventListener("click",()=>{const i=this.pipeline.planet.setSeed();this.syncSeedUI(i),this.toasts.show(`New world seeded (${i})`,"info",2e3)},e),this.btnSimPlay.addEventListener("click",()=>{const i=!this.pipeline.planet.paused;this.pipeline.planet.setPaused(i),this.syncPauseUI(i)},e),this.speedSlider.addEventListener("input",()=>{const i=Number(this.speedSlider.value);this.pipeline.evaluator.clearBinding("speed"),this.pipeline.planet.setSpeed(i),this.speedVal.textContent=`${i.toFixed(1)}x`},e),document.querySelectorAll("#vj-dock-body .evt-btn[data-evt]").forEach(i=>{i.addEventListener("click",()=>{const n=i.dataset.evt;n&&(this.triggerQuickEvent(n),i.classList.add("evt-pulse"),window.setTimeout(()=>i.classList.remove("evt-pulse"),280))},e)}),this.btnKeepWorld.addEventListener("click",()=>{this.keepWorldOnPreset=!this.keepWorldOnPreset,this.btnKeepWorld.classList.toggle("active",this.keepWorldOnPreset),this.btnKeepWorld.textContent=this.keepWorldOnPreset?"Keep World":"Load Seed",this.toasts.show(this.keepWorldOnPreset?"Presets keep your evolving planet intact":"Presets will load their curated planet seed","info",2e3)},e),this.cameraButtons.forEach(i=>{i.addEventListener("click",()=>{const n=i.dataset.cam;if(!n)return;this.pipeline.evaluator.eden.camera(n);const s=n==="walk"?"✦ Planet FPS WALK — Klik voor Pointer-Lock (WASD · Space Spring · F/2×Space = Fly · N Noclip · R Orbit)":n==="freefly"?"✦ Planet 6DoF Free-Fly — WASD · Q/Space Hoogte · F/2×Space = FPS Walk · N Noclip · R Orbit":n==="horizon"?"Horizon view":n==="tribe"?"Tracking tribe":n==="flyover"?"Low-altitude biome flyover":n==="reset"?"Camera reset":"Orbital view";this.toasts.show(s,n==="freefly"||n==="walk"?"ok":"info",n==="freefly"||n==="walk"?2400:1400)},e)}),this.rightDockTabs.forEach(i=>{i.addEventListener("click",()=>{const n=i.dataset.panel==="fx"?"fx":"audio";this.setRightDockPanel(n)},e)}),this.audioButtons.forEach(i=>{i.addEventListener("click",async()=>{const n=i.dataset.audio;n&&(await this.pipeline.audio.setMode(n),this.syncAudioModeUI(this.pipeline.audio.mode))},e)}),this.btnAudioMonitor.addEventListener("click",async()=>{const i=!this.pipeline.audio.monitorMuted;await this.pipeline.audio.setMonitorMuted(i),this.btnAudioMonitor.textContent=i?"Mute":"Audible",this.btnAudioMonitor.classList.toggle("active",!i)},e),this.gainSlider.addEventListener("input",()=>{const i=Number(this.gainSlider.value);this.pipeline.audio.setGain(i),this.gainVal.textContent=i.toFixed(2)},e),this.smoothSlider.addEventListener("input",()=>{const i=Number(this.smoothSlider.value);this.pipeline.audio.setSmooth(i),this.smoothVal.textContent=i.toFixed(2)},e),this.btnTapBpm.addEventListener("click",()=>{const i=this.pipeline.audio.tapTempo();this.syncBpmUI(i),this.btnTapBpm.classList.add("tap-flash"),window.setTimeout(()=>this.btnTapBpm.classList.remove("tap-flash"),120)},e),this.fxTerrain.addEventListener("input",()=>{const i=Number(this.fxTerrain.value);this.pipeline.evaluator.clearBinding("terrain"),this.pipeline.planet.setTerrain(i),this.fxTerrainVal.textContent=i.toFixed(2)},e),this.fxWater.addEventListener("input",()=>{const i=Number(this.fxWater.value);this.pipeline.evaluator.clearBinding("water"),this.pipeline.planet.setWaterOverride(i),this.fxWaterVal.textContent=i.toFixed(2)},e),this.fxAtmo.addEventListener("input",()=>{const i=Number(this.fxAtmo.value);this.pipeline.evaluator.clearBinding("atmosphere"),this.pipeline.planet.setAtmosphere(i),this.fxAtmoVal.textContent=i.toFixed(2)},e),this.fxBloom.addEventListener("input",()=>{const i=Number(this.fxBloom.value);this.pipeline.evaluator.clearBinding("bloom"),this.pipeline.planet.setBloom(i),this.fxBloomVal.textContent=i.toFixed(2)},e),this.fxClouds.addEventListener("input",()=>{const i=Number(this.fxClouds.value);this.pipeline.evaluator.clearBinding("cloudOpacity"),this.pipeline.planet.setCloudOpacity(i),this.fxCloudsVal.textContent=i.toFixed(2)},e),this.fxLights.addEventListener("input",()=>{const i=Number(this.fxLights.value);this.pipeline.evaluator.clearBinding("nightLights"),this.pipeline.planet.setNightLights(i),this.fxLightsVal.textContent=i.toFixed(2)},e),this.fxAlphaToggle.addEventListener("click",()=>{const n=!this.pipeline.planet.getVisualParams().transparent;this.pipeline.planet.setTransparent(n),this.syncFxUI(),this.toasts.show(n?"Alpha cutout enabled — space is transparent for .layer(planet())":"Deep space background restored","info",2e3)},e)}setRightDockPanel(e){this.activeRightPanel=e;const t=e==="fx";this.rightDockTabs.forEach(i=>{const n=i.dataset.panel===e;i.classList.toggle("active",n),i.setAttribute("aria-selected",String(n))}),this.audioHeadControls.classList.toggle("hidden",t),this.audioPanel.classList.toggle("hidden",t),this.fxHeadControls.classList.toggle("hidden",!t),this.fxPanel.classList.toggle("hidden",!t),t&&this.syncFxUI()}triggerQuickEvent(e){const t=this.pipeline.evaluator.eden;switch(e){case"storm":t.storm(),this.toasts.show("Global storm triggered","info",1800);break;case"clear":t.clear(),this.toasts.show("Skies cleared","info",1800);break;case"lightning":t.lightning(2),this.toasts.show("Lightning strike!","info",1600);break;case"fire":t.fire(2),this.toasts.show("Wildfire ignited","warn",1800);break;case"tribe":t.tribe(6),this.toasts.show("New tribe founded","ok",1800);break;case"war":t.war(),this.toasts.show("Tribal conflict erupted","warn",1800);break;case"meteor":t.event("meteor"),this.toasts.show("Meteor impact!","warn",1800);break;case"aurora":t.event("aurora"),this.toasts.show("Planetary aurora surge","ok",1800);break;case"blessing":t.blessing(),this.toasts.show("Biosphere blessing","ok",1800);break}}buildCurrentPatchPayload(){return{v:1,code:this.editor.getCode(),seed:this.pipeline.planet.state.seed,timeScale:this.pipeline.planet.timeScale,viewMode:this.pipeline.viewMode,crossfade:this.pipeline.crossfade,bpm:this.pipeline.audio.bpm,presetId:this.activePresetId}}syncCodeBtn(e){this.btnToggleCode?.classList.toggle("active",e)}syncPresetUI(e){this.activePresetId=e.id,this.activePresetDesc.textContent=e.description,this.presetGrid.querySelectorAll(".preset-btn").forEach(t=>{t.classList.toggle("active",t.dataset.preset===e.id)})}syncCameraModeUI(e){let t=e==="reset"?"orbit":e;if(t==="freefly"){const s=this.pipeline.planet.getFreeFlyTelemetry?.();s?.active&&(s.locomotionMode==="walk"||s.locomotionMode==="swim")&&(t="walk")}this.cameraButtons.forEach(i=>{i.classList.toggle("active",i.dataset.cam===t)})}syncFxUI(){const e=this.pipeline.planet.getVisualParams(),t=document.activeElement;t!==this.fxTerrain&&(this.fxTerrain.value=String(Math.max(.2,Math.min(3,e.terrain))),this.fxTerrainVal.textContent=e.terrain.toFixed(2)),t!==this.fxWater&&(this.fxWater.value=String(Math.max(.28,Math.min(.85,e.water))),this.fxWaterVal.textContent=e.water.toFixed(2)),t!==this.fxAtmo&&(this.fxAtmo.value=String(Math.max(0,Math.min(2.4,e.atmosphere))),this.fxAtmoVal.textContent=e.atmosphere.toFixed(2)),t!==this.fxBloom&&(this.fxBloom.value=String(Math.max(0,Math.min(2,e.bloom))),this.fxBloomVal.textContent=e.bloom.toFixed(2)),t!==this.fxClouds&&(this.fxClouds.value=String(Math.max(0,Math.min(1.5,e.cloudOpacity))),this.fxCloudsVal.textContent=e.cloudOpacity.toFixed(2)),t!==this.fxLights&&(this.fxLights.value=String(Math.max(0,Math.min(2.8,e.nightLights))),this.fxLightsVal.textContent=e.nightLights.toFixed(2)),this.fxAlphaToggle.classList.toggle("active",e.transparent),this.fxAlphaToggle.textContent=e.transparent?"Alpha: On":"Alpha: Off"}syncViewModeUI(e){this.viewButtons.forEach(t=>t.classList.toggle("active",t.dataset.view===e)),this.abWrap.classList.toggle("hidden",e!=="ab"),this.abSlider.value=String(this.pipeline.crossfade)}syncSeedUI(e){this.seedInput.value=String(e)}syncSpeedUI(e){const t=Math.max(0,Math.min(6,e));this.speedSlider.value=String(t),this.speedVal.textContent=`${e.toFixed(1)}x`}syncPauseUI(e){this.btnSimPlay.textContent=e?"Play":"Pause",this.btnSimPlay.classList.toggle("active",!e)}syncBpmUI(e){this.bpmReadout.textContent=String(Math.round(e))}syncAudioModeUI(e){this.audioButtons.forEach(t=>t.classList.toggle("active",t.dataset.audio===e)),this.btnAudioMonitor.disabled=e!=="test"}syncFps(e,t){const m=Number.isFinite(t)?t:(1e3/Math.max(1,e||60));this.statFps.textContent=`${e}·${Math.round(m)}ms`;this.statFps.classList.toggle("fps-90",m<=11.5);this.statFps.classList.toggle("fps-60",m>11.5&&m<=17.5);this.statFps.classList.toggle("fps-warn",m>17.5&&m<=34);this.statFps.classList.toggle("fps-bad",m>34)}syncPopoutState(e){this.btnPopout.classList.toggle("active",e),this.btnPopout.textContent=e?"Proj On":"Pop-out"}syncRecordingState(e,t){if(this.btnRecord.classList.toggle("rec-active",e),e){const i=String(Math.floor(t/60)).padStart(2,"0"),n=String(t%60).padStart(2,"0");this.btnRecord.textContent=`REC ${i}:${n}`}else this.btnRecord.textContent="Rec"}syncCheatsheetBtn(e){this.btnCheatsheet.classList.toggle("active",e)}startTelemetryLoop(){const e=()=>{const t=this.pipeline.planet.state,i=this.pipeline.portals;if(!!i&&(!this.pipeline.features.planetEden||this.pipeline.viewMode==="portals"&&i.isBooted())&&i){const s=i.state,o=(s.worldName||(s.booting?"LOADING PORTALS":"AI PORTALS")).toUpperCase(),l=s.category?s.category.toUpperCase():"";if(this.statEra.textContent=o.length>24?`${o.slice(0,23)}…`:o,s.freeFly){const c=Number.isFinite(s.portalDist)?`${Math.round(s.portalDist)}M`:"--M";this.statDay.textContent=`FREE-FLY · ${c}`}else{const c=Math.round(Math.max(0,Math.min(1,s.progress))*100);this.statDay.textContent=l?`${l} · ${c}%`:`${c}%`}}else this.statEra.textContent=t.eraName.toUpperCase(),this.statDay.textContent=`DAY ${t.day}`;this.teleEpoch.textContent=t.epoch.toFixed(2),this.teleAlive.textContent=String(t.alive),this.teleBiomass.textContent=`${Math.round(t.biomass*100)}%`,this.teleWater.textContent=`${Math.round(t.water*100)}%`,this.teleWeather.textContent=t.weatherName.toUpperCase(),this.teleActivity.textContent=`${Math.round(t.activity*100)}%`,this.drawer.updateLiveValues(),this.activeRightPanel==="audio"?this.drawFftMeter():this.syncFxUI()};e(),this.uiIntervalId=window.setInterval(e,75)}drawFftMeter(){const e=this.fftCtx;if(!e)return;const t=this.fftCanvas.width,i=this.fftCanvas.height,n=this.pipeline.audio.fft,s=Math.min(4,n.length);e.clearRect(0,0,t,i),e.fillStyle="rgba(7, 10, 14, 0.85)",e.fillRect(0,0,t,i),e.strokeStyle="rgba(255, 255, 255, 0.06)",e.lineWidth=1,e.beginPath(),e.moveTo(0,i*.5),e.lineTo(t,i*.5),e.stroke();const o=["SUB","BAS","MID","HI"],l=6,c=6,h=(t-c*2-l*(s-1))/s,u=i-14;for(let d=0;d<s;d++){const f=Math.max(0,Math.min(1,n[d]??0));this.fftPeaks[d]=Math.max(f,(this.fftPeaks[d]??0)*.9);const p=c+d*(h+l),m=Math.max(2,f*u),y=i-11-m;e.fillStyle="rgba(255, 255, 255, 0.06)",e.fillRect(p,3,h,u),e.fillStyle=f>.78?"#f2a93b":"#38d9c0",e.fillRect(p,y,h,m);const v=i-11-Math.max(2,this.fftPeaks[d]*u);e.fillStyle="#f2a93b",e.fillRect(p,v,h,1.5),e.fillStyle="rgba(182, 198, 214, 0.65)",e.font="9px JetBrains Mono, monospace",e.textAlign="center",e.fillText(o[d]??`B${d}`,p+h/2,i-2)}}dispose(){this.uiIntervalId!==null&&(clearInterval(this.uiIntervalId),this.uiIntervalId=null),this.ac.abort(),this.presetGrid.innerHTML="",this.btnViewPlanet?.classList.remove("hidden"),this.btnViewPortals?.classList.add("hidden"),this.btnS1Mode.classList.remove("hidden"),document.getElementById("btn-tab-fx")?.classList.remove("hidden");for(const e of[this.fxTerrain,this.fxWater,this.fxAtmo,this.fxBloom,this.fxClouds,this.fxLights])delete e.dataset.midiTarget}}function dd(r){const e=document.getElementById(r),t=document.createElement("canvas");return t.id=r,e&&e.parentNode&&e.parentNode.replaceChild(t,e),t}function fU(){if(document.pointerLockElement)return!0;try{if(document.getElementById("portals-frame")?.contentDocument?.pointerLockElement)return!0}catch{}return!1}function pU(){const r=document.getElementById("launcher-screen"),e=document.getElementById("stage-orbit-layer"),t=document.getElementById("code-overlay"),i=document.getElementById("editor-host"),n=document.getElementById("toast-stack"),s=document.getElementById("boot-veil"),o=document.getElementById("boot-status"),l=new sU(n);let c=null,h=!1,u;const d=()=>{window.__edenHydra={activeMode:c?.mode??null,pipeline:c?.pipeline??null,editor:c?.editor??null,hud:c?.hud??null,modePanels:c?.modePanels??null,studioBank:c?.studioBank??null,drawer:c?.drawer??null,gallery:c?.gallery??null,presets:_r,launchMode:m,returnToLauncher:p,applyPreset:(v,g)=>c?.applyPreset(v,g)??!1,toggleCleanStage:()=>c?.toggleCleanStage()??!1}},f=v=>{if(document.pointerLockElement)try{document.exitPointerLock?.()}catch{}if(c){const _=c;c=null,_.autosaveTimerId!==null&&window.clearInterval(_.autosaveTimerId),_.zenIdleTimerId!==null&&window.clearTimeout(_.zenIdleTimerId),_.titleCardTimerId!==null&&window.clearTimeout(_.titleCardTimerId);try{_.pipeline.snapshots.saveAutosave({workspaceMode:_.mode,viewMode:_.pipeline.viewMode,worldId:_.pipeline.portals?.state.worldId||"",synth:_.pipeline.planetSynth.captureSnapshotState(),immersion:_.pipeline.portals?.getImmersionSettings()??{hrtf:!0,haptics:!0,warpIntensity:.72,particles:!0,touchWorld:!0,inertia:!0,titleCard:!0,kinesthetic:!1,edenFrequency:"rare",vrOrbs:!1,vrTheremin:!1,zenAutoHide:!1}})}catch{}document.getElementById("eden-return-portal-btn")?.classList.add("hidden"),document.getElementById("eden-world-title-card")?.classList.add("hidden"),_.ac.abort(),_.cmdPalette.dispose(),_.hotkeyOverlay.dispose(),_.genesis?.dispose?.(),_.mobileHud?.dispose?.(),_.mobileStudio?.dispose?.(),_.destroyApi?.dispose?.(),_.perfUnsub?.(),_.phase2Api?.dispose?.(),_.phase3Api?.dispose?.(),_.genesisExp?.dispose?.(),window.__edenGenesis=null,window.__edenMobileHud=null,delete window.__edenDestroy,delete window.__edenPhase2,delete window.__edenPhase3,delete window.__edenApi,delete window.__edenGenesisExp,_.gallery?.dispose(),_.modePanels.dispose(),_.hud.dispose(),_.drawer.dispose(),_.editor.dispose(),_.pipeline.dispose()}i.innerHTML="";const g=document.getElementById("synth-rack-overlay");g&&(g.classList.add("hidden"),g.innerHTML="");const b=document.getElementById("portals-host");b&&(b.innerHTML="",b.style.opacity="0",b.style.pointerEvents="none");const S=document.getElementById("portal-compass-hud");S&&S.classList.add("hidden");const E=document.getElementById("portals-gallery-modal");E&&(E.classList.add("hidden"),E.innerHTML=""),document.body.classList.remove("ui-hidden","dock-is-collapsed","midi-learn-active","fps-explorer-mode","fps-pause-open"),["fps-game-hud","fps-hotbar","fps-pause-menu"].forEach(id=>document.getElementById(id)?.classList.add("hidden")),t.classList.remove("editor-collapsed");for(const _ of["multicam-canvas","transition-canvas"]){const A=document.getElementById(_);A&&(A.style.opacity="0",A.getContext("2d")?.clearRect(0,0,A.width,A.height))}dd("planet-canvas"),dd("hydra-canvas"),d(),v&&u.show()},p=()=>{h||(f(!0),l.show("Returned to Workspace Launcher — GPU & audio released","info",2e3))},m=async(v,g=null)=>{if(h)return!1;h=!0;const b=cg[v]??cg["full-studio"];o.textContent=b.planetEden?`Loading ${b.label} (WASM biosphere & Three.js r187 WebGPU)...`:`Loading ${b.label} (477 AI Portals Three.js r187)...`,s.classList.remove("boot-done");try{f(!1);const S=dd("planet-canvas"),E=dd("hydra-canvas"),_=document.getElementById("portals-host"),A=document.getElementById("transition-canvas"),P=document.getElementById("multicam-canvas"),U=(g?.presetId?Ol(g.presetId):void 0)??Ol(b.defaultPresetId)??_r[0],M=g?.seed??U.seed,B=g?.bpm??U.bpm;let $=null,W=null,C=null,T=null,N="",k=null,_gen=null,_mhud=null,_mstd=null,_dapi=null;const D=ge=>{const O=document.getElementById("eden-world-title-card");if(!O)return;const R=document.getElementById("wtc-title"),me=document.getElementById("wtc-sub"),Te=document.getElementById("wtc-musical");R&&(R.textContent=ge.title),me&&(me.textContent=ge.subtitle),Te&&(Te.textContent=ge.musical),O.classList.toggle("is-eden",!!ge.isEden),O.classList.remove("hidden","fade-out"),k!==null&&window.clearTimeout(k),k=window.setTimeout(()=>{O.classList.add("fade-out"),k=window.setTimeout(()=>{O.classList.add("hidden"),k=null,c&&(c.titleCardTimerId=null)},600),c&&(c.titleCardTimerId=k)},3800),c&&(c.titleCardTimerId=k)},F=new E5({planetCanvas:S,hydraCanvas:E,portalsHost:_,transitionCanvas:A,multicamCanvas:P,orbitLayer:e,features:b,initialSeed:M,initialBpm:B,callbacks:{onFrameStats:(ge,ms)=>{$?.syncFps(ge,ms)},onRuntimeError:ge=>l.show(ge,"error",4200),onStatusMessage:(ge,O)=>l.show(ge,O),onSeedChanged:ge=>$?.syncSeedUI(ge),onSpeedChanged:ge=>$?.syncSpeedUI(ge),onPauseChanged:ge=>$?.syncPauseUI(ge),onBpmChanged:ge=>$?.syncBpmUI(ge),onCameraModeChanged:ge=>$?.syncCameraModeUI(ge),onRecordingStateChange:(ge,O)=>$?.syncRecordingState(ge,O),onPopoutStateChange:ge=>$?.syncPopoutState(ge),onBar:()=>W?.onBar(),onDeckChange:()=>W?.refreshLiveElements(),onMidiChange:()=>W?.refreshLiveElements(),onPadsChange:()=>W?.refreshLiveElements(),onSynthChange:()=>W?.refreshLiveElements(),onPortalsStateChange:ge=>{W?.refreshLiveElements();const O=`${ge.booted}:${ge.loadedWorlds}:${ge.worldId}:${ge.journeyId??""}`;T?.isOpen()&&O!==N&&(N=O,T.render())},onShaderCompiled:ge=>C?.setGlslCode(ge),onAutoPilotAdvance:()=>W?.advanceAutoPilotDeck(),onWorldTitleCard:ge=>D(ge),onEdenPortalTransition:ge=>{const O=document.getElementById("eden-return-portal-btn");O&&O.classList.toggle("hidden",!ge||!b.portals),$?.syncViewModeUI(F.viewMode)}}});await F.init();const ee=b.liveStudio?new T5(_r,()=>W?.refreshStudioUI()):null,oe=(ge,O)=>{const R=F.evaluator.evalCode(ge,O);if(!R.ok){const me=R.line?`Line ${R.line}: `:"";return l.show(`${me}${R.error??"Evaluation failed"}`,"error",4500),!1}return $?.syncFxUI(),$?.syncCameraModeUI(F.planet.getCameraMode()),W?.refreshLiveElements(),!0},fe=ge=>{const R=F.ensureCustomShader().compile(ge);return R.ok?(l.show("GLSL shader compiled → s3 / glsl()","ok",1600),!0):(l.show(`GLSL error: ${R.error??"compile failed"}`,"error",4500),!1)},ue=new qN({host:i,overlayEl:t,initialCode:g?.code??U.code,initialGlsl:ee?.slots[0]?.glslCode??Hr[0].code,enableStudioFeatures:b.liveStudio,onEval:oe,onEvalGlsl:fe,onVisibilityChange:ge=>$?.syncCodeBtn(ge)});C=ue,ue.setVisible(b.editorOpenByDefault);const J=new L5({drawerEl:document.getElementById("cheatsheet-drawer"),contentEl:document.getElementById("drawer-content"),tabsContainer:document.getElementById("drawer-tabs"),closeBtn:document.getElementById("btn-drawer-close"),getState:()=>F.planet.state,onInsertSnippet:ge=>{ue.setVisible(!0),ue.insertSnippet(ge),l.show("Inserted snippet — press Ctrl+Enter to eval","info",1800)},onToggleStateChange:ge=>$?.syncCheatsheetBtn(ge)}),ye=document.getElementById("portals-gallery-modal"),de=b.portals&&ye?new tU({modalEl:ye,pipeline:F,toasts:l,onViewModeSync:ge=>$?.syncViewModeUI(ge)}):null;T=de;let Fe=!1;const Ne=()=>(Fe=!Fe,document.body.classList.toggle("ui-hidden",Fe),Fe&&l.show("Zen Stage — press H, Ctrl+Shift+H, or Esc to restore UI","info",2400),Fe),lt=(ge,O)=>{const R=typeof ge=="string"?Ol(ge):ge;if(!R)return!1;const me=!!O?.immediate,Te=O?.loadSeed??!($?.keepWorldOnPreset??!0),Ae=!b.planetEden&&R.viewMode==="planet"?"portals":!b.portals&&R.viewMode==="portals"?"hydra":R.viewMode;me||F.triggerPresetCrossfade(800),b.portals&&(Ae==="portals"||R.code.includes("portals")||R.code.includes("s4"))&&F.ensurePortalsBooted(),b.planetEden&&(Te&&F.planet.state.seed!==R.seed&&F.planet.setSeed(R.seed),F.planet.setSunOverride(null),F.planet.setHour(11),F.planet.setWeather("clear"),F.planet.setClimate(0,0),F.planet.setSeason("auto"),F.planet.setBiodiversity(1),F.planet.setBioluminescence(1),F.planet.setSpeed(R.timeScale)),F.audio.setBpm(R.bpm),F.setViewMode(Ae),ue.setCode(R.code);const tt=ue.evalAll();return $?.syncPresetUI(R),$?.syncSeedUI(F.planet.state.seed),$?.syncSpeedUI(R.timeScale),$?.syncBpmUI(R.bpm),$?.syncViewModeUI(Ae),$?.syncFxUI(),$?.syncCameraModeUI(F.planet.getCameraMode()),W?.refreshLiveElements(),tt&&!me&&l.show(`Preset: ${R.name}`,"ok",1800),tt},Ot=ge=>{F.triggerPresetCrossfade(650);const O=!b.planetEden&&ge.viewMode==="planet"?"portals":!b.portals&&ge.viewMode==="portals"?"hydra":ge.viewMode;if(b.portals&&(O==="portals"||ge.code.includes("portals")||ge.code.includes("s4"))&&F.ensurePortalsBooted(),b.planetEden&&F.planet.state.seed!==ge.seed&&F.planet.setSeed(ge.seed),F.planet.setSpeed(ge.timeScale),F.audio.setBpm(ge.bpm),F.setCrossfade(ge.crossfade),F.setViewMode(O),ue.setCode(ge.code),ue.evalAll(),ge.presetId){const R=Ol(ge.presetId);R&&$?.syncPresetUI(R)}$?.syncSeedUI(ge.seed),$?.syncSpeedUI(ge.timeScale),$?.syncBpmUI(ge.bpm),$?.syncViewModeUI(O),$?.syncFxUI(),$?.syncCameraModeUI(F.planet.getCameraMode()),W?.refreshLiveElements()},ot=(ge,O,R,me,Te)=>{F.triggerPresetCrossfade(500),F.audio.setBpm(R),F.planet.setSpeed(me),O&&F.customShader&&(ue.setGlslCode(O),F.customShader.compile(O)),ue.setCode(ge),ue.evalAll(),$?.syncBpmUI(R),$?.syncSpeedUI(me),$?.syncFxUI(),W?.refreshLiveElements(),l.show(Te,"ok",1800)};$=new dU({pipeline:F,editor:ue,drawer:J,toasts:l,onApplyPreset:lt,onApplyPatch:Ot,onToggleCleanStage:Ne,onOpenLauncher:p,onToggleCode:()=>ue.toggleVisible()}),W=new YN({pipeline:F,editor:ue,toasts:l,studioBank:ee,onApplyPreset:lt,onLoadStudioCode:ot,onOpenLauncher:p,onOpenPortalsGallery:()=>de?.open(),onTogglePortalsGallery:()=>de?.toggle(),isPortalsGalleryOpen:()=>!!de?.isOpen()});const wt=new AbortController,ce=new nU,Dt=()=>{document.fullscreenElement?document.exitFullscreen?.().catch(()=>{}):document.documentElement.requestFullscreen?.().catch(()=>{})},At=()=>{const ge=F.captureScreenshotPng();ge?l.show(`PNG Screenshot saved: ${ge}`,"ok",2e3):l.show("Screenshot failed","warn",1800)},Ke=()=>{const ge=F.snapshots.loadAutosave();if(!ge){l.show("No previous autosave session found","info",1800);return}F.planetSynth.applySnapshotState(ge.synth),F.setImmersionSettings(ge.immersion),ge.worldId&&F.portals&&F.portals.jumpToWorld(ge.worldId),W?.refreshLiveElements(),l.show("Previous session restored!","ok",2200)},mt=()=>{const ge=[],O=F.portals,R=F.planetSynth;ge.push({id:"nl-profiler",title:"✦ Tracy Live Frame Profiler (F3)",subtitle:"120-frame ms graph, draw calls, BVH tris, SGSR & acoustics",group:"Action",shortcut:"F3",keywords:"tracy profiler fps ms performance debug",run:()=>{W?.toggleProfiler?.()}});
 ge.push({id:"nl-bvh",title:"✦ 3D BVH & Collision Wireframe Debug (Shift+F3)",subtitle:"Visualiseer vloeren, steile muren, water & akoestische raycasts in 3D",group:"Action",shortcut:"Shift+F3",keywords:"bvh wireframe debug draw collision",run:()=>{F.toggleDebugBvh(),W?.refreshLiveElements()}});
 ge.push({id:"nl-console",title:"✦ In-Game Dev Console (~)",subtitle:"Runtime-commando's (visor, sgsr, spawn crystal, gravity, world, benchmark)",group:"Action",shortcut:"~",keywords:"console debug terminal commands",run:()=>{W?.toggleDevConsole?.()}});
 ge.push({id:"nl-visor",title:"✦ Wissel Tactische Visor (Off / NVG / Thermal FLIR / 3D Sonar)",subtitle:"Huidige visor cyclen — ook via Hydra: visor('thermal')",group:"Action",shortcut:"X",keywords:"visor night vision nvg thermal flir sonar shader",run:()=>{const vm=F.cycleVisor();l.show(`✦ Visor → ${vm.toUpperCase()}`,"ok",1600)}});
 ge.push({id:"nl-sgsr",title:"✦ Qualcomm SGSR v1 GPU Spatial Upscaling Aan/Uit",subtitle:"Edge-directed spatial sharpening voor 0.5x/0.75x & Meta Quest 3",group:"Action",keywords:"sgsr snapdragon upscaling quest3 shader",run:()=>{const on=F.setSgsr(!F.getSgsr());l.show(on?"✦ SGSR v1 Spatial Upscaling AAN":"✦ SGSR v1 UIT","ok",1600)}});
-ge.push({id:"ckd-arsenal",title:"☠ Toggle Destroy Arsenal (G)",subtitle:"Wissel Explorer ↔ 8-wapen Destroy Arsenal (Chainsaw · Shotgun · Minigun · Railgun · Rocket · Napalm · Plasma · Mini-Nuke)",group:"Destroy",shortcut:"G",keywords:"destroy kill arsenal weapon chainsaw shotgun minigun railgun rocket nuke",run:()=>{window.__edenDestroy?.toggleLoadout?.();W?.refreshLiveElements()}});ge.push({id:"ckd-wheel",title:"☠ Open Destroy Weapon Wheel (R)",subtitle:"8-segments radiaal wapenwiel",group:"Destroy",shortcut:"R",keywords:"weapon wheel radial arsenal",run:()=>{window.__edenDestroy?.arsenal?.toggleRadial?.()}});ge.push({id:"ckd-populate",title:"☠ Portals: Populate Living Targets",subtitle:"Spawn 20 levende wezens & stammen in de huidige portal-wereld",group:"Destroy",keywords:"spawn targets enemies tribes portals rampage",run:()=>{window.__edenDestroy?.populateTargets?.(20)}});ge.push({id:"ckd-crack",title:"💥 Planet: Crack Planet Core",subtitle:"Scheur de kern open met gloeiende lava-kloven & uitbarstingen",group:"Destroy",keywords:"crack core apocalypse lava fissure planet",run:()=>{F.planetDestruction?.crackPlanetCore?.();l.show("💥 PLANET CORE CRACKED!","warn",2600)}});ge.push({id:"ckd-restore",title:"↺ Herstel Wereld (Restore World)",subtitle:"Herstel alle gesloopte bomen, gebouwen, kathedralen, wezens, decals & kraters",group:"Destroy",keywords:"restore reset heal undo world",run:()=>{window.__edenDestroy?.restoreWorld?.()}});ge.push({id:"ckd-bp-copy",title:"⧉ Kopieer Portal Blueprint (#build=)",subtitle:"Exporteer huidige AI Portal voxel-edits als deelbare #build=v1: URL-hash",group:"Build",keywords:"blueprint copy export share build hash voxel",run:()=>{const code=F.portals?.exportBlueprintCode?.();if(!code){l.show("Open eerst een AI Portal-wereld met voxel-edits","info",2000);return}try{window.location.hash=code.startsWith("#")?code:"#"+code}catch{}try{navigator.clipboard?.writeText?.(window.location.href)}catch{}l.show("Blueprint gekopieerd naar URL-hash & klembord!","ok",2400)}});ge.push({id:"ckd-bp-import",title:"⧠ Importeer Portal Blueprint (#build=)",subtitle:"Plak een #build=v1:... code om gedeelde voxel-bouw direct te laden",group:"Build",keywords:"blueprint import paste load build hash voxel",run:()=>{const code=window.prompt("Plak #build=v1:... blueprint-code:",window.location.hash.startsWith("#build=v1:")?window.location.hash:"");if(!code)return;const r=F.portals?.importBlueprintCode?.(code.trim());if(r&&r.ok!==!1)l.show("Blueprint geladen in portal-wereld!","ok",2200);else l.show("Blueprint import mislukt","warn",2200)}});ge.push({id:"ckd-kit-ghost",title:"◇ Toggle Ghost-Slot Kit Preview",subtitle:"Toon/verberg de gloeiende voxel stamp/kit plaatsingspreview in AI Portals",group:"Build",keywords:"ghost kit preview stamp voxel build",run:()=>{const next=!window.__edenKitGhostOn;window.__edenKitGhostOn=next;F.portals?.setKitGhostEnabled?.(next);l.show(`Ghost-Slot Kit Preview → ${next?"ON":"OFF"}`,"info",1600)}});ge.push({id:"p2-logic-bay",title:"⧗ Patchable Logic-to-Hydra Bay",subtitle:"Open/sluit het patchbare logica-circuit dat Hydra, Synth & Voxels aanstuurt",group:"Studio",keywords:"logic circuit hydra synth patch bay gates",run:()=>{window.__edenPhase2?.logicBay?.toggle?.()}});ge.push({id:"p2-timestop",title:"❄ Toggle Time-Stop Freeze (T)",subtitle:"Bevries/hervat projectielen, explosies, debris & meteoren mid-air",group:"Destroy",keywords:"time stop freeze pause projectiles slowmo",run:()=>{const fr=window.__edenPhase2?.toggleTimeFrozen?.();l.show(fr?"❄ TIME-STOP FREEZE ON":"▶ TIME RESUMED","info",1500)}});ge.push({id:"p2-hand-spells",title:"✋ Toggle Webcam Hand-Gesture Spells",subtitle:"Activeer lokale offline hand-tracking spreuken (geen CDN, opt-in webcam)",group:"XR",keywords:"hand tracking webcam gesture spells xr magic",run:()=>{window.__edenPhase2?.handSpells?.toggle?.()}});ge.push({id:"p2-heatmap",title:"◈ Thermal Heatmap Visor (Inferno)",subtitle:"Schakel wetenschappelijke Inferno/Magma heatmap-visor met iso-contouren in",group:"View",keywords:"heatmap inferno thermal visor flir contour",run:()=>{const vm=F.setVisor?.("heatmap")||F.planet?.renderer?.visualEffects?.setVisor?.("heatmap");l.show(`◈ Visor → ${String(vm||"heatmap").toUpperCase()}`,"ok",1500)}});ge.push({id:"p3-rig-rover",title:"🤖 Spawn Voxel Rover",subtitle:"Plaats een bestuurbaar 100%-voxel voertuig op planeet Eden",group:"Voxels",keywords:"voxel rig rover vehicle spawn drive",run:()=>{const r=window.__edenApi?.invoke?.("rig.spawn",{kind:"voxel-rover"});l.show(r?.ok?"🤖 Voxel Rover gespawnd!":"Rover kon niet spawnen","ok",1600)}});ge.push({id:"p3-rig-skiff",title:"🛸 Spawn Voxel Hover-Skiff",subtitle:"Plaats een zwevende voxel skiff met emiters & motors",group:"Voxels",keywords:"voxel rig skiff hover spawn fly",run:()=>{const r=window.__edenApi?.invoke?.("rig.spawn",{kind:"voxel-skiff"});l.show(r?.ok?"🛸 Voxel Hover-Skiff gespawnd!":"Skiff kon niet spawnen","ok",1600)}});ge.push({id:"p3-rig-turret",title:"🎯 Spawn Voxel Turret",subtitle:"Plaats een gearticuleerde voxel-geschuttoren met piston/emitter",group:"Voxels",keywords:"voxel rig turret cannon spawn",run:()=>{const r=window.__edenApi?.invoke?.("rig.spawn",{kind:"voxel-turret"});l.show(r?.ok?"🎯 Voxel Turret gespawnd!":"Turret kon niet spawnen","ok",1600)}});ge.push({id:"p3-observer-cam",title:"🎥 Toggle Observer Camera Director",subtitle:"Automatische regiecamera langs interessante stammen & inslagen",group:"Genesis",keywords:"observer camera director auto cinema genesis",run:()=>{const on=window.__edenPhase3?.observerCamera?.toggle?.();l.show(on?"🎥 Observer Camera Director AAN":"🎥 Observer Camera UIT","info",1600)}});ge.push({id:"p3-sweep",title:"🧬 Run 45-Era Determinism Sweep",subtitle:"Draai een bit-identieke 45-era beschavingssimulatie & toon hash",group:"Genesis",keywords:"determinism sweep hash seed eras civilization",run:()=>{const res=window.__edenApi?.invoke?.("civ.runDeterminismSweep",{seed:42071,eras:45});l.show(res?.ok?`🧬 Sweep #${res.sweep?.hash} (${res.sweep?.peakPopulation} pop)`:"Sweep fout","ok",2400)}});ge.push({id:"p3-rival-god",title:"👁 Toggle Rival God AI",subtitle:"Autonome AI-rivaal die rigs, weer en fluisteringen stuurt via API",group:"Genesis",keywords:"rival god ai agent autonomous sandbox",run:()=>{const on=window.__edenPhase3?.rivalGod?.toggle?.();l.show(on?"👁 Rival God AI ACTIEF":"👁 Rival God AI GEPAUZEERD","info",1800)}});ge.push({id:"p3-voxel-mode",title:"🧱 Toggle Voxel Core Mode",subtitle:"Schakel volledige planeet- & watervoxelisatie (1.0 ↔ 0.0)",group:"Voxels",keywords:"voxel core toggle strength planet terrain water",run:()=>{const cur=window.__edenPhase3?.getVoxelMode?.();const nx=window.__edenPhase3?.setVoxelMode?.(!cur);l.show(nx?"🧱 Voxel Core Mode AAN (1.0)":"🧱 Voxel Core Mode UIT (0.0)","ok",1600)}});ge.push({id:"exp-start-oersoep",title:"🦠 Start Oersoep Evolutie (Era 0)",subtitle:"Reset evolutie naar eencellig leven & 6-gen DNA-matrix",group:"Genesis",keywords:"oersoep single cell dna evolution start preset era 0",run:()=>{const r=window.__edenApi?.invoke?.("evo.startPreset",{preset:"oersoep"});l.show(r?.ok?"🦠 Oersoep gestart (Era 0)":"Start fout","ok",1800)}});ge.push({id:"exp-next-era",title:"⏭ Volgende Exponentiële Era",subtitle:"Spring één tijdperk vooruit (Eencellig → Kardashev II Dyson)",group:"Genesis",keywords:"next era advance kardashev evolution jump",run:()=>{const r=window.__edenApi?.invoke?.("evo.advanceEra",{count:1});l.show(r?.ok?`⏭ Era ${r.state?.eraIndex??""} · ${r.state?.eraName??""}`:"Era fout","ok",1800)}});ge.push({id:"exp-focus-luna",title:"🌙 Focus Voxel-Maan Luna",subtitle:"Zoom naar Luna (0.38g) met destructible kolonies",group:"Kosmos",keywords:"luna moon focus colony voxel cosmos",run:()=>{const r=window.__edenApi?.invoke?.("cosmos.focusBody",{bodyId:"luna"});l.show(r?.ok?"🌙 Focus → Luna (0.38g)":"Luna niet bereikbaar","ok",1600)}});ge.push({id:"exp-focus-ares",title:"🔴 Focus Planeet Ares",subtitle:"Zoom naar Ares (0.62g) met voxel-ruimtehavens",group:"Kosmos",keywords:"ares mars planet focus colony voxel cosmos",run:()=>{const r=window.__edenApi?.invoke?.("cosmos.focusBody",{bodyId:"ares"});l.show(r?.ok?"🔴 Focus → Ares (0.62g)":"Ares niet bereikbaar","ok",1600)}});ge.push({id:"exp-focus-boreas",title:"🧊 Focus Planeet Boreas",subtitle:"Zoom naar ijsreus Boreas (1.25g) met cryo-stations",group:"Kosmos",keywords:"boreas ice planet ring focus cosmos",run:()=>{const r=window.__edenApi?.invoke?.("cosmos.focusBody",{bodyId:"boreas"});l.show(r?.ok?"🧊 Focus → Boreas (1.25g)":"Boreas niet bereikbaar","ok",1600)}});ge.push({id:"exp-focus-ring",title:"🛸 Focus Orbitale Ring",subtitle:"Zoom naar de sloopbare 16-segments Orbitale Ring (0g)",group:"Kosmos",keywords:"orbital ring tether focus cosmos destroy",run:()=>{const r=window.__edenApi?.invoke?.("cosmos.focusBody",{bodyId:"orbital_ring"});l.show(r?.ok?"🛸 Focus → Orbitale Ring (0g)":"Ring niet bereikbaar","ok",1600)}});ge.push({id:"exp-focus-dyson",title:"☀️ Focus Dyson-Swarm",subtitle:"Zoom naar de 24-node Voxel Dyson-Swarm rond de zon",group:"Kosmos",keywords:"dyson swarm sun kardashev 2 focus cosmos",run:()=>{const r=window.__edenApi?.invoke?.("cosmos.focusBody",{bodyId:"dyson_swarm"});l.show(r?.ok?"☀️ Focus → Dyson-Swarm (0g)":"Swarm niet bereikbaar","ok",1600)}});ge.push({id:"exp-great-filter",title:"☣ Trigger Great Filter Crisis",subtitle:"Activeer een Great Filter (Pandemie / AI / Klimaat / Nanoswarm)",group:"Genesis",keywords:"great filter crisis pandemic ai climate grey goo",run:()=>{const r=window.__edenApi?.invoke?.("cosmos.setGreatFilters",{enabled:!0,trigger:"pandemic"});l.show(r?.ok?"☣ Great Filter geactiveerd!":"Filter fout","warn",1800)}});ge.push({id:"exp-restore-cosmos",title:"↺ Herstel Kosmos",subtitle:"Repareer alle megasteden, Ring, Dyson-Swarm, kolonies & vloten",group:"Kosmos",keywords:"restore cosmos repair megastructures ring dyson",run:()=>{const r=window.__edenApi?.invoke?.("cosmos.restoreCosmos",{});l.show(r?.ok?"↺ Kosmos volledig hersteld!":"Herstel fout","ok",1800)}});ge.push({id:"nl-crystal",title:"✦ Spawn Breekbaar OpenFracture Kristal (Shift+T)",subtitle:"Plaats een kristal om te verbrijzelen met een Orb (T) of Power Slide",group:"Action",shortcut:"Shift+T",keywords:"crystal fracture shatter physics orb",run:()=>{F.spawnBreakableCrystal(1),l.show("✦ Breekbaar kristal gespawnd — vuur met T / LMB!","ok",1600)}});if(O&&(ge.push({id:"eden-summon",title:"✦ Open Speciaal Portaal naar Planet Eden",subtitle:"Plaats het gouden Eden-portaal recht voor je (Desktop WASM / VR 3D)",group:"Eden",keywords:"planet eden speciaal portaal gouden biosphere",run:()=>{O.summonEdenPortal(),l.show("✦ Golden Planet Eden portal opened ahead!","ok",2200)}}),ge.push({id:"eden-enter",title:"✦ Duik Direct in Planet Eden",subtitle:F.hasPlanet?"Tweerichtings-overstap naar live WASM Planet Eden":"6DoF 3D Planet Eden & ringen",group:"Eden",keywords:"planet eden enter 3d rings",run:()=>void F.enterEdenDestination()}),(O.state.inEdenWorld||F.viewMode==="planet")&&ge.push({id:"eden-exit",title:"✦ Terug van Planet Eden naar AI Portals",subtitle:"Duik terug in de 471 AI Portals werelden",group:"Eden",run:()=>F.returnFromEdenToPortals()})),F.hasPlanet){const Te=F.planet.isFreeFly();ge.push({id:"planet-freefly-toggle",title:Te?"✦ Planet Eden: Returned to Orbit":"✦ Planet Eden: FPS Walk / Vrij Vliegen (tussen bomen)",subtitle:"Seamless Walk ↔ Fly op de bol (WASD · Space Spring / ×2 Vlieg · C Buk · Shift Sprint · E Interact · F Walk/Fly)",group:"Eden",keywords:"planet eden fps walk lopen vrij vliegen freefly bomen bos landschap oppervlak",run:()=>{F.viewMode==="portals"&&F.setViewMode("planet");const Ae=F.planet.toggleFreeFly(!0);W?.refreshLiveElements(),l.show(Ae?"✦ Planet FPS Walk/Fly AAN — landing tussen de bomen!":"Returned to Orbit",Ae?"ok":"info",2e3)}},{id:"planet-walk-fly-switch",title:"✦ Planet Eden: Seamless wissel Walk ↔ Fly (F / 2× Space)",subtitle:"Schakel direct tussen lopen met sferische zwaartekracht en 6DoF vliegen",group:"Eden",keywords:"fps walk fly jetpack wissel lopen vliegen seamless",run:()=>{F.viewMode==="portals"&&F.setViewMode("planet");const Ae=F.planet.toggleWalkFly();W?.refreshLiveElements(),l.show(Ae==="fly"?"✦ Seamless → 6DoF FLY":"✦ Seamless → FPS WALK","ok",1500)}},{id:"planet-dive-rainforest",title:"✦ Planet Eden: Land in FPS Walk — Regenwoud",subtitle:"Loop direct tussen de 5.000+ boomstammen & vuurvliegjes",group:"Eden",keywords:"bomen bos regenwoud rainforest duik oppervlak freefly walk fps",run:()=>{F.viewMode==="portals"&&F.setViewMode("planet"),F.planet.diveToSurface("rainforest",!0),W?.refreshLiveElements()}},{id:"planet-dive-desert",title:"✦ Planet Eden: Duik in landschap — Woestijn & Mesa",subtitle:"Vlieg laag langs rode rotsformaties & cactussen",group:"Eden",keywords:"woestijn desert mesa duinen landschap freefly",run:()=>{F.viewMode==="portals"&&F.setViewMode("planet"),F.planet.diveToSurface("desert"),W?.refreshLiveElements()}},{id:"planet-dive-coral",title:"✦ Planet Eden: Duik in landschap — Koraalrif & Kust",subtitle:"Scheer laag over turquoise koraalriffen & manta’s",group:"Eden",keywords:"koraal coral oceaan rif kust water freefly",run:()=>{F.viewMode==="portals"&&F.setViewMode("planet"),F.planet.diveToSurface("coral"),W?.refreshLiveElements()}},{id:"planet-dive-volcano",title:"✦ Planet Eden: Duik in landschap — Vulkaan & Bergen",subtitle:"Vlieg langs gloeiende vulkaanpieken & bergruggen",group:"Eden",keywords:"vulkaan bergen volcano lava freefly",run:()=>{F.viewMode==="portals"&&F.setViewMode("planet"),F.planet.diveToSurface("volcanic"),W?.refreshLiveElements()}})}const me=O?.getImmersionSettings();if(ge.push({id:"act-zen",title:"Zen-mode (Verberg / Toon HUD)",subtitle:"100% schoon scherm",group:"Action",shortcut:"H",run:()=>Ne()},{id:"act-zen-auto",title:`Zen Auto-Hide (6s): ${me?.zenAutoHide?"AAN":"UIT"}`,subtitle:"Verberg HUD automatisch na 6 sec inactiviteit",group:"Action",run:()=>{const Te=!O?.getImmersionSettings().zenAutoHide;F.setImmersionSettings({zenAutoHide:Te}),l.show(`Zen Auto-Hide (6s): ${Te?"AAN":"UIT"}`,"info",1600)}},{id:"act-fs",title:"Fullscreen aan/uit",group:"Action",shortcut:"Shift+F",run:Dt},{id:"act-png",title:"PNG Screenshot maken",subtitle:"Download composiet als PNG",group:"Action",shortcut:"P",run:At},{id:"act-panic",title:"PANIC / Safe-Reset",subtitle:"Filter open, breakdown uit, chaos auto",group:"Action",shortcut:"Shift+Esc",run:()=>F.panicReset(!1)},{id:"act-panic-mute",title:"PANIC + Stilte (Stop Synth)",subtitle:"Stop synth direct & reset FX",group:"Action",run:()=>F.panicReset(!0)},{id:"act-hotkeys",title:"Sneltoetsen & Quest 3 Bediening",group:"Action",shortcut:"?",run:()=>ce.open()},{id:"act-rack",title:"Modular Synth-Rack & XY Morph Pad",group:"Action",shortcut:"Ctrl+Shift+S",run:()=>W?.setSynthRackOpen(!W.isSynthRackOpen())},{id:"act-autosave",title:"Herstel Vorige Sessie (Autosave)",subtitle:"Laad laatst bewaarde wereld, synth & immersie-instellingen",group:"Action",run:Ke}),O&&(ge.push({id:"act-gallery",title:"Open Portals Galerij & My Playlists",group:"Action",shortcut:"I",run:()=>de?.open()},{id:"act-pl-tab",title:"Open My Playlists Builder",group:"Action",run:()=>{de?.open(),de?.setTab("playlists")}},{id:"imm-hrtf",title:`3D HRTF Spatial Audio: ${me?.hrtf?"AAN":"UIT"}`,group:"Action",run:()=>F.setImmersionSettings({hrtf:!me?.hrtf})},{id:"imm-touch",title:`Aanraakbare 3D-Wereld: ${me?.touchWorld?"AAN":"UIT"}`,group:"Action",run:()=>F.setImmersionSettings({touchWorld:!me?.touchWorld})},{id:"imm-kin",title:`Kinesthetic Vlieg-Modulatie: ${me?.kinesthetic?"AAN":"UIT"}`,group:"Action",run:()=>F.setImmersionSettings({kinesthetic:!me?.kinesthetic})},{id:"imm-part",title:`Audio-Reactieve 3D Partikels: ${me?.particles?"AAN":"UIT"}`,group:"Action",run:()=>F.setImmersionSettings({particles:!me?.particles})}),ge.push({id:"vr-hydra",title:"Meta Quest 3: Enter VR + Hydra",subtitle:"6DoF Portals + Hydra hemelkoepel & portaal-halo",group:"VR / XR",run:()=>void O.enterVR("immersive-hydra")},{id:"vr-pure",title:"Meta Quest 3: Enter VR Pure",subtitle:"Pure 3D Portals zonder Hydra-overlays",group:"VR / XR",run:()=>void O.enterVR("immersive-pure")},{id:"vr-ar",title:"Meta Quest 3: Mixed Reality (AR Room)",subtitle:"Passthrough met 3D-portalen & Planet Eden in je kamer",group:"VR / XR",run:()=>void O.enterAR()},{id:"vr-orbs",title:`VR 3D Muziek-Orbs: ${me?.vrOrbs?"AAN":"UIT"}`,group:"VR / XR",run:()=>F.setImmersionSettings({vrOrbs:!me?.vrOrbs})},{id:"vr-theremin",title:`VR Air-Theremin: ${me?.vrTheremin?"AAN":"UIT"}`,group:"VR / XR",run:()=>F.setImmersionSettings({vrTheremin:!me?.vrTheremin})})),F.snapshots.snapshots.forEach((Te,Ae)=>{Te?ge.push({id:`snap-recall-${Ae}`,title:`Laad Snapshot ${Ae+1}: ${Te.name}`,subtitle:`${Te.synth.bpm} BPM · ${Te.synth.style} · schakelt op volgende maat`,group:"Snapshot",shortcut:`Shift+F${Ae+1}`,run:()=>W?.recallFullSnapshot(Ae)}):ge.push({id:`snap-save-${Ae}`,title:`Sla op in Snapshot Slot ${Ae+1}`,subtitle:"Wereld + Synth + Morph + Hydra",group:"Snapshot",run:()=>W?.saveFullSnapshot(Ae)})}),O)for(const Te of F.snapshots.playlists)ge.push({id:`pl-${Te.id}`,title:`Start Playlist: ${Te.title}`,subtitle:`${Te.worlds.length} haltes`,group:"Playlist",run:()=>{O.startCustomPlaylist(Te),l.show(`Playlist started: ${Te.title}`,"ok",2e3)}});for(const Te of["darkcore","industrial","breakcore","hybrid"])ge.push({id:`synth-style-${Te}`,title:`Synth Stijl: ${Te.toUpperCase()}`,group:"Synth",run:()=>{R.setStyle(Te,!0),R.running||R.start(),W?.refreshLiveElements()}});for(const Te of R.getSnapshot().breaks.kits)ge.push({id:`kit-${Te.id}`,title:`Breakcore Kit: ${Te.name}`,subtitle:Te.source.toUpperCase(),group:"Synth",run:()=>{R.setBreakKit(Te.id),W?.refreshLiveElements()}});for(const Te of _r)ge.push({id:`preset-${Te.id}`,title:Te.name,subtitle:Te.description,group:"Preset",run:()=>{lt(Te)}});if(O){const Te=O.getCatalog();for(const Ae of Te.journeys)ge.push({id:`journey-${Ae.id}`,title:`Journey: ${Ae.title}`,subtitle:`${Ae.availableWorlds.length} werelden · ${Ae.line}`,group:"Journey",run:()=>void O.startJourney(Ae.id)});for(const Ae of Te.worlds)Ae.available!==!1&&ge.push({id:`world-${Ae.id}`,title:Ae.name,subtitle:`${(Ae.displayCategory||Ae.category).toUpperCase()} · ★${Ae.band}${Ae.byline?` · ${Ae.byline}`:""}`,group:"World",keywords:`${Ae.id} ${Ae.line||""} ${Ae.author||""} ${Ae.book||""}`,run:()=>{O.state.inEdenWorld&&O.exitEdenWorld(),O.jumpToWorld(Ae.id)}})}return ge},kt=new iU(mt),vt={signal:wt.signal};document.getElementById("btn-cmd-palette")?.addEventListener("click",()=>kt.toggle(),vt),document.getElementById("btn-screenshot")?.addEventListener("click",At,vt),document.getElementById("btn-fullscreen")?.addEventListener("click",Dt,vt),document.getElementById("btn-panic")?.addEventListener("click",()=>F.panicReset(!1),vt),document.getElementById("btn-hotkeys")?.addEventListener("click",()=>ce.toggle(),vt),document.getElementById("eden-return-portal-btn")?.addEventListener("click",()=>{F.returnFromEdenToPortals()},vt);let Pt=null;const Ft=()=>{Pt!==null&&(window.clearTimeout(Pt),Pt=null),F.portals?.getImmersionSettings().zenAutoHide&&(Fe&&Ne(),Pt=window.setTimeout(()=>{F.portals?.getImmersionSettings().zenAutoHide&&!Fe&&!kt.isOpen()&&!de?.isOpen()&&Ne()},6e3))};window.addEventListener("pointermove",Ft,vt);const Di=window.setInterval(()=>{if(document.pointerLockElement||F.portals?.state.vr?.presenting||F.planet?.xrPresenting)return;const _run=()=>{F.snapshots.saveAutosave({workspaceMode:v,viewMode:F.viewMode,worldId:F.portals?.state.worldId||"",synth:F.planetSynth.captureSnapshotState(),immersion:F.portals?.getImmersionSettings()??{hrtf:!0,haptics:!0,warpIntensity:.72,particles:!0,touchWorld:!0,inertia:!0,titleCard:!0,kinesthetic:!1,edenFrequency:"rare",vrOrbs:!1,vrTheremin:!1,zenAutoHide:!1}})};typeof window.requestIdleCallback=="function"?window.requestIdleCallback(_run,{timeout:2500}):_run()},15e3);return window.addEventListener("keydown",ge=>{if((ge.ctrlKey||ge.metaKey)&&!ge.shiftKey&&!ge.altKey&&ge.key.toLowerCase()==="k"){ge.preventDefault(),kt.toggle();return}if(ge.shiftKey&&ge.key==="Escape"){ge.preventDefault(),F.panicReset(!1);return}if(ge.shiftKey&&!ge.ctrlKey&&!ge.metaKey&&!ge.altKey&&/^F[1-8]$/.test(ge.key)){ge.preventDefault();const Te=Number(ge.key.slice(1))-1;W?.recallFullSnapshot(Te);return}if((ge.ctrlKey||ge.metaKey)&&ge.shiftKey&&ge.key.toLowerCase()==="h"){ge.preventDefault(),Ne();return}if((ge.ctrlKey||ge.metaKey)&&!ge.shiftKey&&!ge.altKey&&ge.key.toLowerCase()==="e"){ge.preventDefault(),ue.toggleVisible();return}if(ge.key==="Escape"){if(fU()||F.portals?.state.pointerLocked)return;kt.isOpen()?(ge.preventDefault(),kt.close()):ce.isOpen()?(ge.preventDefault(),ce.close()):de?.isOpen()?(ge.preventDefault(),de.close()):W?.isSynthRackOpen()?(ge.preventDefault(),W.setSynthRackOpen(!1)):Fe?(ge.preventDefault(),Ne()):J.isOpen()&&(ge.preventDefault(),J.setOpen(!1),$?.syncCheatsheetBtn(!1));return}const O=ge.target,R=O?.tagName;if(!(R==="INPUT"||R==="TEXTAREA"||R==="SELECT"||O?.isContentEditable||(typeof O?.closest==="function"&&O.closest(".cm-editor"))||kt.isOpen()||de?.isOpen())&&!ge.ctrlKey&&!ge.metaKey&&!ge.altKey){if(ge.key==="?"){ge.preventDefault(),ce.toggle();return}if(ge.shiftKey&&ge.key.toLowerCase()==="f"){ge.preventDefault(),Dt();return}if(!ge.shiftKey&&!W?.isSynthRackOpen()){const Te=ge.key.toLowerCase();if(Te==="h"){ge.preventDefault(),Ne();return}if(Te==="p"){ge.preventDefault(),At();return}}}},vt),c={mode:v,pipeline:F,editor:ue,hud:$,modePanels:W,studioBank:ee,drawer:J,gallery:de,cmdPalette:kt,hotkeyOverlay:ce,genesis:_gen,mobileHud:_mhud,mobileStudio:_mstd,destroyApi:_dapi,autosaveTimerId:Di,zenIdleTimerId:Pt,titleCardTimerId:k,ac:wt,applyPreset:lt,toggleCleanStage:Ne},d(),F.start(),g?(Ot(g),l.show("Shared patch loaded from URL hash","ok",2600)):(lt(U,{loadSeed:!1,immediate:!0}),edenPerf.applyToPipeline(F),_mstd=new MobileStudioUx({editor:ue,pipeline:F,toasts:l,onOpenGallery:()=>de?.open(),onToggleCode:()=>ue.toggleVisible()}),_mstd.mount(),c.mobileStudio=_mstd,(b.fpsExplorer||b.fpsPortals||b.genesisMode)&&((()=>{   const _daud=new DestroyAudioEngine({getMasterVolume:()=>window.__edenSettings?.data?.masterVolume??0.72,isEnabled:()=>window.__edenSettings?.data?.fpsAudio!==false});   const _pScene=F.hasPlanet&&F.planet?.renderer?.scene?F.planet.renderer.scene:null;   const _dvfx=_pScene?new DestroyVfxSystem({scene:_pScene,getGravityDir:wp=>wp.clone().negate().normalize(),getPerfTier:()=>edenPerf.getActiveProfileId()}):null;   const _initGore=window.__edenSettings?.data?.goreMode||"brutal";   _dvfx?.setGoreMode?.(_initGore);   _dvfx?.setPerfConfig?.(edenPerf.getActiveProfileId());   F.destroyVfx=_dvfx;   const _dars=new DestroyArsenalController();   const _pdst=F.hasPlanet?new PlanetDestructionEngine({pipeline:F,destroyVfx:_dvfx,destroyAudio:_daud,destroyArsenal:_dars,toasts:l}):null;   F.planetDestruction=_pdst;   if(F.hasPlanet&&F.planet?.renderer){const _prevPost=F.planet.renderer.onPostEcosystemUpdate;F.planet.renderer.onPostEcosystemUpdate=dt=>{try{_prevPost?.(dt)}catch{};try{_pdst?._maskDeadAgents?.()}catch{}};}   const _perfUnsub=edenPerf.onChange(snap=>{_dvfx?.setPerfConfig?.(snap.profileId)});   let _holdFire=!1,_holdAlt=!1,_portalBaseKills=0,_portalBaseDest=0;   const _fireAim=(alt=!1)=>{     const w=_dars.getWeapon(_dars.activeWeapon);     if(!w)return null;     if(F.viewMode==="portals"&&F.portals?.isBooted?.()){       return _dars.tryFire(alt,()=>{const res=F.portals.fireArsenalWeapon(w.id,{alt:!!alt});if(res){W?.pulseCrosshair?.();try{window.__edenPhase2?.logicBay?.triggerBlastPulse?.()}catch{}}return res;});     }     if(F.hasPlanet&&_pdst){       return _dars.tryFire(alt,()=>{         const cam=F.planet.renderer?.camera;         const orig=cam?cam.position.clone():null;         const dir=cam?new Q(0,0,-1).applyQuaternion(cam.quaternion).normalize():null;         const res=_pdst.fireWeapon(w.id,{alt:!!alt,origin:orig,direction:dir,camera:cam});         if(res)W?.pulseCrosshair?.();         return res;       });     }     return null;   };   const _syncLoadoutUi=(mode)=>{     const on=mode==="arsenal";     _mhud?.setArsenalActive?.(on);     F.portals?.setArsenalMode?.(on);     F.portals?.setArsenalWeapon?.(_dars.activeWeapon);     if(!on){_holdFire=!1;_holdAlt=!1;}     W?.refreshLiveElements?.();   };   const _restoreAll=()=>{     _holdFire=!1;_holdAlt=!1;     if(F.viewMode==="portals"&&F.portals?.isBooted?.()){       F.portals.restoreWorld?.();       _dars.resetStats?.();       l.show("↺ Portal-wereld hersteld!","ok",2000);       return !0;     }     if(_pdst){_pdst.restoreWorld();return !0;}     _dvfx?.resetAll?.();_dars.resetStats?.();     l.show("↺ Wereld hersteld!","ok",2000);     return !0;   };   const _dapiObj={     audio:_daud,vfx:_dvfx,arsenal:_dars,planetDestruction:_pdst,     get isHoldingFire(){return _holdFire},     get isHoldingAlt(){return _holdAlt},     setLoadout(m){const nx=_dars.setLoadout(m);_syncLoadoutUi(nx);return nx},     toggleLoadout(){const nx=_dars.toggleLoadout();_syncLoadoutUi(nx);return nx},     selectWeapon(i){const nx=_dars.selectWeapon(i);F.portals?.setArsenalWeapon?.(nx);W?.refreshLiveElements?.();return nx},     setGoreMode(m){_dvfx?.setGoreMode?.(m);_dars.setGoreModeLabel?.(m);F.portals?.setGoreMode?.(m)},     fireActive(alt=!1){return _fireAim(alt)},     startHoldFire(alt=!1){_daud.unlock?.();if(alt)_holdAlt=!0;else _holdFire=!0;_fireAim(alt)},     stopHoldFire(alt){if(alt===!0)_holdAlt=!1;else if(alt===!1)_holdFire=!1;else{_holdFire=!1;_holdAlt=!1}},     tickHoldFire(){       if(!_holdFire&&!_holdAlt)return;       if(_dars.loadout!=="arsenal"){_holdFire=!1;_holdAlt=!1;return}       const w=_dars.getWeapon(_dars.activeWeapon);       if(!w)return;       if(_holdFire&&w.holdPrimary!==!1)_fireAim(!1);       if(_holdAlt&&w.holdAlt!==!1)_fireAim(!0);     },     syncPortalStats(st){       if(!st)return;       const dk=Math.max(0,(st.kills||0)-_portalBaseKills);       const dd=Math.max(0,(st.destroyed||0)-_portalBaseDest);       if(dk>0){_dars.recordKill(dk);_portalBaseKills=st.kills||0;}       if(dd>0){_dars.recordDestroyed(dd);_portalBaseDest=st.destroyed||0;}       if((st.kills||0)<_portalBaseKills)_portalBaseKills=st.kills||0;       if((st.destroyed||0)<_portalBaseDest)_portalBaseDest=st.destroyed||0;     },     populateTargets(cnt=20){       if(F.portals?.isBooted?.()){         const n=F.portals.populateTargets(cnt);         l.show(`☠ ${n||cnt} levende doelen gespawnd in portal-wereld!`,"ok",2200);         return n;       }       l.show("Open eerst een AI Portal-wereld om doelen te spawnen","info",1800);       return 0;     },     restoreWorld:_restoreAll,     dispose(){       _holdFire=!1;_holdAlt=!1;       try{_perfUnsub?.()}catch{}       try{_dars.dispose?.()}catch{}       try{_pdst?.dispose?.()}catch{}       try{_dvfx?.dispose?.()}catch{}       try{window.__edenPhase2?.dispose?.();delete window.__edenPhase2}catch{}       try{window.__edenPhase3?.dispose?.();delete window.__edenPhase3;delete window.__edenApi}catch{}       try{window.__edenGenesisExp?.dispose?.();delete window.__edenGenesisExp}catch{}       try{_daud.dispose?.()}catch{}       if(F.planet?.renderer?.fpsExosuitRig)F.planet.renderer.fpsExosuitRig.toolArsenal=null;       try{disposeProceduralFloraCache()}catch{}       F.destroyVfx=null;F.planetDestruction=null;     }   };   _dars.mount({     onLoadoutChange:m=>_syncLoadoutUi(m),     onWeaponSelect:i=>{F.portals?.setArsenalWeapon?.(i);W?.refreshLiveElements?.()},     onRestoreWorld:_restoreAll,     onToggleGore:()=>{       const cur=window.__edenSettings?.data?.goreMode||"brutal";       const nx=cur==="brutal"?"stylized":cur==="stylized"?"off":"brutal";       window.__edenSettings?.set?.("goreMode",nx);       _dapiObj.setGoreMode(nx);       l.show(`Gore FX → ${nx.toUpperCase()}`,"info",1500);     }   });   _dars.setGoreModeLabel?.(_initGore);   F.portals?.setGoreMode?.(_initGore);   _dapi=_dapiObj;c.destroyApi=_dapiObj;window.__edenDestroy=_dapiObj; const _logicBay=new LogicHydraBay({toasts:l,onHydraOut:(vals)=>{try{const h=F.hydra;if(h?.setUserVars)h.setUserVars(vals);else if(window.__edenLogicOut!==vals)window.__edenLogicOut=vals}catch{}},onSynthGate:(val,id)=>{try{F.audio?.triggerGate?.(val,id)}catch{}},onVoxelPulse:()=>{try{if(F.viewMode==="portals"&&F.portals?.isBooted?.())F.portals.triggerSpellGesture?.("open_palm")}catch{}}});_logicBay.mount(); const _handSpells=new HandGestureSpellsController({toasts:l,onSpell:(ev)=>{try{const name=typeof ev==="string"?ev:ev?.name;if(!name)return;if(name==="victory"){const fr=window.__edenPhase2?.toggleTimeFrozen?.();l.show(fr?"❄ Gesture: TIME-STOP ON":"▶ Gesture: TIME RESUMED","info",1500);return}if(F.viewMode==="portals"&&F.portals?.isBooted?.()){F.portals.triggerSpellGesture?.(name);return}if(_pdst){const idx=name==="open_palm"?0:name==="fist"?7:name==="point"?3:6;_pdst.fireWeapon(idx,{alt:name==="pinch"||name==="open_palm"||name==="fist"})}}catch{}}}); const _wildlife=new WildlifeSteeringController({planetRadius:F.planet?.renderer?.planetRadius||40}); let _p2Frozen=!1; const _setP2Frozen=(fr)=>{_p2Frozen=!!fr;_pdst?.setTimeFrozen?.(_p2Frozen);_dvfx?.setTimeFrozen?.(_p2Frozen);F.portals?.setTimeFrozen?.(_p2Frozen);return _p2Frozen}; const _p2Obj={logicBay:_logicBay,handSpells:_handSpells,wildlife:_wildlife,carveBlastCavity,ensureBoundsTree,setTimeFrozen:_setP2Frozen,isTimeFrozen:()=>_p2Frozen,toggleTimeFrozen:()=>_setP2Frozen(!_p2Frozen),triggerSpellGesture:(n)=>{_handSpells.triggerGesture(n,1);if(F.viewMode==="portals"&&F.portals?.isBooted?.())return F.portals.triggerSpellGesture?.(n);return n},tick(dt,pipe){try{const au=pipe?.audio;const sigs={audio_bass:au?.bass||au?.kick||0,audio_high:au?.high||au?.treble||0,planet_hab:(window.__edenGenesis?.getDiagnostics?.()?.score??80)/100};_logicBay.update?.(dt,sigs)}catch{}try{_wildlife.update?.(dt)}catch{}},dispose(){try{_setP2Frozen(!1)}catch{}try{_logicBay.dispose?.()}catch{}try{_handSpells.dispose?.()}catch{}try{_wildlife.dispose?.()}catch{}}}; window.__edenPhase2=_p2Obj;c.phase2Api=_p2Obj; const _emergentCiv=new EmergentCivilizationEngine(); const _observerCam=new ObserverCameraDirector({dwellSeconds:5.5,slewRate:2.4}); const _getSurfR=(nm)=>{const _r=F.planet?.renderer;const _h=_r?.getTerrainHeight?_r.getTerrainHeight(nm.x,nm.y,nm.z):0;const _rel=_r?.terrainUniforms?.uRelief?.value??1.15;const _wh=_r?.terrainUniforms?.uWaterHeight?.value??0.3;return (_r?.planetRadius||50)+Math.max(_h*_rel,_wh);}; const _voxelRigs=new VoxelRigManager({scene:F.planet?.renderer?.planetGroup||F.planet?.renderer?.scene||null,planetRadius:F.planet?.renderer?.planetRadius||50,getSurfaceRadius:_getSurfR,maxRigs:12,onFire:(ev)=>{try{if(ev?.origin&&_dvfx?.spawnBurst)_dvfx.spawnBurst(ev.origin,0x38f8ff,8,1.4)}catch{}}}); const _setVoxelStrength=(val)=>{const _v=Math.max(0,Math.min(1,Number(val)||0));const _tu=F.planet?.renderer?.terrainUniforms;if(_tu?.uVoxelStrength)_tu.uVoxelStrength.value=_v;const _wu=F.planet?.renderer?.waterUniforms;if(_wu?.uVoxelStrength)_wu.uVoxelStrength.value=_v;return _v;}; const _getVoxelStrength=()=>{const _tu=F.planet?.renderer?.terrainUniforms;return _tu?.uVoxelStrength?_tu.uVoxelStrength.value:1.0;}; const _setVoxelMode=(on)=>_setVoxelStrength(on?1.0:0.0)>=0.5; const _getVoxelMode=()=>_getVoxelStrength()>=0.5; if(F.planet?.renderer){F.planet.renderer.setVoxelStrength=_setVoxelStrength;F.planet.renderer.getVoxelStrength=_getVoxelStrength;} const _edenApi=new EdenSandboxApi({voxelCore:{VOXEL_ENTITY_KINDS,buildVoxelEntityGeometry,disposeVoxelCoreCache,SubVoxelOctree,massConservingCollapse},rigManager:_voxelRigs,civEngine:_emergentCiv,observerCamera:_observerCam,planet:F.planet,planetDestruction:_pdst,arsenal:_dars,visualEffects:F.planet?.renderer?.visualEffects||F,logicBay:_logicBay,portals:F.portals,camera:F.planet?.renderer?.camera||null,setVoxelMode:_setVoxelMode,getVoxelMode:_getVoxelMode}); const _rivalGod=new RivalGodAgent({api:_edenApi,intervalSec:6,seed:9001,enabled:!1}); const _p3Obj={voxelCore:{VOXEL_ENTITY_KINDS,buildVoxelEntityGeometry,disposeVoxelCoreCache,SubVoxelOctree,massConservingCollapse},civEngine:_emergentCiv,observerCamera:_observerCam,runDeterminismSweep,rigManager:_voxelRigs,api:_edenApi,rivalGod:_rivalGod,setVoxelStrength:_setVoxelStrength,getVoxelStrength:_getVoxelStrength,setVoxelMode:_setVoxelMode,getVoxelMode:_getVoxelMode,tick(dt){try{_voxelRigs.update?.(dt)}catch{}try{_rivalGod.update?.(dt)}catch{}try{if(_observerCam.isEnabled?.()&&!_observerCam.isYielding?.()){const _genRef=window.__edenGenesis;const _cs=_observerCam.update(dt,{tribes:_genRef?.getTribes?.()||[]});const _pc=F.planet?.renderer?.camera;const _ctrl=F.planet?.renderer?.controls;if(_cs&&_pc&&_ctrl?.target&&F.viewMode==="planet"){const _sp=Math.sin(_cs.polar);_pc.position.set(_ctrl.target.x+_cs.distance*_sp*Math.sin(_cs.azimuth),_ctrl.target.y+_cs.distance*Math.cos(_cs.polar),_ctrl.target.z+_cs.distance*_sp*Math.cos(_cs.azimuth));_pc.lookAt(_ctrl.target);}}}catch{}},dispose(){try{_rivalGod.setEnabled(!1)}catch{}try{_observerCam.dispose?.()}catch{}try{_voxelRigs.dispose?.()}catch{}try{disposeVoxelCoreCache()}catch{}}}; window.__edenPhase3=_p3Obj;window.__edenApi=_edenApi;c.phase3Api=_p3Obj;c.sandboxApi=_edenApi; const _evoEngine=new ExponentialEvolutionEngine({seed:42071,startPreset:"oersoep"}); const _geoEngine=new GeopoliticsFiltersEngine({seed:42071}); const _cosmosMgr=new CosmosSolarSystemManager({scene:F.planet?.renderer?.scene||null,planetGroup:F.planet?.renderer?.planetGroup||null,sunObject:F.planet?.renderer?.sun||null,planetRadius:F.planet?.renderer?.planetRadius||50,getSurfaceRadius:_getSurfR,onDestruction:(ev)=>{try{if(ev?.removedBlocks>0&&_dvfx?.spawnBurst&&ev.point)_dvfx.spawnBurst(ev.point,0xffaa33,10,1.8)}catch{}}}); _edenApi.attachDeps({evolution:_evoEngine,geopolitics:_geoEngine,cosmos:_cosmosMgr,renderer:F.planet?.renderer||null}); let _expSynthT=0; const _expObj={evolution:_evoEngine,geopolitics:_geoEngine,cosmos:_cosmosMgr,buildDnaVoxelPhenotype,tick(dt,pipe){try{const _cs=_cosmosMgr.getState?.();const _gs=_geoEngine.getState?.();const _evoEnv={kardashevPenalty:Math.min(0.85,(_cs?.kardashevPenalty||0)+(_gs?.activeCrisis?.kardashevPenalty||0)),cosmosIntegrity:_cs?.overallIntegrity??1};const _es=_evoEngine.step(dt,_evoEnv);const _tribes=window.__edenGenesis?.getTribes?.()||[];const _gNext=_geoEngine.step(dt,{era:_es.eraIndex,tribes:_tribes});_cosmosMgr.update(dt,_es,_gNext);const _ab=_cosmosMgr.getActiveBody?.();if(_ab&&F.planet?.renderer?.fpsGravityMult!==undefined){F.planet.renderer.fpsGravityMult=_ab.gravity??1;}_expSynthT+=dt;if(_expSynthT>=0.5){_expSynthT=0;const _st=_evoEngine.getSynthTelemetry?.();if(_st){try{const _hy=pipe?.hydra;if(_hy?.setUserVars)_hy.setUserVars({evo_kardashev:_st.kardashev,evo_era:_st.eraIndex/9,evo_tension:_st.harmonicTension,evo_shimmer:_st.shimmer});}catch{}try{const _ps=pipe?.planetSynth;if(_ps?.setGrowth)_ps.setGrowth(_st.kardashev/2);if(_ps?.setComplexity)_ps.setComplexity(Math.min(1,0.25+_st.shimmer*0.75));}catch{}}}}catch{}},dispose(){try{_cosmosMgr.dispose?.()}catch{}}}; window.__edenGenesisExp=_expObj;c.genesisExp=_expObj; })(),_mhud=new MobileTouchFpsHud({pipeline:F,modePanels:W,toasts:l,isPortalsMode:!!b.fpsPortals,onOpenGallery:()=>de?.open(),onOpenPause:()=>W?.toggleFpsPause?.(),onCycleVisor:()=>{const vm=F.cycleVisor?.();l.show(`◎ Visor → ${String(vm||"off").toUpperCase()}`,"ok",1400)},onTogglePortalDial:()=>W?.togglePortalGunRadial?.(),onToggleVoxelDial:()=>W?.toggleVoxelRadial?.(),onToggleArsenal:()=>_dapi?.toggleLoadout?.(),onToggleWeaponWheel:()=>_dapi?.arsenal?.toggleRadial?.(),onHoldPrimaryStart:()=>{if(_dapi?.arsenal?.loadout==="arsenal")_dapi.startHoldFire(!1);else{const sl=F.getActiveSlot?.()??0;if(sl===6)void F.firePortalGun?.(!1);else if(sl===7)void F.fireVoxelTool?.(!1);else if(F.viewMode==="portals"&&F.portals?.isBooted?.())F.portals.triggerFpsPrimary?.();else F.planet?.triggerFpsPrimary?.()}},onHoldPrimaryEnd:()=>_dapi?.stopHoldFire?.(!1),onHoldAltStart:()=>{if(_dapi?.arsenal?.loadout==="arsenal")_dapi.startHoldFire(!0);else{const sl=F.getActiveSlot?.()??0;if(sl===6)void F.firePortalGunSecondary?.();else if(sl===7)void F.fireVoxelToolSecondary?.();else if(sl===2)F.planet?.startGrapple?.();else F.planet?.triggerFpsInteract?.()}},onHoldAltEnd:()=>{if(_dapi?.arsenal?.loadout==="arsenal")_dapi.stopHoldFire?.(!0);else if((F.getActiveSlot?.()??0)===2)F.planet?.releaseGrapple?.(!0)},onPopulateTargets:()=>_dapi?.populateTargets?.(20),onRestoreWorld:()=>_dapi?.restoreWorld?.()}),_mhud.mount(),window.__edenMobileHud=_mhud,c.mobileHud=_mhud),b.fpsPortals?(void F.ensurePortalsBooted("glass-nave").then(()=>{F.portals?.setQuality?.(edenPerf.getActiveConfig().portalsQuality||"medium"),F.portals?.setFreeFly?.(!0),F.portals?.setLocomotionMode?.("walk"),l.show("✦ FPS AI Portals — Glass Nave loaded · Next World / Gallery (477) / Portal → Eden","ok",3200)}),F.setViewMode("portals"),W?.enterFpsExplorerMode?.(),_mhud?.setMode?.({visible:!0,isPortals:!0})):b.genesisMode?(F.setViewMode("planet"),F.planet.setHour(11),_mhud?.setMode?.({visible:!1,isPortals:!1}),_gen=new EdenGenesisController({pipeline:F,toasts:l,evolution:window.__edenGenesisExp?.evolution,geopolitics:window.__edenGenesisExp?.geopolitics,cosmos:window.__edenGenesisExp?.cosmos,onEnterFps:()=>{_gen?.setInFpsDive?.(!0),_mhud?.setMode?.({visible:!0,isPortals:!1}),W?.enterFpsExplorerMode?.()},onReturnFromFps:()=>{F.planet.setCameraMode?.("orbit"),W?.exitFpsExplorerToStudio?.(),_mhud?.setMode?.({visible:!1,isPortals:!1}),_gen?.setInFpsDive?.(!1)},onSyncHud:()=>{$?.syncFxUI?.(),$?.syncSeedUI?.(F.planet.state.seed),$?.syncSpeedUI?.(F.planet.timeScale),$?.syncPauseUI?.(F.planet.paused)}}),_gen.mount(),window.__edenGenesis=_gen,c.genesis=_gen,window.__edenApi?.attachDeps?.({genesis:_gen}),(window.__edenPhase3?.rivalGod&&(window.__edenPhase3.rivalGod._genesis=_gen)),l.show("✦ Eden Genesis — Terraform, click/tap planet with God-Powers, manage tribes & dive to FPS!","ok",3600)):b.fpsExplorer&&(F.setViewMode("planet"),F.planet.setHour(10.5),F.planet.diveToSurface("rainforest",!0,!0),W?.enterFpsExplorerMode?.(),_mhud?.setMode?.({visible:!0,isPortals:!1}),l.show("✦ FPS Planet Eden — Click/Drag to look · 1–8 Loadout · Q Portal Gun · V Voxel Tool · Tab Menu","ok",3600))),u.hide(),s.classList.add("boot-done"),!0}catch(S){const E=S instanceof Error?S.message:String(S);return o.textContent=`Boot failed: ${E}`,l.show(`Startup error: ${E}`,"error",7e3),f(!0),s.classList.add("boot-done"),!1}finally{h=!1}};u=new jN(r,v=>{m(v)}),window.addEventListener("beforeunload",()=>{f(!1)}),d();const y=cU(window.location.hash);y?m("full-studio",y):u.show()}pU();
+const _hasAdvSys=!!(b.fpsExplorer||b.fpsPortals||b.genesisMode);if(_hasAdvSys){ge.push({id:"ckd-arsenal",title:"☠ Toggle Destroy Arsenal (G)",subtitle:"Wissel Explorer ↔ 8-wapen Destroy Arsenal (Chainsaw · Shotgun · Minigun · Railgun · Rocket · Napalm · Plasma · Mini-Nuke)",group:"Destroy",shortcut:"G",keywords:"destroy kill arsenal weapon chainsaw shotgun minigun railgun rocket nuke",run:()=>{window.__edenDestroy?.toggleLoadout?.();W?.refreshLiveElements()}});ge.push({id:"ckd-wheel",title:"☠ Open Destroy Weapon Wheel (R)",subtitle:"8-segments radiaal wapenwiel",group:"Destroy",shortcut:"R",keywords:"weapon wheel radial arsenal",run:()=>{window.__edenDestroy?.arsenal?.toggleRadial?.()}});ge.push({id:"ckd-populate",title:"☠ Portals: Populate Living Targets",subtitle:"Spawn 20 levende wezens & stammen in de huidige portal-wereld",group:"Destroy",keywords:"spawn targets enemies tribes portals rampage",run:()=>{window.__edenDestroy?.populateTargets?.(20)}});ge.push({id:"ckd-crack",title:"💥 Planet: Crack Planet Core",subtitle:"Scheur de kern open met gloeiende lava-kloven & uitbarstingen",group:"Destroy",keywords:"crack core apocalypse lava fissure planet",run:()=>{if(!F.planetDestruction){l.show("Niet beschikbaar in deze modus","warn",1800);return}F.planetDestruction.crackPlanetCore?.();l.show("💥 PLANET CORE CRACKED!","warn",2600)}});ge.push({id:"ckd-restore",title:"↺ Herstel Wereld (Restore World)",subtitle:"Herstel alle gesloopte bomen, gebouwen, kathedralen, wezens, decals & kraters",group:"Destroy",keywords:"restore reset heal undo world",run:()=>{window.__edenDestroy?.restoreWorld?.()}});}if(O||b.portals){ge.push({id:"ckd-bp-copy",title:"⧉ Kopieer Portal Blueprint (#build=)",subtitle:"Exporteer huidige AI Portal voxel-edits als deelbare #build=v1: URL-hash",group:"Build",keywords:"blueprint copy export share build hash voxel",run:()=>{const code=F.portals?.exportBlueprintCode?.();if(!code){l.show("Open eerst een AI Portal-wereld met voxel-edits","info",2000);return}try{window.location.hash=code.startsWith("#")?code:"#"+code}catch{}try{navigator.clipboard?.writeText?.(window.location.href)}catch{}l.show("Blueprint gekopieerd naar URL-hash & klembord!","ok",2400)}});ge.push({id:"ckd-bp-import",title:"⧠ Importeer Portal Blueprint (#build=)",subtitle:"Plak een #build=v1:... code om gedeelde voxel-bouw direct te laden",group:"Build",keywords:"blueprint import paste load build hash voxel",run:()=>{const code=window.prompt("Plak #build=v1:... blueprint-code:",window.location.hash.startsWith("#build=v1:")?window.location.hash:"");if(!code)return;const r=F.portals?.importBlueprintCode?.(code.trim());if(r&&r.ok!==!1)l.show("Blueprint geladen in portal-wereld!","ok",2200);else l.show("Blueprint import mislukt","warn",2200)}});ge.push({id:"ckd-kit-ghost",title:"◇ Toggle Ghost-Slot Kit Preview",subtitle:"Toon/verberg de gloeiende voxel stamp/kit plaatsingspreview in AI Portals",group:"Build",keywords:"ghost kit preview stamp voxel build",run:()=>{const next=!window.__edenKitGhostOn;window.__edenKitGhostOn=next;F.portals?.setKitGhostEnabled?.(next);l.show(`Ghost-Slot Kit Preview → ${next?"ON":"OFF"}`,"info",1600)}});}ge.push({id:"p2-heatmap",title:"◈ Thermal Heatmap Visor (Inferno)",subtitle:"Schakel wetenschappelijke Inferno/Magma heatmap-visor met iso-contouren in",group:"View",keywords:"heatmap inferno thermal visor flir contour",run:()=>{const vm=F.setVisor?.("heatmap")||F.planet?.renderer?.visualEffects?.setVisor?.("heatmap");l.show(`◈ Visor → ${String(vm||"heatmap").toUpperCase()}`,"ok",1500)}});if(_hasAdvSys){ge.push({id:"p2-logic-bay",title:"⧗ Patchable Logic-to-Hydra Bay",subtitle:"Open/sluit het patchbare logica-circuit dat Hydra, Synth & Voxels aanstuurt",group:"Studio",keywords:"logic circuit hydra synth patch bay gates",run:()=>{window.__edenPhase2?.logicBay?.toggle?.()}});ge.push({id:"p2-timestop",title:"❄ Toggle Time-Stop Freeze (T)",subtitle:"Bevries/hervat projectielen, explosies, debris & meteoren mid-air",group:"Destroy",keywords:"time stop freeze pause projectiles slowmo",run:()=>{const fr=window.__edenPhase2?.toggleTimeFrozen?.();l.show(fr?"❄ TIME-STOP FREEZE ON":"▶ TIME RESUMED","info",1500)}});ge.push({id:"p2-hand-spells",title:"✋ Toggle Webcam Hand-Gesture Spells",subtitle:"Activeer lokale offline hand-tracking spreuken (geen CDN, opt-in webcam)",group:"XR",keywords:"hand tracking webcam gesture spells xr magic",run:()=>{window.__edenPhase2?.handSpells?.toggle?.()}});ge.push({id:"p3-rig-rover",title:"🤖 Spawn Voxel Rover",subtitle:"Plaats een bestuurbaar 100%-voxel voertuig op planeet Eden",group:"Voxels",keywords:"voxel rig rover vehicle spawn drive",run:()=>{const r=window.__edenApi?.invoke?.("rig.spawn",{kind:"voxel-rover"});l.show(r?.ok?"🤖 Voxel Rover gespawnd!":"Rover kon niet spawnen","ok",1600)}});ge.push({id:"p3-rig-skiff",title:"🛸 Spawn Voxel Hover-Skiff",subtitle:"Plaats een zwevende voxel skiff met emiters & motors",group:"Voxels",keywords:"voxel rig skiff hover spawn fly",run:()=>{const r=window.__edenApi?.invoke?.("rig.spawn",{kind:"voxel-skiff"});l.show(r?.ok?"🛸 Voxel Hover-Skiff gespawnd!":"Skiff kon niet spawnen","ok",1600)}});ge.push({id:"p3-rig-turret",title:"🎯 Spawn Voxel Turret",subtitle:"Plaats een gearticuleerde voxel-geschuttoren met piston/emitter",group:"Voxels",keywords:"voxel rig turret cannon spawn",run:()=>{const r=window.__edenApi?.invoke?.("rig.spawn",{kind:"voxel-turret"});l.show(r?.ok?"🎯 Voxel Turret gespawnd!":"Turret kon niet spawnen","ok",1600)}});ge.push({id:"p3-observer-cam",title:"🎥 Toggle Observer Camera Director",subtitle:"Automatische regiecamera langs interessante stammen & inslagen",group:"Genesis",keywords:"observer camera director auto cinema genesis",run:()=>{const on=window.__edenPhase3?.observerCamera?.toggle?.();l.show(on?"🎥 Observer Camera Director AAN":"🎥 Observer Camera UIT","info",1600)}});ge.push({id:"p3-sweep",title:"🧬 Run 45-Era Determinism Sweep",subtitle:"Draai een bit-identieke 45-era beschavingssimulatie & toon hash",group:"Genesis",keywords:"determinism sweep hash seed eras civilization",run:()=>{const res=window.__edenApi?.invoke?.("civ.runDeterminismSweep",{seed:42071,eras:45});l.show(res?.ok?`🧬 Sweep #${res.sweep?.hash} (${res.sweep?.peakPopulation} pop)`:"Sweep fout","ok",2400)}});ge.push({id:"p3-rival-god",title:"👁 Toggle Rival God AI",subtitle:"Autonome AI-rivaal die rigs, weer en fluisteringen stuurt via API",group:"Genesis",keywords:"rival god ai agent autonomous sandbox",run:()=>{const on=window.__edenPhase3?.rivalGod?.toggle?.();l.show(on?"👁 Rival God AI ACTIEF":"👁 Rival God AI GEPAUZEERD","info",1800)}});ge.push({id:"p3-voxel-mode",title:"🧱 Toggle Voxel Core Mode",subtitle:"Schakel volledige planeet- & watervoxelisatie (1.0 ↔ 0.0)",group:"Voxels",keywords:"voxel core toggle strength planet terrain water",run:()=>{const cur=window.__edenPhase3?.getVoxelMode?.();const nx=window.__edenPhase3?.setVoxelMode?.(!cur);l.show(nx?"🧱 Voxel Core Mode AAN (1.0)":"🧱 Voxel Core Mode UIT (0.0)","ok",1600)}});ge.push({id:"exp-start-oersoep",title:"🦠 Start Oersoep Evolutie (Era 0)",subtitle:"Reset evolutie naar eencellig leven & 6-gen DNA-matrix",group:"Genesis",keywords:"oersoep single cell dna evolution start preset era 0",run:()=>{const r=window.__edenApi?.invoke?.("evo.startPreset",{preset:"oersoep"});l.show(r?.ok?"🦠 Oersoep gestart (Era 0)":"Start fout","ok",1800)}});ge.push({id:"exp-next-era",title:"⏭ Volgende Exponentiële Era",subtitle:"Spring één tijdperk vooruit (Eencellig → Kardashev II Dyson)",group:"Genesis",keywords:"next era advance kardashev evolution jump",run:()=>{const r=window.__edenApi?.invoke?.("evo.advanceEra",{count:1});l.show(r?.ok?`⏭ Era ${r.state?.eraIndex??""} · ${r.state?.eraName??""}`:"Era fout","ok",1800)}});ge.push({id:"exp-focus-luna",title:"🌙 Focus Voxel-Maan Luna",subtitle:"Zoom naar Luna (0.38g) met destructible kolonies",group:"Kosmos",keywords:"luna moon focus colony voxel cosmos",run:()=>{const r=window.__edenApi?.invoke?.("cosmos.focusBody",{bodyId:"luna"});l.show(r?.ok?"🌙 Focus → Luna (0.38g)":"Luna niet bereikbaar","ok",1600)}});ge.push({id:"exp-focus-ares",title:"🔴 Focus Planeet Ares",subtitle:"Zoom naar Ares (0.62g) met voxel-ruimtehavens",group:"Kosmos",keywords:"ares mars planet focus colony voxel cosmos",run:()=>{const r=window.__edenApi?.invoke?.("cosmos.focusBody",{bodyId:"ares"});l.show(r?.ok?"🔴 Focus → Ares (0.62g)":"Ares niet bereikbaar","ok",1600)}});ge.push({id:"exp-focus-boreas",title:"🧊 Focus Planeet Boreas",subtitle:"Zoom naar ijsreus Boreas (1.25g) met cryo-stations",group:"Kosmos",keywords:"boreas ice planet ring focus cosmos",run:()=>{const r=window.__edenApi?.invoke?.("cosmos.focusBody",{bodyId:"boreas"});l.show(r?.ok?"🧊 Focus → Boreas (1.25g)":"Boreas niet bereikbaar","ok",1600)}});ge.push({id:"exp-focus-ring",title:"🛸 Focus Orbitale Ring",subtitle:"Zoom naar de sloopbare 16-segments Orbitale Ring (0g)",group:"Kosmos",keywords:"orbital ring tether focus cosmos destroy",run:()=>{const r=window.__edenApi?.invoke?.("cosmos.focusBody",{bodyId:"orbital_ring"});l.show(r?.ok?"🛸 Focus → Orbitale Ring (0g)":"Ring niet bereikbaar","ok",1600)}});ge.push({id:"exp-focus-dyson",title:"☀️ Focus Dyson-Swarm",subtitle:"Zoom naar de 24-node Voxel Dyson-Swarm rond de zon",group:"Kosmos",keywords:"dyson swarm sun kardashev 2 focus cosmos",run:()=>{const r=window.__edenApi?.invoke?.("cosmos.focusBody",{bodyId:"dyson_swarm"});l.show(r?.ok?"☀️ Focus → Dyson-Swarm (0g)":"Swarm niet bereikbaar","ok",1600)}});ge.push({id:"exp-great-filter",title:"☣ Trigger Great Filter Crisis",subtitle:"Activeer een Great Filter (Pandemie / AI / Klimaat / Nanoswarm)",group:"Genesis",keywords:"great filter crisis pandemic ai climate grey goo",run:()=>{const _ids=["pandemic","ai_uprising","climate_tipping","grey_goo"];const _pick=_ids[Math.floor(Math.random()*_ids.length)];const r=window.__edenApi?.invoke?.("cosmos.setGreatFilters",{enabled:!0,trigger:_pick});l.show(r?.ok?`☣ Great Filter geactiveerd (${_pick})!`:"Filter fout","warn",1800)}});ge.push({id:"exp-restore-cosmos",title:"↺ Herstel Kosmos",subtitle:"Repareer alle megasteden, Ring, Dyson-Swarm, kolonies & vloten",group:"Kosmos",keywords:"restore cosmos repair megastructures ring dyson",run:()=>{const r=window.__edenApi?.invoke?.("cosmos.restoreCosmos",{});l.show(r?.ok?"↺ Kosmos volledig hersteld!":"Herstel fout","ok",1800)}});}ge.push({id:"nl-crystal",title:"✦ Spawn Breekbaar OpenFracture Kristal (Shift+T)",subtitle:"Plaats een kristal om te verbrijzelen met een Orb (T) of Power Slide",group:"Action",shortcut:"Shift+T",keywords:"crystal fracture shatter physics orb",run:()=>{F.spawnBreakableCrystal(1),l.show("✦ Breekbaar kristal gespawnd — vuur met T / LMB!","ok",1600)}});if(O&&(ge.push({id:"eden-summon",title:"✦ Open Speciaal Portaal naar Planet Eden",subtitle:"Plaats het gouden Eden-portaal recht voor je (Desktop WASM / VR 3D)",group:"Eden",keywords:"planet eden speciaal portaal gouden biosphere",run:()=>{O.summonEdenPortal(),l.show("✦ Golden Planet Eden portal opened ahead!","ok",2200)}}),ge.push({id:"eden-enter",title:"✦ Duik Direct in Planet Eden",subtitle:F.hasPlanet?"Tweerichtings-overstap naar live WASM Planet Eden":"6DoF 3D Planet Eden & ringen",group:"Eden",keywords:"planet eden enter 3d rings",run:()=>void F.enterEdenDestination()}),(O.state.inEdenWorld||F.viewMode==="planet")&&ge.push({id:"eden-exit",title:"✦ Terug van Planet Eden naar AI Portals",subtitle:"Duik terug in de 471 AI Portals werelden",group:"Eden",run:()=>F.returnFromEdenToPortals()})),F.hasPlanet){const Te=F.planet.isFreeFly();ge.push({id:"planet-freefly-toggle",title:Te?"✦ Planet Eden: Returned to Orbit":"✦ Planet Eden: FPS Walk / Vrij Vliegen (tussen bomen)",subtitle:"Seamless Walk ↔ Fly op de bol (WASD · Space Spring / ×2 Vlieg · C Buk · Shift Sprint · E Interact · F Walk/Fly)",group:"Eden",keywords:"planet eden fps walk lopen vrij vliegen freefly bomen bos landschap oppervlak",run:()=>{F.viewMode==="portals"&&F.setViewMode("planet");const Ae=F.planet.toggleFreeFly(!0);W?.refreshLiveElements(),l.show(Ae?"✦ Planet FPS Walk/Fly AAN — landing tussen de bomen!":"Returned to Orbit",Ae?"ok":"info",2e3)}},{id:"planet-walk-fly-switch",title:"✦ Planet Eden: Seamless wissel Walk ↔ Fly (F / 2× Space)",subtitle:"Schakel direct tussen lopen met sferische zwaartekracht en 6DoF vliegen",group:"Eden",keywords:"fps walk fly jetpack wissel lopen vliegen seamless",run:()=>{F.viewMode==="portals"&&F.setViewMode("planet");const Ae=F.planet.toggleWalkFly();W?.refreshLiveElements(),l.show(Ae==="fly"?"✦ Seamless → 6DoF FLY":"✦ Seamless → FPS WALK","ok",1500)}},{id:"planet-dive-rainforest",title:"✦ Planet Eden: Land in FPS Walk — Regenwoud",subtitle:"Loop direct tussen de 5.000+ boomstammen & vuurvliegjes",group:"Eden",keywords:"bomen bos regenwoud rainforest duik oppervlak freefly walk fps",run:()=>{F.viewMode==="portals"&&F.setViewMode("planet"),F.planet.diveToSurface("rainforest",!0),W?.refreshLiveElements()}},{id:"planet-dive-desert",title:"✦ Planet Eden: Duik in landschap — Woestijn & Mesa",subtitle:"Vlieg laag langs rode rotsformaties & cactussen",group:"Eden",keywords:"woestijn desert mesa duinen landschap freefly",run:()=>{F.viewMode==="portals"&&F.setViewMode("planet"),F.planet.diveToSurface("desert"),W?.refreshLiveElements()}},{id:"planet-dive-coral",title:"✦ Planet Eden: Duik in landschap — Koraalrif & Kust",subtitle:"Scheer laag over turquoise koraalriffen & manta’s",group:"Eden",keywords:"koraal coral oceaan rif kust water freefly",run:()=>{F.viewMode==="portals"&&F.setViewMode("planet"),F.planet.diveToSurface("coral"),W?.refreshLiveElements()}},{id:"planet-dive-volcano",title:"✦ Planet Eden: Duik in landschap — Vulkaan & Bergen",subtitle:"Vlieg langs gloeiende vulkaanpieken & bergruggen",group:"Eden",keywords:"vulkaan bergen volcano lava freefly",run:()=>{F.viewMode==="portals"&&F.setViewMode("planet"),F.planet.diveToSurface("volcanic"),W?.refreshLiveElements()}})}const me=O?.getImmersionSettings();if(ge.push({id:"act-zen",title:"Zen-mode (Verberg / Toon HUD)",subtitle:"100% schoon scherm",group:"Action",shortcut:"H",run:()=>Ne()},{id:"act-zen-auto",title:`Zen Auto-Hide (6s): ${me?.zenAutoHide?"AAN":"UIT"}`,subtitle:"Verberg HUD automatisch na 6 sec inactiviteit",group:"Action",run:()=>{const Te=!O?.getImmersionSettings().zenAutoHide;F.setImmersionSettings({zenAutoHide:Te}),l.show(`Zen Auto-Hide (6s): ${Te?"AAN":"UIT"}`,"info",1600)}},{id:"act-fs",title:"Fullscreen aan/uit",group:"Action",shortcut:"Shift+F",run:Dt},{id:"act-png",title:"PNG Screenshot maken",subtitle:"Download composiet als PNG",group:"Action",shortcut:"P",run:At},{id:"act-panic",title:"PANIC / Safe-Reset",subtitle:"Filter open, breakdown uit, chaos auto",group:"Action",shortcut:"Shift+Esc",run:()=>F.panicReset(!1)},{id:"act-panic-mute",title:"PANIC + Stilte (Stop Synth)",subtitle:"Stop synth direct & reset FX",group:"Action",run:()=>F.panicReset(!0)},{id:"act-hotkeys",title:"Sneltoetsen & Quest 3 Bediening",group:"Action",shortcut:"?",run:()=>ce.open()},{id:"act-rack",title:"Modular Synth-Rack & XY Morph Pad",group:"Action",shortcut:"Ctrl+Shift+S",run:()=>W?.setSynthRackOpen(!W.isSynthRackOpen())},{id:"act-autosave",title:"Herstel Vorige Sessie (Autosave)",subtitle:"Laad laatst bewaarde wereld, synth & immersie-instellingen",group:"Action",run:Ke}),O&&(ge.push({id:"act-gallery",title:"Open Portals Galerij & My Playlists",group:"Action",shortcut:"I",run:()=>de?.open()},{id:"act-pl-tab",title:"Open My Playlists Builder",group:"Action",run:()=>{de?.open(),de?.setTab("playlists")}},{id:"imm-hrtf",title:`3D HRTF Spatial Audio: ${me?.hrtf?"AAN":"UIT"}`,group:"Action",run:()=>F.setImmersionSettings({hrtf:!me?.hrtf})},{id:"imm-touch",title:`Aanraakbare 3D-Wereld: ${me?.touchWorld?"AAN":"UIT"}`,group:"Action",run:()=>F.setImmersionSettings({touchWorld:!me?.touchWorld})},{id:"imm-kin",title:`Kinesthetic Vlieg-Modulatie: ${me?.kinesthetic?"AAN":"UIT"}`,group:"Action",run:()=>F.setImmersionSettings({kinesthetic:!me?.kinesthetic})},{id:"imm-part",title:`Audio-Reactieve 3D Partikels: ${me?.particles?"AAN":"UIT"}`,group:"Action",run:()=>F.setImmersionSettings({particles:!me?.particles})}),ge.push({id:"vr-hydra",title:"Meta Quest 3: Enter VR + Hydra",subtitle:"6DoF Portals + Hydra hemelkoepel & portaal-halo",group:"VR / XR",run:()=>void O.enterVR("immersive-hydra")},{id:"vr-pure",title:"Meta Quest 3: Enter VR Pure",subtitle:"Pure 3D Portals zonder Hydra-overlays",group:"VR / XR",run:()=>void O.enterVR("immersive-pure")},{id:"vr-ar",title:"Meta Quest 3: Mixed Reality (AR Room)",subtitle:"Passthrough met 3D-portalen & Planet Eden in je kamer",group:"VR / XR",run:()=>void O.enterAR()},{id:"vr-orbs",title:`VR 3D Muziek-Orbs: ${me?.vrOrbs?"AAN":"UIT"}`,group:"VR / XR",run:()=>F.setImmersionSettings({vrOrbs:!me?.vrOrbs})},{id:"vr-theremin",title:`VR Air-Theremin: ${me?.vrTheremin?"AAN":"UIT"}`,group:"VR / XR",run:()=>F.setImmersionSettings({vrTheremin:!me?.vrTheremin})})),F.snapshots.snapshots.forEach((Te,Ae)=>{Te?ge.push({id:`snap-recall-${Ae}`,title:`Laad Snapshot ${Ae+1}: ${Te.name}`,subtitle:`${Te.synth.bpm} BPM · ${Te.synth.style} · schakelt op volgende maat`,group:"Snapshot",shortcut:`Shift+F${Ae+1}`,run:()=>W?.recallFullSnapshot(Ae)}):ge.push({id:`snap-save-${Ae}`,title:`Sla op in Snapshot Slot ${Ae+1}`,subtitle:"Wereld + Synth + Morph + Hydra",group:"Snapshot",run:()=>W?.saveFullSnapshot(Ae)})}),O)for(const Te of F.snapshots.playlists)ge.push({id:`pl-${Te.id}`,title:`Start Playlist: ${Te.title}`,subtitle:`${Te.worlds.length} haltes`,group:"Playlist",run:()=>{O.startCustomPlaylist(Te),l.show(`Playlist started: ${Te.title}`,"ok",2e3)}});for(const Te of["darkcore","industrial","breakcore","hybrid"])ge.push({id:`synth-style-${Te}`,title:`Synth Stijl: ${Te.toUpperCase()}`,group:"Synth",run:()=>{R.setStyle(Te,!0),R.running||R.start(),W?.refreshLiveElements()}});for(const Te of R.getSnapshot().breaks.kits)ge.push({id:`kit-${Te.id}`,title:`Breakcore Kit: ${Te.name}`,subtitle:Te.source.toUpperCase(),group:"Synth",run:()=>{R.setBreakKit(Te.id),W?.refreshLiveElements()}});for(const Te of _r)ge.push({id:`preset-${Te.id}`,title:Te.name,subtitle:Te.description,group:"Preset",run:()=>{lt(Te)}});if(O){const Te=O.getCatalog();for(const Ae of Te.journeys)ge.push({id:`journey-${Ae.id}`,title:`Journey: ${Ae.title}`,subtitle:`${Ae.availableWorlds.length} werelden · ${Ae.line}`,group:"Journey",run:()=>void O.startJourney(Ae.id)});for(const Ae of Te.worlds)Ae.available!==!1&&ge.push({id:`world-${Ae.id}`,title:Ae.name,subtitle:`${(Ae.displayCategory||Ae.category).toUpperCase()} · ★${Ae.band}${Ae.byline?` · ${Ae.byline}`:""}`,group:"World",keywords:`${Ae.id} ${Ae.line||""} ${Ae.author||""} ${Ae.book||""}`,run:()=>{O.state.inEdenWorld&&O.exitEdenWorld(),O.jumpToWorld(Ae.id)}})}return ge},kt=new iU(mt),vt={signal:wt.signal};document.getElementById("btn-cmd-palette")?.addEventListener("click",()=>kt.toggle(),vt),document.getElementById("btn-screenshot")?.addEventListener("click",At,vt),document.getElementById("btn-fullscreen")?.addEventListener("click",Dt,vt),document.getElementById("btn-panic")?.addEventListener("click",()=>F.panicReset(!1),vt),document.getElementById("btn-hotkeys")?.addEventListener("click",()=>ce.toggle(),vt),document.getElementById("eden-return-portal-btn")?.addEventListener("click",()=>{F.returnFromEdenToPortals()},vt);let Pt=null;const Ft=()=>{Pt!==null&&(window.clearTimeout(Pt),Pt=null,c&&(c.zenIdleTimerId=null)),F.portals?.getImmersionSettings().zenAutoHide&&(Fe&&Ne(),Pt=window.setTimeout(()=>{Pt=null,c&&(c.zenIdleTimerId=null),F.portals?.getImmersionSettings().zenAutoHide&&!Fe&&!kt.isOpen()&&!de?.isOpen()&&Ne()},6e3),c&&(c.zenIdleTimerId=Pt))};window.addEventListener("pointermove",Ft,vt);const Di=window.setInterval(()=>{if(document.pointerLockElement||F.portals?.state.vr?.presenting||F.planet?.xrPresenting)return;const _run=()=>{F.snapshots.saveAutosave({workspaceMode:v,viewMode:F.viewMode,worldId:F.portals?.state.worldId||"",synth:F.planetSynth.captureSnapshotState(),immersion:F.portals?.getImmersionSettings()??{hrtf:!0,haptics:!0,warpIntensity:.72,particles:!0,touchWorld:!0,inertia:!0,titleCard:!0,kinesthetic:!1,edenFrequency:"rare",vrOrbs:!1,vrTheremin:!1,zenAutoHide:!1}})};typeof window.requestIdleCallback=="function"?window.requestIdleCallback(_run,{timeout:2500}):_run()},15e3);return window.addEventListener("keydown",ge=>{if((ge.ctrlKey||ge.metaKey)&&!ge.shiftKey&&!ge.altKey&&ge.key.toLowerCase()==="k"){ge.preventDefault(),kt.toggle();return}if(ge.shiftKey&&ge.key==="Escape"){ge.preventDefault(),F.panicReset(!1);return}if(ge.shiftKey&&!ge.ctrlKey&&!ge.metaKey&&!ge.altKey&&/^F[1-8]$/.test(ge.key)){ge.preventDefault();const Te=Number(ge.key.slice(1))-1;W?.recallFullSnapshot(Te);return}if((ge.ctrlKey||ge.metaKey)&&ge.shiftKey&&ge.key.toLowerCase()==="h"){ge.preventDefault(),Ne();return}if((ge.ctrlKey||ge.metaKey)&&!ge.shiftKey&&!ge.altKey&&ge.key.toLowerCase()==="e"){ge.preventDefault(),ue.toggleVisible();return}if(ge.key==="Escape"){if(fU()||F.portals?.state.pointerLocked)return;kt.isOpen()?(ge.preventDefault(),kt.close()):ce.isOpen()?(ge.preventDefault(),ce.close()):de?.isOpen()?(ge.preventDefault(),de.close()):W?.isSynthRackOpen()?(ge.preventDefault(),W.setSynthRackOpen(!1)):Fe?(ge.preventDefault(),Ne()):J.isOpen()&&(ge.preventDefault(),J.setOpen(!1),$?.syncCheatsheetBtn(!1));return}const O=ge.target,R=O?.tagName;if(!(R==="INPUT"||R==="TEXTAREA"||R==="SELECT"||O?.isContentEditable||(typeof O?.closest==="function"&&O.closest(".cm-editor"))||kt.isOpen()||de?.isOpen())&&!ge.ctrlKey&&!ge.metaKey&&!ge.altKey){if(ge.key==="?"){ge.preventDefault(),ce.toggle();return}if(ge.shiftKey&&ge.key.toLowerCase()==="f"){ge.preventDefault(),Dt();return}if(!ge.shiftKey&&!W?.isSynthRackOpen()){const Te=ge.key.toLowerCase();if(Te==="h"){ge.preventDefault(),Ne();return}if(Te==="p"){ge.preventDefault(),At();return}}}},vt),c={mode:v,pipeline:F,editor:ue,hud:$,modePanels:W,studioBank:ee,drawer:J,gallery:de,cmdPalette:kt,hotkeyOverlay:ce,genesis:_gen,mobileHud:_mhud,mobileStudio:_mstd,destroyApi:_dapi,autosaveTimerId:Di,zenIdleTimerId:Pt,titleCardTimerId:k,ac:wt,applyPreset:lt,toggleCleanStage:Ne},d(),F.start(),(g?(Ot(g),l.show("Shared patch loaded from URL hash","ok",2600)):lt(U,{loadSeed:!1,immediate:!0})),edenPerf.applyToPipeline(F),c.perfUnsub=edenPerf.onChange(snap=>{(snap?.reason==="gpu-probe"||snap?.reason==="mode")&&edenPerf.applyToPipeline(F)}),_mstd=new MobileStudioUx({editor:ue,pipeline:F,toasts:l,onOpenGallery:()=>de?.open(),onToggleCode:()=>ue.toggleVisible()}),_mstd.mount(),c.mobileStudio=_mstd,(b.fpsExplorer||b.fpsPortals||b.genesisMode)&&((()=>{   const _daud=new DestroyAudioEngine({getMasterVolume:()=>window.__edenSettings?.data?.masterVolume??0.72,isEnabled:()=>window.__edenSettings?.data?.fpsAudio!==false});   const _pScene=F.hasPlanet&&F.planet?.renderer?.scene?F.planet.renderer.scene:null;   const _gravTmp=new Q(),_dvfxSurfTmp=new Q(),_dvfxInvQ=new bs();   const _getDvfxSurfR=(dir)=>{const _r=F.planet?.renderer;if(!_r||!dir)return qi;_dvfxSurfTmp.set(dir.x??dir[0]??0,dir.y??dir[1]??1,dir.z??dir[2]??0);if(_r.planetGroup){_dvfxInvQ.copy(_r.planetGroup.quaternion).invert();_dvfxSurfTmp.applyQuaternion(_dvfxInvQ);}return _r.samplePlanetSurfaceAtDir?_r.samplePlanetSurfaceAtDir(_dvfxSurfTmp.x,_dvfxSurfTmp.y,_dvfxSurfTmp.z).groundRadius:(_r.planetRadius||qi);};   const _dvfx=_pScene?new DestroyVfxSystem({scene:_pScene,planetRadius:F.planet?.renderer?.planetRadius||qi,planetCenter:{x:0,y:0,z:0},getSurfaceRadius:_getDvfxSurfR,getGravityDir:wp=>{const _cid=F.planet?.cosmosDiveBodyId;if(_cid&&_cid!=="eden"){const _tf=window.__edenGenesisExp?.cosmos?.getBodyWorldTransform?.(_cid);if(_tf?.position){_gravTmp.set((_tf.position.x??_tf.position[0]??0)-wp.x,(_tf.position.y??_tf.position[1]??0)-wp.y,(_tf.position.z??_tf.position[2]??0)-wp.z);return _gravTmp.lengthSq()>1e-6?_gravTmp.normalize():_gravTmp.set(0,-1,0);}}return _gravTmp.copy(wp).negate().normalize();},getPerfTier:()=>edenPerf.getActiveProfileId()}):null;   const _initGore=window.__edenSettings?.data?.goreMode||"brutal";   _dvfx?.setGoreMode?.(_initGore);   _dvfx?.setPerfConfig?.(edenPerf.getActiveProfileId());   F.destroyVfx=_dvfx;   const _dars=new DestroyArsenalController();   const _pdst=F.hasPlanet?new PlanetDestructionEngine({pipeline:F,destroyVfx:_dvfx,destroyAudio:_daud,destroyArsenal:_dars,toasts:l}):null;   F.planetDestruction=_pdst;   if(F.hasPlanet&&F.planet?.renderer){const _prevPost=F.planet.renderer.onPostEcosystemUpdate;F.planet.renderer.onPostEcosystemUpdate=dt=>{try{_prevPost?.(dt)}catch{};try{_pdst?._maskDeadAgents?.()}catch{}};}   const _perfUnsub=edenPerf.onChange(snap=>{_dvfx?.setPerfConfig?.(snap.profileId)});   let _holdFire=!1,_holdAlt=!1,_portalBaseKills=0,_portalBaseDest=0;   const _fireAim=(alt=!1)=>{     const w=_dars.getWeapon(_dars.activeWeapon);     if(!w)return null;     if(F.viewMode==="portals"&&F.portals?.isBooted?.()){       return _dars.tryFire(alt,()=>{const res=F.portals.fireArsenalWeapon(w.id,{alt:!!alt});if(res){W?.pulseCrosshair?.();try{window.__edenPhase2?.logicBay?.triggerBlastPulse?.()}catch{}}return res;});     }     if(F.hasPlanet&&_pdst){       return _dars.tryFire(alt,()=>{         const cam=F.planet.renderer?.camera;         const orig=cam?cam.position.clone():null;         const dir=cam?new Q(0,0,-1).applyQuaternion(cam.quaternion).normalize():null;         const res=_pdst.fireWeapon(w.id,{alt:!!alt,origin:orig,direction:dir,camera:cam});         if(res)W?.pulseCrosshair?.();         return res;       });     }     return null;   };   const _syncLoadoutUi=(mode)=>{     const on=mode==="arsenal";     _mhud?.setArsenalActive?.(on);     F.portals?.setArsenalMode?.(on);     F.portals?.setArsenalWeapon?.(_dars.activeWeapon);     if(!on){_holdFire=!1;_holdAlt=!1;}     W?.refreshLiveElements?.();   };   const _restoreAll=()=>{     _holdFire=!1;_holdAlt=!1;     if(F.viewMode==="portals"&&F.portals?.isBooted?.()){       F.portals.restoreWorld?.();       _dars.resetStats?.();       l.show("↺ Portal-wereld hersteld!","ok",2000);       return !0;     }     if(_pdst){_pdst.restoreWorld();return !0;}     _dvfx?.resetAll?.();_dars.resetStats?.();     l.show("↺ Wereld hersteld!","ok",2000);     return !0;   };   const _dapiObj={     audio:_daud,vfx:_dvfx,arsenal:_dars,planetDestruction:_pdst,     get isHoldingFire(){return _holdFire},     get isHoldingAlt(){return _holdAlt},     setLoadout(m){const nx=_dars.setLoadout(m);_syncLoadoutUi(nx);return nx},     toggleLoadout(){const nx=_dars.toggleLoadout();_syncLoadoutUi(nx);return nx},     selectWeapon(i){const nx=_dars.selectWeapon(i);F.portals?.setArsenalWeapon?.(nx);W?.refreshLiveElements?.();return nx},     setGoreMode(m){_dvfx?.setGoreMode?.(m);_dars.setGoreModeLabel?.(m);F.portals?.setGoreMode?.(m)},     fireActive(alt=!1){return _fireAim(alt)},     startHoldFire(alt=!1){_daud.unlock?.();if(alt)_holdAlt=!0;else _holdFire=!0;_fireAim(alt)},     stopHoldFire(alt){if(alt===!0)_holdAlt=!1;else if(alt===!1)_holdFire=!1;else{_holdFire=!1;_holdAlt=!1}},     tickHoldFire(){       if(!_holdFire&&!_holdAlt)return;       if(_dars.loadout!=="arsenal"){_holdFire=!1;_holdAlt=!1;return}       const w=_dars.getWeapon(_dars.activeWeapon);       if(!w)return;       if(_holdFire&&w.holdPrimary!==!1)_fireAim(!1);       if(_holdAlt&&w.holdAlt!==!1)_fireAim(!0);     },     syncPortalStats(st){       if(!st)return;       const dk=Math.max(0,(st.kills||0)-_portalBaseKills);       const dd=Math.max(0,(st.destroyed||0)-_portalBaseDest);       if(dk>0){_dars.recordKill(dk);_portalBaseKills=st.kills||0;}       if(dd>0){_dars.recordDestroyed(dd);_portalBaseDest=st.destroyed||0;}       if((st.kills||0)<_portalBaseKills)_portalBaseKills=st.kills||0;       if((st.destroyed||0)<_portalBaseDest)_portalBaseDest=st.destroyed||0;     },     populateTargets(cnt=20){       if(F.portals?.isBooted?.()){         const n=F.portals.populateTargets(cnt);         l.show(`☠ ${n||cnt} levende doelen gespawnd in portal-wereld!`,"ok",2200);         return n;       }       l.show("Open eerst een AI Portal-wereld om doelen te spawnen","info",1800);       return 0;     },     restoreWorld:_restoreAll,     dispose(){       _holdFire=!1;_holdAlt=!1;       try{_perfUnsub?.()}catch{}       try{_dars.dispose?.()}catch{}       try{_pdst?.dispose?.()}catch{}       try{_dvfx?.dispose?.()}catch{}       try{window.__edenPhase2?.dispose?.();delete window.__edenPhase2}catch{}       try{window.__edenPhase3?.dispose?.();delete window.__edenPhase3;delete window.__edenApi}catch{}       try{window.__edenGenesisExp?.dispose?.();delete window.__edenGenesisExp}catch{}       try{_daud.dispose?.()}catch{}       if(F.planet?.renderer?.fpsExosuitRig)F.planet.renderer.fpsExosuitRig.toolArsenal=null;       try{disposeProceduralFloraCache()}catch{}       F.destroyVfx=null;F.planetDestruction=null;     }   };   _dars.mount({     onLoadoutChange:m=>_syncLoadoutUi(m),     onWeaponSelect:i=>{F.portals?.setArsenalWeapon?.(i);W?.refreshLiveElements?.()},     onRestoreWorld:_restoreAll,     onToggleGore:(nextMode)=>{
+       const cur=window.__edenSettings?.data?.goreMode||"brutal";
+       const nx=(nextMode==="brutal"||nextMode==="stylized"||nextMode==="off")?nextMode:(cur==="brutal"?"stylized":cur==="stylized"?"off":"brutal");
+       window.__edenSettings?.set?.("goreMode",nx);
+       _dapiObj.setGoreMode(nx);
+       l.show(`Gore FX → ${nx.toUpperCase()}`,"info",1500);
+     }
+   });
+   _dars.setGoreModeLabel?.(_initGore);
+   F.portals?.setGoreMode?.(_initGore);
+   _dapi=_dapiObj;c.destroyApi=_dapiObj;window.__edenDestroy=_dapiObj;
+ const _logicBay=new LogicHydraBay({toasts:l,onHydraOut:(vals)=>{try{if(vals&&F.evaluator?.userVars){if(Array.isArray(vals)){F.evaluator.userVars.logic0=vals.logic0??vals[0]??0;F.evaluator.userVars.logic1=vals.logic1??vals[1]??0;F.evaluator.userVars.logic2=vals.logic2??vals[2]??0;F.evaluator.userVars.logic3=vals.logic3??vals[3]??0;}else Object.assign(F.evaluator.userVars,vals);}window.__edenLogicOut=vals}catch{}},onSynthGate:(val,id)=>{try{const ps=F.planetSynth;if(ps){if(typeof ps.triggerScaleDegreeNote==="function")ps.triggerScaleDegreeNote(Number(val)||0,{isNorm:!0});else if(typeof ps.triggerEventSound==="function")ps.triggerEventSound(id||"pulse")}}catch{}},onVoxelPulse:()=>{try{if(F.viewMode==="portals"&&F.portals?.isBooted?.())F.portals.triggerSpellGesture?.("open_palm")}catch{}}});_logicBay.mount();
+ const _handSpells=new HandGestureSpellsController({toasts:l,onSpell:(ev)=>{try{const name=typeof ev==="string"?ev:ev?.name;if(!name)return;if(name==="victory"){const fr=window.__edenPhase2?.toggleTimeFrozen?.();l.show(fr?"❄ Gesture: TIME-STOP ON":"▶ Gesture: TIME RESUMED","info",1500);return}if(F.viewMode==="portals"&&F.portals?.isBooted?.()){F.portals.triggerSpellGesture?.(name);return}if(_pdst){const wId=name==="open_palm"?"chainsaw":name==="fist"?"nuke":name==="point"?"railgun":"plasma";_pdst.fireWeapon(wId,{alt:name==="pinch"||name==="open_palm"||name==="fist"})}}catch{}}});
+ const _wildlife=new WildlifeSteeringController({planetRadius:F.planet?.renderer?.planetRadius||qi});
+ const _wildPosBuf=new Float32Array(256*3),_wildVelBuf=new Float32Array(256*3),_wildPanicBuf=new Float32Array(256),_wildSoA={positions:_wildPosBuf,velocities:_wildVelBuf,panics:_wildPanicBuf,count:0};
+ let _p2Frozen=!1;
+ const _setP2Frozen=(fr)=>{_p2Frozen=!!fr;_pdst?.setTimeFrozen?.(_p2Frozen);_dvfx?.setTimeFrozen?.(_p2Frozen);F.portals?.setTimeFrozen?.(_p2Frozen);return _p2Frozen};
+ const _p2Obj={logicBay:_logicBay,handSpells:_handSpells,wildlife:_wildlife,carveBlastCavity,ensureBoundsTree,setTimeFrozen:_setP2Frozen,isTimeFrozen:()=>_p2Frozen,toggleTimeFrozen:()=>_setP2Frozen(!_p2Frozen),triggerSpellGesture:(n)=>{_handSpells.triggerGesture(n,1);return n},tick(dt,pipe){try{const au=pipe?.audio;const sigs={audio_bass:au?.fft?.[0]||au?.kick||0,audio_high:au?.fft?.[3]||0,planet_hab:(window.__edenGenesis?.getDiagnostics?.()?.score??80)/100};_logicBay.update?.(dt,sigs)}catch{}try{if(!pipe?.planet?.paused&&!_p2Frozen){const orgs=pipe?.planet?.renderer?.organisms;if(orgs&&orgs.size>0){let wc=0;for(const[,om]of orgs){if(wc>=256)break;const ot=om?.userData?.organismType;if(!om||!om.visible||(ot!==1&&ot!==2&&ot!==3))continue;const p=om.position;if(!p)continue;const o3=wc*3;_wildPosBuf[o3]=p.x;_wildPosBuf[o3+1]=p.y;_wildPosBuf[o3+2]=p.z;_wildVelBuf[o3]=0;_wildVelBuf[o3+1]=0;_wildVelBuf[o3+2]=0;_wildPanicBuf[wc]=0;wc++}_wildSoA.count=wc;if(wc>0)_wildlife.update?.(dt,_wildSoA)}}}catch{}},dispose(){try{_setP2Frozen(!1)}catch{}try{_logicBay.dispose?.()}catch{}try{_handSpells.dispose?.()}catch{}try{_wildlife.dispose?.()}catch{}}}; window.__edenPhase2=_p2Obj;c.phase2Api=_p2Obj; const _emergentCiv=new EmergentCivilizationEngine();
+ const _observerCam=new ObserverCameraDirector({dwellSeconds:5.5,slewRate:2.4});
+ const _obsYieldUnbind=_observerCam.bindPointerYield?.(e,6)||null;
+ const _getSurfInfo=(nm)=>{const _r=F.planet?.renderer;if(!_r||!nm)return{groundRadius:qi,waterRadius:qi+0.3,surfaceRadius:qi+0.3,isLand:!0};const x=nm.x??nm[0]??0,y=nm.y??nm[1]??1,z=nm.z??nm[2]??0;return _r.samplePlanetSurfaceAtDir?_r.samplePlanetSurfaceAtDir(x,y,z):{groundRadius:_r.planetRadius||qi,waterRadius:(_r.planetRadius||qi)+0.3,surfaceRadius:(_r.planetRadius||qi)+0.3,isLand:!0};};
+ const _getSurfR=(nm)=>_getSurfInfo(nm).surfaceRadius;
+ const _isLandAtDir=(nm)=>!!_getSurfInfo(nm).isLand;
+ const _voxelRigs=new VoxelRigManager({scene:F.planet?.renderer?.planetGroup||F.planet?.renderer?.scene||null,planetRadius:F.planet?.renderer?.planetRadius||qi,getSurfaceRadius:_getSurfR,isLandAtDir:_isLandAtDir,maxRigs:12,onFire:(ev)=>{try{const pt=ev?.position??ev?.origin;if(pt&&_dvfx?.spawnBurst)_dvfx.spawnBurst(pt,0x38f8ff,8,1.4)}catch{}}});
+ const _rigKeys={w:!1,s:!1,a:!1,d:!1,q:!1,e:!1,fire:!1};
+ const _rigDriveInput={forward:0,turn:0,turretYaw:0,fire:!1};
+ const _onRigKey=(ev,down)=>{const tg=ev.target?.tagName;if(tg==="INPUT"||tg==="TEXTAREA"||tg==="SELECT"||ev.target?.isContentEditable)return;const k=ev.code;if(k==="KeyW"||k==="ArrowUp")_rigKeys.w=down;else if(k==="KeyS"||k==="ArrowDown")_rigKeys.s=down;else if(k==="KeyA"||k==="ArrowLeft")_rigKeys.a=down;else if(k==="KeyD"||k==="ArrowRight")_rigKeys.d=down;else if(k==="KeyQ")_rigKeys.q=down;else if(k==="KeyE")_rigKeys.e=down;else if(k==="Space")_rigKeys.fire=down;};
+ window.addEventListener("keydown",ev=>_onRigKey(ev,!0),vt);
+ window.addEventListener("keyup",ev=>_onRigKey(ev,!1),vt);
+ const _setVoxelStrength=(val)=>{const _v=Math.max(0,Math.min(1,Number.isFinite(Number(val))?Number(val):0));const _r=F.planet?.renderer;const _tu=_r?.terrainUniforms;if(_tu?.uVoxelStrength)_tu.uVoxelStrength.value=_v;const _wu=_r?.waterUniforms;if(_wu?.uVoxelStrength)_wu.uVoxelStrength.value=_v;if(_r?.biomeEcosystem?.uniforms?.uVoxelStrength)_r.biomeEcosystem.uniforms.uVoxelStrength.value=_v;_r?.reSeatSurfaceEntities?.();return _v;};
+ const _getVoxelStrength=()=>{const _tu=F.planet?.renderer?.terrainUniforms;return _tu?.uVoxelStrength?_tu.uVoxelStrength.value:1.0;};
+ const _setVoxelMode=(on)=>{if(typeof on==="number"&&Number.isFinite(on))return _setVoxelStrength(on)>=0.5;if(typeof on==="string"){const s=on.trim().toLowerCase();if(s==="smooth"||s==="off"||s==="false"||s==="0")return _setVoxelStrength(0)>=0.5;if(s==="voxel"||s==="on"||s==="true"||s==="1")return _setVoxelStrength(1)>=0.5;}return _setVoxelStrength(on?1.0:0.0)>=0.5;};
+ const _getVoxelMode=()=>_getVoxelStrength()>=0.5;
+ if(F.planet?.renderer){F.planet.renderer.setVoxelStrength=_setVoxelStrength;F.planet.renderer.getVoxelStrength=_getVoxelStrength;}
+ const _edenApi=new EdenSandboxApi({voxelCore:{VOXEL_ENTITY_KINDS,buildVoxelEntityGeometry,disposeVoxelCoreCache,SubVoxelOctree,massConservingCollapse},rigManager:_voxelRigs,civEngine:_emergentCiv,observerCamera:_observerCam,planet:F.planet,pipeline:F,planetDestruction:_pdst,arsenal:_dars,visualEffects:F.planet?.renderer?.visualEffects||F,logicBay:_logicBay,portals:F.portals,camera:F.planet?.renderer?.camera||null,setVoxelStrength:_setVoxelStrength,getVoxelStrength:_getVoxelStrength,setVoxelMode:_setVoxelMode,getVoxelMode:_getVoxelMode});
+ const _rivalGod=new RivalGodAgent({api:_edenApi,intervalSec:6,seed:9001,enabled:!1});
+ const _p3Obj={voxelCore:{VOXEL_ENTITY_KINDS,buildVoxelEntityGeometry,disposeVoxelCoreCache,SubVoxelOctree,massConservingCollapse},civEngine:_emergentCiv,observerCamera:_observerCam,runDeterminismSweep,rigManager:_voxelRigs,api:_edenApi,rivalGod:_rivalGod,setVoxelStrength:_setVoxelStrength,getVoxelStrength:_getVoxelStrength,setVoxelMode:_setVoxelMode,getVoxelMode:_getVoxelMode,tick(dt,pipe){const _p3Paused=!!(pipe?.planet?.paused||window.__edenPhase2?.isTimeFrozen?.());if(!_p3Paused){try{let _di=null;if(_voxelRigs.isDriving?.()){const fk=F.planet?.freeFlyKeys;_rigDriveInput.forward=((_rigKeys.w||fk?.forward)?1:0)-((_rigKeys.s||fk?.back)?1:0);_rigDriveInput.turn=((_rigKeys.a||fk?.left)?1:0)-((_rigKeys.d||fk?.right)?1:0);_rigDriveInput.turretYaw=(_rigKeys.e?1:0)-(_rigKeys.q?1:0);_rigDriveInput.fire=!!(_rigKeys.fire||fk?.jump);_di=_rigDriveInput;}_voxelRigs.update?.(dt,_di)}catch{}try{_rivalGod.update?.(dt)}catch{}}try{if(_observerCam.isEnabled?.()){const _genRef=window.__edenGenesis;const _cs=_observerCam.update(dt,{tribes:_genRef?.getTribes?.()||[]});const _st=_cs?.cameraState;const _cosFocus=window.__edenGenesisExp?.cosmos?.getFocusedBodyId?.()||"eden";const _pc=F.planet?.renderer?.camera;const _ctrl=F.planet?.renderer?.controls;if(_cs?.active&&!_cs.yielding&&_st&&_pc&&_ctrl?.target&&F.viewMode==="planet"&&!F.planet?.isFreeFly?.()&&_cosFocus==="eden"&&Number.isFinite(_st.polar)&&Number.isFinite(_st.azimuth)&&Number.isFinite(_st.distance)){const _sp=Math.sin(_st.polar);_pc.position.set(_ctrl.target.x+_st.distance*_sp*Math.sin(_st.azimuth),_ctrl.target.y+_st.distance*Math.cos(_st.polar),_ctrl.target.z+_st.distance*_sp*Math.cos(_st.azimuth));_pc.lookAt(_ctrl.target);}}}catch{}},dispose(){try{_obsYieldUnbind?.()}catch{}try{_rivalGod.setEnabled(!1)}catch{}try{_observerCam.dispose?.()}catch{}try{_voxelRigs.dispose?.()}catch{}try{disposeVoxelCoreCache()}catch{}}};
+ window.__edenPhase3=_p3Obj;window.__edenApi=_edenApi;c.phase3Api=_p3Obj;c.sandboxApi=_edenApi;
+ const _evoEngine=new ExponentialEvolutionEngine({seed:42071,startPreset:"oersoep"});
+ const _geoEngine=new GeopoliticsFiltersEngine({seed:42071});
+ const _cosmosMgr=new CosmosSolarSystemManager({scene:F.planet?.renderer?.scene||null,planetGroup:F.planet?.renderer?.planetGroup||null,sunObject:F.planet?.renderer?.sun||null,planetRadius:F.planet?.renderer?.planetRadius||qi,getSurfaceRadius:_getSurfR,getSurfaceInfo:_getSurfInfo,isLandAtDir:_isLandAtDir,onDestruction:(ev)=>{try{const pt=ev?.position??ev?.origin??ev?.point;if(ev?.removedBlocks>0&&_dvfx?.spawnBurst&&pt)_dvfx.spawnBurst(pt,0xffaa33,10,1.8)}catch{}}});
+ _edenApi.attachDeps({evolution:_evoEngine,geopolitics:_geoEngine,cosmos:_cosmosMgr,renderer:F.planet?.renderer||null});
+ let _expSynthT=0;
+ const _expObj={evolution:_evoEngine,geopolitics:_geoEngine,cosmos:_cosmosMgr,buildDnaVoxelPhenotype,tick(dt,pipe){try{if(pipe?.planet?.paused||window.__edenPhase2?.isTimeFrozen?.())return;const _cs=_cosmosMgr.getState?.();const _gs=_geoEngine.getState?.();const _evoEnv={kardashevPenalty:Math.min(0.85,(_cs?.kardashevPenalty||0)+(_gs?.activeCrisis?.kardashevPenalty||0)),cosmosIntegrity:_cs?.overallIntegrity??1,popImpact:_gs?.activeCrisis?.popImpact||0};const _es=_evoEngine.step(dt,_evoEnv);const _tribes=window.__edenGenesis?.getTribes?.()||pipe?.planet?.wasm?.getAllTribes?.(!1)||[];const _gNext=_geoEngine.step(dt,{era:_es.eraIndex,tribes:_tribes,timeScale:_es.timeScale});_cosmosMgr.update(dt,_es,_gNext);_expSynthT+=dt;if(_expSynthT>=0.5){_expSynthT=0;const _st=_evoEngine.getSynthTelemetry?.();if(_st){try{if(pipe?.evaluator?.userVars)Object.assign(pipe.evaluator.userVars,{evo_kardashev:_st.kardashev,evo_era:_st.eraIndex/9,evo_tension:_st.harmonicTension,evo_shimmer:_st.shimmer});}catch{}try{const _ps=pipe?.planetSynth;if(_ps){if(typeof _ps.setChaos==="function")_ps.setChaos(Math.max(0,Math.min(1,_st.harmonicTension??0.25)));if(typeof _ps.setMorph==="function"){const kN=Math.max(0,Math.min(1,(_st.kardashev??0)/2));_ps.setMorph({darkcore:Math.max(0.1,1-kN*0.65),industrial:0.2+(_st.shimmer??0)*0.55,breakcore:kN*0.65},!1);}}}catch{}}}}catch{}},dispose(){try{_cosmosMgr.dispose?.()}catch{}}};
+ window.__edenGenesisExp=_expObj;c.genesisExp=_expObj;
+ })(),_mhud=new MobileTouchFpsHud({pipeline:F,modePanels:W,toasts:l,isPortalsMode:()=>F.viewMode==="portals",onOpenGallery:()=>de?.open(),onOpenPause:()=>W?.toggleFpsPauseMenu?.(),onCycleVisor:()=>{const vm=F.cycleVisor?.();l.show(`◎ Visor → ${String(vm||"off").toUpperCase()}`,"ok",1400)},onTogglePortalDial:()=>W?.togglePortalGunRadial?.(),onToggleVoxelDial:()=>W?.toggleVoxelRadial?.(),onToggleArsenal:()=>_dapi?.toggleLoadout?.(),onToggleWeaponWheel:()=>_dapi?.arsenal?.toggleRadial?.(),onHoldPrimaryStart:()=>{if(_dapi?.arsenal?.loadout==="arsenal")_dapi.startHoldFire(!1);else{const sl=F.getActiveSlot?.()??0;if(sl===6)void F.firePortalGun?.(!1);else if(sl===7)void F.fireVoxelTool?.(!1);else if(F.viewMode==="portals"&&F.portals?.isBooted?.())F.portals.triggerFpsPrimary?.();else F.planet?.triggerFpsPrimary?.()}},onHoldPrimaryEnd:()=>_dapi?.stopHoldFire?.(!1),onHoldAltStart:()=>{if(_dapi?.arsenal?.loadout==="arsenal")_dapi.startHoldFire(!0);else{const sl=F.getActiveSlot?.()??0;const inP=F.viewMode==="portals"&&F.portals?.isBooted?.();if(sl===6)void F.firePortalGunSecondary?.();else if(sl===7)void F.fireVoxelToolSecondary?.();else if(sl===2)(inP?F.portals.startGrapple?.():F.planet?.startGrapple?.());else(inP?F.portals.triggerFpsInteract?.():F.planet?.triggerFpsInteract?.())}},onHoldAltEnd:()=>{if(_dapi?.arsenal?.loadout==="arsenal")_dapi.stopHoldFire?.(!0);else if((F.getActiveSlot?.()??0)===2){if(F.viewMode==="portals"&&F.portals?.isBooted?.())F.portals.releaseGrapple?.(!0);else F.planet?.releaseGrapple?.(!0)}},onPopulateTargets:()=>_dapi?.populateTargets?.(20),onRestoreWorld:()=>_dapi?.restoreWorld?.()}),_mhud.mount(),window.__edenMobileHud=_mhud,c.mobileHud=_mhud),b.fpsPortals?(void F.ensurePortalsBooted("glass-nave").then(()=>{F.portals?.setQuality?.(edenPerf.getActiveConfig().portalsQuality||"medium"),F.portals?.setFreeFly?.(!0),F.portals?.setLocomotionMode?.("walk"),l.show("✦ FPS AI Portals — Glass Nave loaded · Next World / Gallery (477) / Portal → Eden","ok",3200)}),F.setViewMode("portals"),W?.enterFpsExplorerMode?.(),_mhud?.setMode?.({visible:!0,isPortals:!0})):b.genesisMode?(F.setViewMode("planet"),F.planet.setHour(11),_mhud?.setMode?.({visible:!1,isPortals:!1}),_gen=new EdenGenesisController({pipeline:F,toasts:l,evolution:window.__edenGenesisExp?.evolution,geopolitics:window.__edenGenesisExp?.geopolitics,cosmos:window.__edenGenesisExp?.cosmos,observerCamera:window.__edenPhase3?.observerCamera,onEnterFps:(info)=>{if(info?.cosmosDive&&info?.bodyId&&info.bodyId!=="eden"&&!F.planet?.isFreeFly?.()){F.planet?.enterCosmosDive?.(info.bodyId,window.__edenGenesisExp?.cosmos);}_gen?.setInFpsDive?.(!0),_mhud?.setMode?.({visible:!0,isPortals:!1}),W?.enterFpsExplorerMode?.()},onReturnFromFps:()=>{F.planet?.exitCosmosDive?.(!0),F.planet.setCameraMode?.("orbit"),W?.exitFpsExplorerToStudio?.(),_mhud?.setMode?.({visible:!1,isPortals:!1}),_gen?.setInFpsDive?.(!1)},onSyncHud:()=>{$?.syncFxUI?.(),$?.syncSeedUI?.(F.planet.state.seed),$?.syncSpeedUI?.(F.planet.timeScale),$?.syncPauseUI?.(F.planet.paused)}}),_gen.mount(),window.__edenGenesis=_gen,c.genesis=_gen,window.__edenApi?.attachDeps?.({genesis:_gen}),(window.__edenPhase3?.rivalGod&&(window.__edenPhase3.rivalGod._genesis=_gen)),l.show("✦ Eden Genesis — Terraform, click/tap planet with God-Powers, manage tribes & dive to FPS!","ok",3600)):b.fpsExplorer&&(F.setViewMode("planet"),F.planet.setHour(10.5),F.planet.diveToSurface("rainforest",!0,!0),W?.enterFpsExplorerMode?.(),_mhud?.setMode?.({visible:!0,isPortals:!1}),l.show("✦ FPS Planet Eden — Click/Drag to look · 1–8 Loadout · Q Portal Gun · V Voxel Tool · Tab Menu","ok",3600)),u.hide(),s.classList.add("boot-done"),!0}catch(S){const E=S instanceof Error?S.message:String(S);return o.textContent=`Boot failed: ${E}`,l.show(`Startup error: ${E}`,"error",7e3),f(!0),s.classList.add("boot-done"),!1}finally{h=!1}};u=new jN(r,v=>{m(v)}),window.addEventListener("beforeunload",()=>{f(!1)}),d();const y=cU(window.location.hash);y?m("full-studio",y):u.show()}pU();

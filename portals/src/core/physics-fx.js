@@ -181,9 +181,18 @@ export function createPhysicsFx(opts = {}) {
 
   function clearAll() {
     for (const o of orbs) root.remove(o.mesh);
-    for (const s of shards) root.remove(s.mesh);
-    for (const c of crystals) root.remove(c.mesh);
-    for (const d of decals) root.remove(d.mesh);
+    for (const s of shards) {
+      root.remove(s.mesh);
+      s.mat?.dispose?.();
+    }
+    for (const c of crystals) {
+      root.remove(c.mesh);
+      c.mesh?.material?.dispose?.();
+    }
+    for (const d of decals) {
+      root.remove(d.mesh);
+      d.mat?.dispose?.();
+    }
     orbs.length = 0;
     shards.length = 0;
     crystals.length = 0;
@@ -207,7 +216,10 @@ export function createPhysicsFx(opts = {}) {
     if (!currentScene) return null;
     if (decals.length >= MAX_DECALS) {
       const oldest = decals.shift();
-      if (oldest) root.remove(oldest.mesh);
+      if (oldest) {
+        root.remove(oldest.mesh);
+        oldest.mat?.dispose?.();
+      }
     }
     const baseMat = decalMats[kind] || decalMats.impact;
     const mat = baseMat.clone();
@@ -297,7 +309,10 @@ export function createPhysicsFx(opts = {}) {
     for (let i = 0; i < n; i++) {
       if (crystals.length >= MAX_CRYSTALS) {
         const old = crystals.shift();
-        if (old) root.remove(old.mesh);
+        if (old) {
+          root.remove(old.mesh);
+          old.mesh?.material?.dispose?.();
+        }
       }
       const lateral = (i - (n - 1) * 0.5) * 1.25;
       const dist = 3.8 + (i % 2) * 0.7;
@@ -344,7 +359,10 @@ export function createPhysicsFx(opts = {}) {
     for (let i = 0; i < count; i++) {
       if (shards.length >= MAX_SHARDS) {
         const oldest = shards.shift();
-        if (oldest) root.remove(oldest.mesh);
+        if (oldest) {
+          root.remove(oldest.mesh);
+          oldest.mat?.dispose?.();
+        }
       }
       // Alternate outer shell and bright glowing interior fracture face shards for crisp visual split
       const isCutPlane = i % 3 === 0;
@@ -413,6 +431,7 @@ export function createPhysicsFx(opts = {}) {
         const dz = c.center.z - playerPos.z;
         if (dx * dx + dz * dz < (c.radius + 0.72) ** 2 && Math.abs(dy) < c.height * 0.75) {
           root.remove(c.mesh);
+          c.mesh?.material?.dispose?.();
           crystals.splice(ci, 1);
           const impDir = new THREE.Vector3(dx, 0.35, dz).normalize();
           shatterAt(c.center, c.radius, impDir, c.color, 14);
@@ -445,6 +464,7 @@ export function createPhysicsFx(opts = {}) {
         const cz = o.pos.z + dz - c.center.z;
         if (cx * cx + cz * cz <= (c.radius + ORB_RADIUS + 0.15) ** 2 && Math.abs(cy) <= c.height * 0.55 + ORB_RADIUS) {
           root.remove(c.mesh);
+          c.mesh?.material?.dispose?.();
           crystals.splice(ci, 1);
           const impDir = o.vel.clone().normalize();
           shatterAt(c.center, c.radius, impDir, c.color, 14);
@@ -587,8 +607,27 @@ export function createPhysicsFx(opts = {}) {
     return stats;
   }
 
+  function dispose() {
+    clearAll();
+    if (root.parent) root.parent.remove(root);
+    currentScene = null;
+    orbGeo.dispose();
+    orbMat.dispose();
+    crystalGeo.dispose();
+    crystalMat.dispose();
+    shardGeo.dispose();
+    shardOuterMat.dispose();
+    shardCutMat.dispose();
+    decalGeo.dispose();
+    for (const key of Object.keys(decalMats)) {
+      decalMats[key]?.map?.dispose?.();
+      decalMats[key]?.dispose?.();
+    }
+  }
+
   return {
     stats,
+    orbs,
     attachToScene,
     clearAll,
     addDecal,
@@ -596,6 +635,7 @@ export function createPhysicsFx(opts = {}) {
     spawnCrystal,
     shatterAt,
     update,
+    dispose,
     getCounts: () => ({ ...stats }),
   };
 }

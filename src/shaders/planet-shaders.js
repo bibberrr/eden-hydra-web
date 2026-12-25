@@ -76,6 +76,9 @@ import {
 } from 'three/tsl';
 
 const PLANET_RADIUS = 50.0;
+const MIN_BASE_H = -3.2;
+const MIN_DISP_H = -2.2;
+const TERRACE_STEP = 0.38;
 const RING_INNER_RADIUS = PLANET_RADIUS * 1.32;
 const RING_OUTER_RADIUS = PLANET_RADIUS * 2.26;
 
@@ -112,13 +115,20 @@ export function bindUniformNode(entry, fallback = 0, explicitType = null) {
     });
     return node;
   }
-  const initial = fallback;
+  const initial = entry !== undefined && entry !== null ? entry : fallback;
   return explicitType ? uniform(initial, explicitType) : uniform(initial);
 }
 
 function toUniformNode(dict, key, fallback, explicitType = null) {
   if (dict && dict[key] !== undefined && dict[key] !== null) {
-    return bindUniformNode(dict[key], fallback, explicitType);
+    const entry = dict[key];
+    if (entry.isUniformNode || entry.isArrayBufferNode) return entry;
+    if (typeof entry === 'object' && 'value' in entry) {
+      return bindUniformNode(entry, fallback, explicitType);
+    }
+    const wrapped = { value: entry };
+    dict[key] = wrapped;
+    return bindUniformNode(wrapped, fallback, explicitType);
   }
   const node = explicitType ? uniform(fallback, explicitType) : uniform(fallback);
   if (dict) dict[key] = node;
@@ -422,41 +432,13 @@ export function createPlanetTerrainMaterial(terrainUniforms = {}) {
   });
 
   // Vertex relief displacement + tidewright-inspired angle-of-repose crater-rim slumping
+  // + Total Core Voxelization terrace quantization (shared by positionNode, vEdenWorldPos & vEdenDispH)
   const edenLen = max(float(0.0001), length(positionGeometry));
   const edenDir = positionGeometry.div(edenLen);
-  const edenH = edenLen.sub(PLANET_RADIUS);
+  const edenH = max(float(MIN_BASE_H), edenLen.sub(float(PLANET_RADIUS)));
   const edenR = float(PLANET_RADIUS).add(edenH.mul(uRelief));
-  const displaced = edenDir.mul(edenR);
 
-  const localTan = safeNormalize(
-    cross(
-      edenDir,
-      select(abs(edenDir.y).lessThan(0.9), vec3(0.0, 1.0, 0.0), vec3(1.0, 0.0, 0.0)),
-    ),
-  );
-  const localBit = cross(edenDir, localTan);
-  const mv3 = mat3(modelViewMatrix);
-  const mw3 = mat3(modelWorldMatrix);
-
-  const vEdenLocalDir = varying(edenDir, 'vEdenLocalDir');
-  const vEdenWorldPos = varying(modelWorldMatrix.mul(vec4(displaced, 1.0)).xyz, 'vEdenWorldPos');
-  const vEdenWorldNorm = varying(safeNormalize(mw3.mul(normalGeometry)), 'vEdenWorldNorm');
-  const vEdenHeight = varying(aHeight, 'vEdenHeight');
-  const vEdenLat = varying(aLat, 'vEdenLat');
-  const vEdenTemp = varying(aTemp, 'vEdenTemp');
-  const vEdenMoist = varying(aMoist, 'vEdenMoist');
-  const vEdenRiver = varying(aRiver, 'vEdenRiver');
-  const vEdenVolcanic = varying(aVolcanic, 'vEdenVolcanic');
-  const vEdenSlope = varying(
-    float(1.0).sub(clamp(dot(edenDir, safeNormalize(normalGeometry)), 0.0, 1.0)),
-    'vEdenSlope',
-  );
-  const vEdenLocalTan = varying(localTan, 'vEdenLocalTan');
-  const vEdenLocalBit = varying(localBit, 'vEdenLocalBit');
-  const vEdenViewTan = varying(safeNormalize(mv3.mul(localTan)), 'vEdenViewTan');
-  const vEdenViewBit = varying(safeNormalize(mv3.mul(localBit)), 'vEdenViewBit');
-
-  mat.positionNode = Fn(() => {
+  const rFinal = Fn(() => {
     const r = edenR.toVar();
     const moistVert = clamp(aMoist.add(uMoistOffset), 0.0, 1.0);
     // Dry regolith has a shallower angle of repose and slumps further than wet cohesive earth.
@@ -490,19 +472,52 @@ export function createPlanetTerrainMaterial(terrainUniforms = {}) {
       });
     });
 
-    r.assign(max(float(PLANET_RADIUS - 2.2), r.add(craterDisp)));
+    r.assign(max(float(PLANET_RADIUS + MIN_DISP_H), r.add(craterDisp)));
 
     // Total Core Voxelization: quantize radial relief into crisp stepped spherical voxel terraces.
     If(uVoxelStrength.greaterThan(0.01), () => {
       const hDisp = r.sub(float(PLANET_RADIUS));
-      const terraceStep = float(0.38);
+      const terraceStep = float(TERRACE_STEP);
       const hQuant = floor(hDisp.div(terraceStep).add(0.5)).mul(terraceStep);
       const voxH = mix(hDisp, hQuant, clamp(uVoxelStrength, float(0.0), float(1.0)));
-      r.assign(max(float(PLANET_RADIUS - 2.2), float(PLANET_RADIUS).add(voxH)));
+      r.assign(max(float(PLANET_RADIUS + MIN_DISP_H), float(PLANET_RADIUS).add(voxH)));
     });
 
-    return edenDir.mul(r);
+    return r;
   })();
+
+  const displaced = edenDir.mul(rFinal);
+
+  const localTan = safeNormalize(
+    cross(
+      edenDir,
+      select(abs(edenDir.y).lessThan(0.9), vec3(0.0, 1.0, 0.0), vec3(1.0, 0.0, 0.0)),
+    ),
+  );
+  const localBit = cross(edenDir, localTan);
+  const mv3 = mat3(modelViewMatrix);
+  const mw3 = mat3(modelWorldMatrix);
+
+  const vEdenLocalDir = varying(edenDir, 'vEdenLocalDir');
+  const vEdenWorldPos = varying(modelWorldMatrix.mul(vec4(displaced, 1.0)).xyz, 'vEdenWorldPos');
+  const vEdenDispH = varying(rFinal.sub(float(PLANET_RADIUS)), 'vEdenDispH');
+  const vEdenWorldNorm = varying(safeNormalize(mw3.mul(normalGeometry)), 'vEdenWorldNorm');
+  const vEdenHeight = varying(aHeight, 'vEdenHeight');
+  const vEdenLat = varying(aLat, 'vEdenLat');
+  const vEdenTemp = varying(aTemp, 'vEdenTemp');
+  const vEdenMoist = varying(aMoist, 'vEdenMoist');
+  const vEdenRiver = varying(aRiver, 'vEdenRiver');
+  const vEdenVolcanic = varying(aVolcanic, 'vEdenVolcanic');
+  const vEdenSlope = varying(
+    float(1.0).sub(clamp(dot(edenDir, safeNormalize(normalGeometry)), 0.0, 1.0)),
+    'vEdenSlope',
+  );
+  const vEdenLocalTan = varying(localTan, 'vEdenLocalTan');
+  const vEdenLocalBit = varying(localBit, 'vEdenLocalBit');
+  const vEdenViewTan = varying(safeNormalize(mv3.mul(localTan)), 'vEdenViewTan');
+  const vEdenViewBit = varying(safeNormalize(mv3.mul(localBit)), 'vEdenViewBit');
+
+  mat.positionNode = displaced;
 
   // Shared fragment factor computation helper (plain JS returning TSL nodes — called inside Fn blocks)
   const computeTerrainFactors = () => {
@@ -891,7 +906,7 @@ export function createPlanetTerrainMaterial(terrainUniforms = {}) {
     pVoxBevel.assign(float(0.0));
     If(uVoxelStrength.greaterThan(0.01), () => {
       const vs = clamp(uVoxelStrength, float(0.0), float(1.0));
-      const voxPos = pLdir.mul(float(PLANET_RADIUS).add(pRelH)).mul(1.75);
+      const voxPos = pLdir.mul(float(PLANET_RADIUS).add(vEdenDispH)).mul(1.75);
       const voxId = floor(voxPos);
       const voxFrac = fract(voxPos);
       const ap = abs(pLdir);
@@ -911,8 +926,8 @@ export function createPlanetTerrainMaterial(terrainUniforms = {}) {
       const isXFace = ap.x.greaterThanEqual(ap.z);
       const edgeDist = select(isYFace, fxz, select(isXFace, fyz, fxy));
 
-      // Spherical terrace riser seams matching positionNode step (0.38)
-      const tFrac = fract(pRelH.div(0.38));
+      // Spherical terrace riser seams matching positionNode step (0.38) and half-step phase (+0.19)
+      const tFrac = fract(vEdenDispH.add(float(TERRACE_STEP * 0.5)).div(float(TERRACE_STEP)));
       const tEdge = min(tFrac, float(1.0).sub(tFrac));
       const seam = smoothstep(float(0.0), float(0.09), edgeDist).mul(
         mix(float(0.72), float(1.0), smoothstep(float(0.0), float(0.16), tEdge)),
@@ -1236,7 +1251,7 @@ export function createPlanetTerrainMaterial(terrainUniforms = {}) {
   })();
 
   mat.uniforms = terrainUniforms;
-  mat.customProgramCacheKey = () => 'eden-living-biomes-v9';
+  mat.customProgramCacheKey = () => 'eden-living-biomes-v10';
   return mat;
 }
 
@@ -1309,6 +1324,18 @@ export function createPlanetWaterMaterial(waterUniforms = {}) {
   const mv3 = mat3(modelViewMatrix);
   const mw3 = mat3(modelWorldMatrix);
 
+  // Apply identical terrain relief floor clamp (-3.2 / -2.2) + 0.38m uVoxelStrength terrace
+  // quantization so shoreline foam, shallow water alpha & wave damping match the rendered coast.
+  const waterBaseH = max(float(MIN_BASE_H), aTerrainH);
+  const waterRawH = max(float(MIN_DISP_H), waterBaseH.mul(uRelief));
+  const waterQuantStepH = floor(waterRawH.div(float(TERRACE_STEP)).add(0.5)).mul(float(TERRACE_STEP));
+  const waterVoxWeight = select(
+    uVoxelStrength.greaterThan(0.01),
+    clamp(uVoxelStrength, float(0.0), float(1.0)),
+    float(0.0),
+  );
+  const waterTerrainQuantH = max(float(MIN_DISP_H), mix(waterRawH, waterQuantStepH, waterVoxWeight));
+
   const vWaterLocalDir = varying(wld, 'vWaterLocalDir');
   const vWaterWorldPos = varying(
     modelWorldMatrix.mul(vec4(positionGeometry, 1.0)).xyz,
@@ -1319,7 +1346,7 @@ export function createPlanetWaterMaterial(waterUniforms = {}) {
   const vWaterLocalBit = varying(wBit, 'vWaterLocalBit');
   const vWaterViewTan = varying(safeNormalize(mv3.mul(wTan)), 'vWaterViewTan');
   const vWaterViewBit = varying(safeNormalize(mv3.mul(wBit)), 'vWaterViewBit');
-  const vWaterTerrainH = varying(aTerrainH, 'vWaterTerrainH');
+  const vWaterTerrainQuantH = varying(waterTerrainQuantH, 'vWaterTerrainQuantH');
 
   // Non-collinear directional swell & chop wave vectors (unit-sphere projection avoids pole pinch)
   const kSwell1 = vec3(0.84, 0.22, 0.49);
@@ -1332,9 +1359,9 @@ export function createPlanetWaterMaterial(waterUniforms = {}) {
   // Subtle shoreline-safe stepped voxel wave elevation displacement
   mat.positionNode = Fn(() => {
     const p = positionGeometry.toVar();
+    const vDepth = max(float(0.0), uWaterHeight.sub(waterTerrainQuantH));
     If(uVoxelStrength.greaterThan(0.01), () => {
       const vs = clamp(uVoxelStrength, float(0.0), float(1.0));
-      const vDepth = max(float(0.0), uWaterHeight.sub(aTerrainH.mul(uRelief)));
       const deepMask = smoothstep(float(0.08), float(0.5), vDepth);
       const qDir = floor(wld.mul(float(PLANET_RADIUS)).mul(1.55)).div(float(PLANET_RADIUS).mul(1.55));
       const wElev = sin(dot(qDir, kSwell1).mul(38.0).add(uTime.mul(1.48)))
@@ -1350,8 +1377,7 @@ export function createPlanetWaterMaterial(waterUniforms = {}) {
     const wDir = safeNormalize(vWaterLocalDir);
     const lTan = safeNormalize(vWaterLocalTan);
     const lBit = safeNormalize(vWaterLocalBit);
-    const tH = vWaterTerrainH.mul(uRelief);
-    const depth = max(float(0.0), uWaterHeight.sub(tH)).toVar();
+    const depth = max(float(0.0), uWaterHeight.sub(vWaterTerrainQuantH)).toVar();
     const latNorm = abs(asin(clamp(wDir.y, -1.0, 1.0))).div(1.5708);
 
     const wCycle = fract(uSeason);
@@ -1747,7 +1773,7 @@ export function createPlanetWaterMaterial(waterUniforms = {}) {
   })();
 
   mat.uniforms = waterUniforms;
-  mat.customProgramCacheKey = () => 'eden-living-water-v11';
+  mat.customProgramCacheKey = () => 'eden-living-water-v12';
   return mat;
 }
 
@@ -1918,11 +1944,10 @@ export function createAtmosphereOuterMaterial(atmosphereUniforms = {}) {
     // Rayleigh + Mie limb scattering (Bruneton-inspired horizon contrast & warm golden-amber twilight)
     const cosTheta = dot(viewDir.negate(), sunDirN);
     const rayleighP = float(0.75).mul(float(1.0).add(cosTheta.mul(cosTheta)));
-    const mieBoost = select(
-      uFastPath.lessThan(0.5),
-      safePow(clamp(cosTheta, 0.0, 1.0), 5.0).mul(0.58),
-      float(0.0),
-    );
+    const mieBoost = float(0.0).toVar();
+    If(uFastPath.lessThan(0.5), () => {
+      mieBoost.assign(safePow(clamp(cosTheta, 0.0, 1.0), 5.0).mul(0.58));
+    });
     const goldenAmber = vec3(1.0, 0.56, 0.22);
     const sunsetTint = mix(vec3(1.0, 0.42, 0.16), goldenAmber, clamp(rayleighP.mul(0.55), 0.0, 1.0));
     const nightTint = mix(uColor.mul(0.32), vec3(0.12, 0.42, 0.68), 0.5);
@@ -1980,11 +2005,10 @@ export function createAtmosphereInnerMaterial(atmosphereUniforms = {}) {
     const sunDot = dot(n, sunDirN);
     const dayFactor = smoothstep(-0.25, 0.55, sunDot);
     const twilight = exp(sunDot.mul(sunDot).mul(-11.0));
-    const mieForward = select(
-      uFastPath.lessThan(0.5),
-      safePow(clamp(dot(viewDir.negate(), sunDirN), 0.0, 1.0), 4.0).mul(0.45),
-      float(0.0),
-    );
+    const mieForward = float(0.0).toVar();
+    If(uFastPath.lessThan(0.5), () => {
+      mieForward.assign(safePow(clamp(dot(viewDir.negate(), sunDirN), 0.0, 1.0), 4.0).mul(0.45));
+    });
     const col = mix(uColor, vec3(1.0, 0.62, 0.28), twilight.mul(0.5)).toVar();
     col.addAssign(vec3(1.0, 0.72, 0.36).mul(mieForward).mul(float(0.25).add(twilight.mul(0.65))));
     const alpha = clamp(
