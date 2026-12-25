@@ -544,16 +544,16 @@ flowchart TD
     P1A --> P2C
 ```
 
-### Phase 1: Quick Wins (1–3 Days)
+### Phase 1: Quick Wins (1–3 Days) — ✅ Completed (`2026-12-24`)
 
 | Item | Sources (License / Tier) | Target File(s) | Impact / Effort | Suggested `/swarm` Split |
 | --- | --- | --- | :---: | --- |
-| Native WebGPU/TSL FFT ocean upgrade | `owenyuwono/poseidon` (`MIT`, Bonus) | `src/shaders/planet-shaders.js` | 5/5 · 2/5 | `ocean-shader` (TSL node port) |
-| Procedural tree/foliage library + GPU tier auto-probe | `dgreenheck/ez-tree` + `pmndrs/detect-gpu` (`MIT`, Bonus) | `src/shaders/world-shaders.js`, `src/modules/adaptive-perf.js` | 4/5 · 1/5 | `flora-perf` (geometry + `_probeGpuRenderer()`) |
-| Antisymmetric `repose(m, c)` crater-rim slumping + probabilistic CA reactions + resistance scalars | `winchxyz/tidewright` (`MIT`, D1) + `Wachu2005/jev-alchemy` (`MIT`, D1) + `kiwijuice56/sand-slide` (clean-room, D1) | `src/shaders/world-shaders.js`, `public/wasm/voxel-core.wasm`, `portals/src/core/voxel-portals.js`, `portals/src/core/destroy-portals.js` | 5/5 · 2/5 | `ca-physics` (WASM/RT pass) |
-| **1-blast-per-tick queue** + shockwave refraction + slow-mo debris trails | `Louistuis/breakpoint` (clean-room, D1) | `portals/src/core/destroy-portals.js`, `src/modules/planet-destruction.js`, `src/modules/destroy-vfx.js` | 5/5 · 2/5 | `blast-throttle` |
-| Habitability/evolution-stall diagnostics + **God Whisper** rumor hook | `MesutYilmazJS/gezegen-atolyesi` (`MIT`, D2) + `spacetime1314/lumenia-world` (`MIT`, D2) | `src/modules/genesis-controller.js`, `src/eden-app.js` | 4/5 · 2/5 | `genesis-ux` |
-| `#build=` URL-shareable blueprint codes + delta-only chunk saves + ghost-slot Kit Mode | `TejaPriyan/BRICKVERSE` (`MIT`, D3) + `shenzhepei/voxel-island-builder` (`MIT`, D3) | `portals/src/core/voxel-portals.js` | 4/5 · 2/5 | `portal-blueprints` |
+| ✅ Native WebGPU/TSL FFT ocean upgrade | `owenyuwono/poseidon` (`MIT`, Bonus) | `src/shaders/planet-shaders.js` | 5/5 · 2/5 | `ocean-shader` (TSL node port) |
+| ✅ Procedural tree/foliage library + GPU tier auto-probe | `dgreenheck/ez-tree` *(lean zero-texture MIT port)* + `pmndrs/detect-gpu` (`MIT`, Bonus) | `src/modules/procedural-flora.js`, `src/shaders/world-shaders.js`, `src/modules/adaptive-perf.js` | 4/5 · 1/5 | `flora-perf` (geometry + `_probeGpuRenderer()`) |
+| ✅ Antisymmetric `repose(m, c)` crater-rim slumping + probabilistic CA reactions + resistance scalars | `winchxyz/tidewright` (`MIT`, D1) + `Wachu2005/jev-alchemy` (`MIT`, D1) + `kiwijuice56/sand-slide` (clean-room, D1) | `src/shaders/planet-shaders.js`, `src/shaders/world-shaders.js`, `portals/src/core/voxel-core.js`, `portals/src/core/voxel-portals.js`, `portals/src/core/destroy-portals.js` | 5/5 · 2/5 | `ca-physics` (WASM/RT pass) |
+| ✅ **1-blast-per-tick queue** + shockwave refraction + slow-mo debris trails | `Louistuis/breakpoint` (clean-room, D1) | `portals/src/core/destroy-portals.js`, `src/modules/planet-destruction.js`, `src/modules/destroy-vfx.js` | 5/5 · 2/5 | `blast-throttle` |
+| ✅ Habitability/evolution-stall diagnostics + **God Whisper** rumor hook | `MesutYilmazJS/gezegen-atolyesi` (`MIT`, D2) + `spacetime1314/lumenia-world` (`MIT`, D2) | `src/modules/genesis-controller.js`, `src/styles/genesis.css`, `src/eden-app.js` | 4/5 · 2/5 | `genesis-ux` |
+| ✅ `#build=` URL-shareable blueprint codes + delta-only chunk saves + ghost-slot Kit Mode | `TejaPriyan/BRICKVERSE` (`MIT`, D3) + `shenzhepei/voxel-island-builder` (`MIT`, D3) | `portals/src/core/voxel-core.js`, `portals/src/core/voxel-portals.js`, `portals/embed-bridge.js` | 4/5 · 2/5 | `portal-blueprints` |
 
 ### Phase 2: Medium Upgrades (1–2 Weeks)
 

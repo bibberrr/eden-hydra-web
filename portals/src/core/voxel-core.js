@@ -52,6 +52,32 @@ export function getVoxelMat(idOrKey) {
   return VOXEL_MATS.find((m) => m.key === q || m.name.toLowerCase().includes(q)) || VOXEL_MATS[1];
 }
 
+// Per-material blast resistance scalars indexed by VOXEL_MATS id (0..14).
+// High: obsidian (0.92), metal (0.88), stone (0.78), hydra (0.68)
+// Low: soil (0.28), wood (0.25), sand (0.15), glass (0.12), water (0.08), plasma (0.05)
+export const MAT_RESISTANCE = Object.freeze([
+  0.00, // 0: air
+  0.78, // 1: stone (Basalt Stone)
+  0.28, // 2: soil (Eden Soil)
+  0.15, // 3: sand (Falling Sand)
+  0.08, // 4: water (Liquid Water)
+  0.20, // 5: lava (Molten Lava)
+  0.02, // 6: fire (Fire / Ember)
+  0.01, // 7: smoke (Steam / Smoke)
+  0.92, // 8: obsidian (Obsidian Glass)
+  0.45, // 9: biolum (Biolum Crystal)
+  0.12, // 10: glass (Prism Glass)
+  0.25, // 11: wood (Ancient Wood)
+  0.88, // 12: metal (Exo Titanium)
+  0.68, // 13: hydra (Hydra Shader)
+  0.05, // 14: plasma (Plasma Charge)
+]);
+
+export function getMatResistance(matId) {
+  const id = matId | 0;
+  return id >= 0 && id < MAT_RESISTANCE.length ? MAT_RESISTANCE[id] : 0.25;
+}
+
 // ---------- 8 Built-In High-Detail Architectural .VOX Stamps ----------
 export function buildBuiltinVoxelStamp(id) {
   const mk = (sx, sy, sz, fillFn) => {
@@ -462,6 +488,207 @@ export const GlbVoxelExporter = {
   },
 };
 
+// ---------- Shareable #build=v1: Blueprint Delta Codec (RLE + Base64URL, strict bounds) ----------
+export const BLUEPRINT_PREFIX = "#build=v1:";
+const BP_MAGIC_0 = 0x45; // 'E'
+const BP_MAGIC_1 = 0x42; // 'B'
+const BP_VERSION = 1;
+const BP_MAX_DIM = 64;
+const BP_MAX_BYTES = 24576;
+const BP_MAX_CODE_LEN = 32768;
+const BP_MAX_ENTRIES = 65536;
+
+function _bytesToBase64Url(bytes) {
+  let b64;
+  if (typeof Buffer !== "undefined" && typeof Buffer.from === "function") {
+    b64 = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64");
+  } else if (typeof btoa === "function") {
+    let bin = "";
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    b64 = btoa(bin);
+  } else {
+    throw new Error("Base64 encoder unavailable");
+  }
+  return b64.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function _base64UrlToBytes(b64u) {
+  if (typeof b64u !== "string" || b64u.length === 0) throw new Error("Empty blueprint payload");
+  if (!/^[A-Za-z0-9\-_]+$/.test(b64u)) throw new Error("Invalid base64url characters in blueprint");
+  let b64 = b64u.replace(/-/g, "+").replace(/_/g, "/");
+  const pad = b64.length % 4;
+  if (pad === 1) throw new Error("Corrupt base64url length in blueprint");
+  if (pad === 2) b64 += "==";
+  else if (pad === 3) b64 += "=";
+  if (typeof Buffer !== "undefined" && typeof Buffer.from === "function") {
+    const buf = Buffer.from(b64, "base64");
+    return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength).slice();
+  }
+  if (typeof atob === "function") {
+    const bin = atob(b64);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+  throw new Error("Base64 decoder unavailable");
+}
+
+function _writeVarint(arr, value) {
+  let v = value >>> 0;
+  while (v >= 0x80) {
+    arr.push((v & 0x7f) | 0x80);
+    v >>>= 7;
+  }
+  arr.push(v);
+}
+
+function _readVarint(bytes, state) {
+  let result = 0;
+  let shift = 0;
+  while (true) {
+    if (state.off >= bytes.length) throw new RangeError("Unexpected EOF reading blueprint varint");
+    if (shift > 28) throw new RangeError("Blueprint varint overflow");
+    const b = bytes[state.off++];
+    result |= (b & 0x7f) << shift;
+    if ((b & 0x80) === 0) return result >>> 0;
+    shift += 7;
+  }
+}
+
+export const BlueprintCodec = {
+  prefix: BLUEPRINT_PREFIX,
+  maxBytes: BP_MAX_BYTES,
+  maxDim: BP_MAX_DIM,
+
+  encodeDelta(grid, sx, sy, sz, baseGrid = null) {
+    const dx = sx | 0;
+    const dy = sy | 0;
+    const dz = sz | 0;
+    if (dx < 1 || dy < 1 || dz < 1 || dx > BP_MAX_DIM || dy > BP_MAX_DIM || dz > BP_MAX_DIM) {
+      throw new RangeError(`Blueprint dimensions out of bounds: ${dx}x${dy}x${dz}`);
+    }
+    const total = dx * dy * dz;
+    if (!grid || grid.length < total) {
+      throw new Error("Blueprint grid is smaller than declared dimensions");
+    }
+    const hasBase = baseGrid != null;
+    if (hasBase && baseGrid.length < total) {
+      throw new Error("Blueprint baseGrid is smaller than declared dimensions");
+    }
+
+    const out = [BP_MAGIC_0, BP_MAGIC_1, BP_VERSION, hasBase ? 1 : 0, dx, dy, dz];
+    let cursor = 0;
+    let i = 0;
+    while (i < total) {
+      const m = grid[i] & 0xff;
+      const b = hasBase ? baseGrid[i] & 0xff : 0;
+      if (m === b) {
+        i++;
+        continue;
+      }
+      const gap = i - cursor;
+      let run = 1;
+      while (i + run < total) {
+        const nm = grid[i + run] & 0xff;
+        const nb = hasBase ? baseGrid[i + run] & 0xff : 0;
+        if (nm !== m || nm === nb) break;
+        run++;
+      }
+      _writeVarint(out, gap);
+      out.push(m);
+      _writeVarint(out, run);
+      if (out.length > BP_MAX_BYTES) {
+        throw new RangeError(`Blueprint exceeds max size (${BP_MAX_BYTES} bytes)`);
+      }
+      i += run;
+      cursor = i;
+    }
+
+    return BLUEPRINT_PREFIX + _bytesToBase64Url(new Uint8Array(out));
+  },
+
+  decodeDelta(code) {
+    if (typeof code !== "string") throw new TypeError("Blueprint code must be a string");
+    const trimmed = code.trim();
+    if (!trimmed || trimmed.length > BP_MAX_CODE_LEN) {
+      throw new RangeError("Blueprint code length out of allowed range");
+    }
+    let payload = trimmed;
+    if (trimmed.startsWith(BLUEPRINT_PREFIX)) {
+      payload = trimmed.slice(BLUEPRINT_PREFIX.length);
+    } else if (trimmed.startsWith("#")) {
+      throw new Error("Unsupported blueprint prefix");
+    }
+    const estBytes = Math.floor((payload.length * 3) / 4);
+    if (estBytes > BP_MAX_BYTES) {
+      throw new RangeError("Blueprint payload exceeds max decoded byte size");
+    }
+    const bytes = _base64UrlToBytes(payload);
+    if (bytes.length < 7 || bytes.length > BP_MAX_BYTES) {
+      throw new RangeError("Blueprint binary header/size invalid");
+    }
+    if (bytes[0] !== BP_MAGIC_0 || bytes[1] !== BP_MAGIC_1 || bytes[2] !== BP_VERSION) {
+      throw new Error("Invalid blueprint magic/version header");
+    }
+    const flags = bytes[3];
+    if (flags !== 0 && flags !== 1) {
+      throw new Error("Invalid blueprint flags");
+    }
+    const sx = bytes[4];
+    const sy = bytes[5];
+    const sz = bytes[6];
+    if (sx < 1 || sy < 1 || sz < 1 || sx > BP_MAX_DIM || sy > BP_MAX_DIM || sz > BP_MAX_DIM) {
+      throw new RangeError("Blueprint dimensions out of bounds");
+    }
+    const total = sx * sy * sz;
+    const state = { off: 7 };
+    const entries = [];
+    let cursor = 0;
+    while (state.off < bytes.length) {
+      if (entries.length >= BP_MAX_ENTRIES) {
+        throw new RangeError("Blueprint exceeds max entry count");
+      }
+      const gap = _readVarint(bytes, state);
+      if (state.off >= bytes.length) throw new RangeError("Unexpected EOF reading blueprint material");
+      const mat = bytes[state.off++];
+      const run = _readVarint(bytes, state);
+      if (run < 1) throw new RangeError("Blueprint run length must be >= 1");
+      const startIdx = cursor + gap;
+      const endIdx = startIdx + run;
+      if (startIdx < cursor || endIdx > total || endIdx < startIdx) {
+        throw new RangeError("Blueprint entry index out of volume bounds");
+      }
+      entries.push({ index: startIdx, mat, count: run });
+      cursor = endIdx;
+    }
+    return { version: BP_VERSION, flags, isDelta: flags === 1, sx, sy, sz, entries };
+  },
+
+  applyDelta(grid, decoded) {
+    if (!grid || !decoded || !Array.isArray(decoded.entries)) return 0;
+    const total = (decoded.sx | 0) * (decoded.sy | 0) * (decoded.sz | 0);
+    if (total <= 0) return 0;
+    const limit = Math.min(grid.length, total);
+    let changed = 0;
+    for (let e = 0; e < decoded.entries.length; e++) {
+      const entry = decoded.entries[e];
+      if (!entry) continue;
+      const start = entry.index | 0;
+      const count = entry.count | 0;
+      const mat = entry.mat & 0xff;
+      if (start < 0 || count < 1 || start >= limit) continue;
+      const end = Math.min(limit, start + count);
+      for (let idx = start; idx < end; idx++) {
+        if (grid[idx] !== mat) {
+          grid[idx] = mat;
+          changed++;
+        }
+      }
+    }
+    return changed;
+  },
+};
+
 // ---------- IndexedDB RLE Save/Load Manager + 32-Step Undo/Redo ----------
 export class VoxelStorageManager {
   constructor() {
@@ -574,6 +801,39 @@ export class VoxelStorageManager {
     });
   }
 
+  encodeDelta(grid, sx, sy, sz, baseGrid = null) {
+    return BlueprintCodec.encodeDelta(grid, sx, sy, sz, baseGrid);
+  }
+
+  decodeDelta(code) {
+    return BlueprintCodec.decodeDelta(code);
+  }
+
+  async saveDeltaSlot(slotIdx, grid, sx, sy, sz, baseGrid = null, meta = {}) {
+    const deltaCode = this.encodeDelta(grid, sx, sy, sz, baseGrid);
+    return this.saveSlot(slotIdx, {
+      ...meta,
+      format: "delta-v1",
+      deltaCode,
+      sx: sx | 0,
+      sy: sy | 0,
+      sz: sz | 0,
+    });
+  }
+
+  async loadDeltaSlot(slotIdx) {
+    const rec = await this.loadSlot(slotIdx);
+    if (!rec) return null;
+    if (rec.deltaCode) {
+      try {
+        return { ...rec, decoded: this.decodeDelta(rec.deltaCode) };
+      } catch {
+        return null;
+      }
+    }
+    return rec;
+  }
+
   async listSlots() {
     const db = await this._openDb();
     if (!db) return [];
@@ -682,6 +942,16 @@ export function stepCaSandJsFallback(grid, sx, sy, sz, tick = 1, caMode = 0, aud
               changed++;
               continue;
             }
+            // Tidewright-inspired wet-vs-dry angle of repose: sand touching water holds steeper slopes
+            let isWet = false;
+            for (const [wx, wy, wz] of nbr6) {
+              const nxw = x + wx;
+              const nyw = y + wy;
+              const nzw = z + wz;
+              if (nxw >= 0 && nxw < sx && nyw >= 0 && nyw < sy && nzw >= 0 && nzw < sz) {
+                if (grid[idxOf(nxw, nyw, nzw)] === 4) { isWet = true; break; }
+              }
+            }
             rng = xorshift32(rng);
             const start = rng & 3;
             for (let k = 0; k < 4; k++) {
@@ -691,6 +961,10 @@ export function stepCaSandJsFallback(grid, sx, sy, sz, tick = 1, caMode = 0, aud
               if (nx >= 0 && nx < sx && nz >= 0 && nz < sz) {
                 const di = idxOf(nx, y - 1, nz);
                 if (grid[di] === 0 || grid[di] === 4) {
+                  // Wet sand holds 1-voxel ledges; only slumps when drop is >= 2 voxels deep
+                  if (isWet && (y >= 2 ? grid[idxOf(nx, y - 2, nz)] !== 0 && grid[idxOf(nx, y - 2, nz)] !== 4 : true)) {
+                    continue;
+                  }
                   const sw = grid[di];
                   grid[di] = 3;
                   grid[idx] = sw === 4 ? 4 : 0;
@@ -710,7 +984,7 @@ export function stepCaSandJsFallback(grid, sx, sy, sz, tick = 1, caMode = 0, aud
             if (nx >= 0 && nx < sx && ny >= 0 && ny < sy && nz >= 0 && nz < sz) {
               const ni = idxOf(nx, ny, nz);
               if (grid[ni] === 5) {
-                grid[ni] = 8;
+                grid[ni] = 1;
                 grid[idx] = 7;
                 moved[ni] = 1;
                 moved[idx] = 1;
@@ -784,7 +1058,7 @@ export function stepCaSandJsFallback(grid, sx, sy, sz, tick = 1, caMode = 0, aud
               const ni = idxOf(nx, ny, nz);
               const nm = grid[ni];
               if (nm === 4) {
-                grid[idx] = 8;
+                grid[idx] = 1;
                 grid[ni] = 7;
                 moved[idx] = 1;
                 moved[ni] = 1;
@@ -792,6 +1066,14 @@ export function stepCaSandJsFallback(grid, sx, sy, sz, tick = 1, caMode = 0, aud
                 reactions++;
                 solidified = true;
                 break;
+              } else if (nm === 3) {
+                rng = xorshift32(rng);
+                if ((rng & 3) === 0) {
+                  grid[ni] = (rng & 16) === 0 ? 1 : 10;
+                  moved[ni] = 1;
+                  changed++;
+                  reactions++;
+                }
               } else if (nm === 11) {
                 rng = xorshift32(rng);
                 if ((rng & 7) === 0) {
@@ -851,9 +1133,10 @@ export function stepCaSandJsFallback(grid, sx, sy, sz, tick = 1, caMode = 0, aud
             if (nx >= 0 && nx < sx && ny >= 0 && ny < sy && nz >= 0 && nz < sz) {
               const ni = idxOf(nx, ny, nz);
               if (grid[ni] === 11 && (rng & 3) === 0) {
-                grid[ni] = 6;
+                grid[ni] = (rng & 16) === 0 ? 3 : 6;
                 moved[ni] = 1;
                 changed++;
+                reactions++;
               } else if (grid[ni] === 14) {
                 detonate(nx, ny, nz);
               }
@@ -932,6 +1215,202 @@ export function stepCaSandJsFallback(grid, sx, sy, sz, tick = 1, caMode = 0, aud
   }
 
   return { changed, reactions };
+}
+
+let _caReactMovedBuf = new Uint8Array(0);
+const _CA_DIRS4 = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+const _CA_NBR6 = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+
+// Shared CA reactions & wet/dry sand repose pass (runs on both WASM and JS fallback paths).
+// Implements:
+// - tidewright-style wet-vs-dry sand angle-of-repose slumping (wet sand holds steeper ledges)
+// - jev-alchemy-style cellular reactions:
+//     lava (5) + water (4) -> stone (1) + steam/smoke (7)
+//     water (4) + fire (6) -> extinguish fire -> smoke (7)
+//     fire (6) + wood (11) -> probabilistic ash/sand (3) or ember (6)
+//     lava (5) + sand (3)  -> probabilistic glass (10) or stone (1)
+export function stepCaReactionsPass(grid, sx, sy, sz, tick = 1) {
+  const dx = sx | 0;
+  const dy = sy | 0;
+  const dz = sz | 0;
+  const total = dx * dy * dz;
+  if (!grid || total <= 0 || grid.length < total) {
+    return { changed: 0, reactions: 0, solidified: 0, extinguished: 0, burned: 0, vitrified: 0, slumped: 0 };
+  }
+  if (_caReactMovedBuf.length < total) _caReactMovedBuf = new Uint8Array(total);
+  const moved = _caReactMovedBuf;
+  moved.fill(0, 0, total);
+
+  const idxOf = (x, y, z) => (y * dz + z) * dx + x;
+  let rng = xorshift32((Math.imul(tick >>> 0, 0x85ebca6b) ^ 0xc2b2ae35) >>> 0);
+  let changed = 0;
+  let reactions = 0;
+  let solidified = 0;
+  let extinguished = 0;
+  let burned = 0;
+  let vitrified = 0;
+  let slumped = 0;
+
+  for (let y = 0; y < dy; y++) {
+    const revZ = ((tick + y) & 1) !== 0;
+    for (let zi = 0; zi < dz; zi++) {
+      const z = revZ ? dz - 1 - zi : zi;
+      const revX = ((tick + z) & 1) !== 0;
+      for (let xi = 0; xi < dx; xi++) {
+        const x = revX ? dx - 1 - xi : xi;
+        const idx = idxOf(x, y, z);
+        if (moved[idx]) continue;
+        const m = grid[idx];
+        if (m === 0) continue;
+
+        if (m === 5) {
+          // Lava: +water -> stone+steam, +sand -> glass/stone (probabilistic)
+          for (let k = 0; k < 6; k++) {
+            const n = _CA_NBR6[k];
+            const nx = x + n[0];
+            const ny = y + n[1];
+            const nz = z + n[2];
+            if (nx < 0 || nx >= dx || ny < 0 || ny >= dy || nz < 0 || nz >= dz) continue;
+            const ni = idxOf(nx, ny, nz);
+            if (moved[ni]) continue;
+            const nm = grid[ni];
+            if (nm === 4) {
+              grid[idx] = 1; // stone
+              grid[ni] = 7;  // steam/smoke
+              moved[idx] = 1;
+              moved[ni] = 1;
+              changed += 2;
+              reactions++;
+              solidified++;
+              break;
+            }
+            if (nm === 3) {
+              rng = xorshift32(rng);
+              if ((rng & 3) === 0) {
+                grid[ni] = (rng & 16) === 0 ? 1 : 10; // glass (75%) or stone (25%)
+                moved[ni] = 1;
+                changed++;
+                reactions++;
+                vitrified++;
+              }
+            }
+          }
+        } else if (m === 4) {
+          // Water: +lava -> stone+steam, +fire -> extinguish (smoke)
+          for (let k = 0; k < 6; k++) {
+            const n = _CA_NBR6[k];
+            const nx = x + n[0];
+            const ny = y + n[1];
+            const nz = z + n[2];
+            if (nx < 0 || nx >= dx || ny < 0 || ny >= dy || nz < 0 || nz >= dz) continue;
+            const ni = idxOf(nx, ny, nz);
+            if (moved[ni]) continue;
+            const nm = grid[ni];
+            if (nm === 5) {
+              grid[ni] = 1;  // stone
+              grid[idx] = 7; // steam/smoke
+              moved[ni] = 1;
+              moved[idx] = 1;
+              changed += 2;
+              reactions++;
+              solidified++;
+              break;
+            }
+            if (nm === 6) {
+              grid[ni] = 7; // extinguish fire to smoke/steam
+              moved[ni] = 1;
+              changed++;
+              reactions++;
+              extinguished++;
+            }
+          }
+        } else if (m === 6) {
+          // Fire: +water -> extinguish, +wood -> sand/ash (probabilistic)
+          let putOut = false;
+          for (let k = 0; k < 6; k++) {
+            const n = _CA_NBR6[k];
+            const nx = x + n[0];
+            const ny = y + n[1];
+            const nz = z + n[2];
+            if (nx < 0 || nx >= dx || ny < 0 || ny >= dy || nz < 0 || nz >= dz) continue;
+            const ni = idxOf(nx, ny, nz);
+            if (moved[ni]) continue;
+            const nm = grid[ni];
+            if (nm === 4) {
+              grid[idx] = 7; // extinguished
+              moved[idx] = 1;
+              changed++;
+              reactions++;
+              extinguished++;
+              putOut = true;
+              break;
+            }
+            if (nm === 11) {
+              rng = xorshift32(rng);
+              if ((rng & 3) === 0) {
+                grid[ni] = (rng & 8) === 0 ? 6 : 3; // wood -> ash/sand (3) or ember (6)
+                moved[ni] = 1;
+                changed++;
+                reactions++;
+                burned++;
+              }
+            }
+          }
+          if (putOut) continue;
+        } else if (m === 3 && y > 0) {
+          // Tidewright-style wet-vs-dry sand angle-of-repose slumping
+          const below = idxOf(x, y - 1, z);
+          const bm = grid[below];
+          if (bm === 0 || bm === 7) {
+            grid[below] = 3;
+            grid[idx] = 0;
+            moved[below] = 1;
+            changed++;
+            slumped++;
+            continue;
+          }
+          let isWet = false;
+          for (let k = 0; k < 6; k++) {
+            const n = _CA_NBR6[k];
+            const nxw = x + n[0];
+            const nyw = y + n[1];
+            const nzw = z + n[2];
+            if (nxw >= 0 && nxw < dx && nyw >= 0 && nyw < dy && nzw >= 0 && nzw < dz) {
+              if (grid[idxOf(nxw, nyw, nzw)] === 4) {
+                isWet = true;
+                break;
+              }
+            }
+          }
+          rng = xorshift32(rng);
+          const start = rng & 3;
+          for (let k = 0; k < 4; k++) {
+            const d4 = _CA_DIRS4[(start + k) & 3];
+            const nx = x + d4[0];
+            const nz = z + d4[1];
+            if (nx < 0 || nx >= dx || nz < 0 || nz >= dz) continue;
+            const di = idxOf(nx, y - 1, nz);
+            if (grid[di] === 0 || grid[di] === 7) {
+              // Wet sand holds 1-voxel ledges; only slumps when drop is >= 2 voxels deep
+              if (isWet) {
+                if (y < 2) continue;
+                const d2m = grid[idxOf(nx, y - 2, nz)];
+                if (d2m !== 0 && d2m !== 7) continue;
+              }
+              grid[di] = 3;
+              grid[idx] = 0;
+              moved[di] = 1;
+              changed++;
+              slumped++;
+              break;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  return { changed, reactions, solidified, extinguished, burned, vitrified, slumped };
 }
 
 export function markovGenerateJsFallback(sx, sy, sz, seed = 1337, style = 0, steps = 320) {

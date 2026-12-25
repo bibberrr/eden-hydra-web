@@ -3,7 +3,17 @@
  * live dynamic resolution governor for EDEN // HYDRA (WebGPU).
  */
 
+import * as detectGpuMod from 'detect-gpu';
+
+const _defaultGetGPUTier =
+  typeof detectGpuMod.getGPUTier === 'function'
+    ? detectGpuMod.getGPUTier
+    : typeof detectGpuMod.default?.getGPUTier === 'function'
+      ? detectGpuMod.default.getGPUTier
+      : null;
+
 const STORAGE_KEY = 'eden_perf_profile_v1';
+const GPU_PROBE_TIMEOUT_MS = 1500;
 const MIN_DYNAMIC_SCALE = 0.45;
 const SCALE_STEP_DOWN = 0.1;
 const SCALE_STEP_UP = 0.05;
@@ -244,20 +254,12 @@ const QUEST_UA_RE = /OculusBrowser|Quest/i;
 const PHONE_UA_RE = /iPhone|iPod|Android.*Mobile|webOS|BlackBerry|IEMobile|Opera Mini/i;
 const TABLET_UA_RE = /iPad|Tablet|PlayBook|Silk/i;
 
-/**
- * Recommend an initial performance profile from user agent, viewport, memory,
- * CPU core count, and (cached) GPU renderer string.
- * @returns {'ultra-low'|'low-spec'|'balanced'|'high'|'ultra'|'quest-3'}
- */
-export function detectRecommendedProfile() {
+function _getDeviceFlags() {
   const nav = typeof navigator !== 'undefined' ? navigator : null;
   const win = typeof window !== 'undefined' ? window : null;
 
   const ua = String(nav?.userAgent || '');
-  if (QUEST_UA_RE.test(ua)) {
-    return 'quest-3';
-  }
-
+  const isQuest = QUEST_UA_RE.test(ua);
   const isPhoneUa = PHONE_UA_RE.test(ua);
   const isAndroid = /Android/i.test(ua);
   const isTabletUa = TABLET_UA_RE.test(ua) || (isAndroid && !/Mobile/i.test(ua));
@@ -279,25 +281,84 @@ export function detectRecommendedProfile() {
   const hasCores = Number.isFinite(rawCores) && rawCores > 0;
   const hardwareConcurrency = hasCores ? rawCores : 0;
 
-  if (isMobileLike && (isPhoneUa || isSmallViewport || (hasMemory && deviceMemory <= 4))) {
+  const isLowMemoryMobile =
+    isMobileLike && (isPhoneUa || isSmallViewport || (hasMemory && deviceMemory <= 4));
+
+  return {
+    isQuest,
+    isPhoneUa,
+    isTabletUa,
+    isCoarsePointer,
+    isMobileLike,
+    isLowMemoryMobile,
+    maxDim,
+    hasMemory,
+    deviceMemory,
+    hasCores,
+    hardwareConcurrency,
+  };
+}
+
+/**
+ * Map a detect-gpu numeric tier (0–3) into a profile ID while respecting
+ * Meta Quest 3 and mobile/tablet thermal caps.
+ */
+function _mapGpuTierToProfile(tier, flags = _getDeviceFlags()) {
+  if (flags.isQuest) return 'quest-3';
+
+  const t = Number(tier);
+  if (!Number.isFinite(t)) return null;
+
+  if (flags.isLowMemoryMobile) {
+    if (t <= 1) return 'ultra-low';
+    if (t === 2) return 'low-spec';
+    return 'balanced';
+  }
+
+  if (flags.isTabletUa || flags.isMobileLike) {
+    if (t <= 1) return 'low-spec';
+    return 'balanced';
+  }
+
+  if (t <= 1) return 'low-spec';
+  if (t === 2) return 'balanced';
+  return 'high';
+}
+
+/**
+ * Recommend an initial performance profile from user agent, viewport, memory,
+ * CPU core count, and (cached) GPU renderer string.
+ * @returns {'ultra-low'|'low-spec'|'balanced'|'high'|'ultra'|'quest-3'}
+ */
+export function detectRecommendedProfile() {
+  const flags = _getDeviceFlags();
+  if (flags.isQuest) {
+    return 'quest-3';
+  }
+
+  if (flags.isLowMemoryMobile) {
     return 'ultra-low';
   }
 
   const gpuRenderer = _probeGpuRenderer();
   const isLowEndGpu = gpuRenderer ? LOW_END_GPU_RE.test(gpuRenderer) : false;
 
-  if (!isMobileLike) {
-    if ((hasMemory && deviceMemory <= 4) || (hasCores && hardwareConcurrency <= 4) || isLowEndGpu) {
+  if (!flags.isMobileLike) {
+    if (
+      (flags.hasMemory && flags.deviceMemory <= 4) ||
+      (flags.hasCores && flags.hardwareConcurrency <= 4) ||
+      isLowEndGpu
+    ) {
       return 'low-spec';
     }
   }
 
   if (
-    isTabletUa ||
-    (isCoarsePointer && maxDim >= 640) ||
-    (hasCores && hardwareConcurrency <= 6) ||
-    (hasMemory && deviceMemory <= 6) ||
-    (!hasCores && !hasMemory && !gpuRenderer)
+    flags.isTabletUa ||
+    (flags.isCoarsePointer && flags.maxDim >= 640) ||
+    (flags.hasCores && flags.hardwareConcurrency <= 6) ||
+    (flags.hasMemory && flags.deviceMemory <= 6) ||
+    (!flags.hasCores && !flags.hasMemory && !gpuRenderer)
   ) {
     return 'balanced';
   }
@@ -307,7 +368,12 @@ export function detectRecommendedProfile() {
 
 export class AdaptivePerfManager {
   /**
-   * @param {{ storage?: Storage | null }} [options]
+   * @param {{
+   *   storage?: Storage | null,
+   *   autoProbeGpu?: boolean,
+   *   gpuProbeTimeoutMs?: number,
+   *   gpuProbe?: (opts?: object) => Promise<object>,
+   * }} [options]
    */
   constructor(options = {}) {
     this._storage = options.storage !== undefined ? options.storage : _getDefaultStorage();
@@ -315,6 +381,26 @@ export class AdaptivePerfManager {
     this._mode = 'auto';
     this._autoDynamicRes = true;
     this._listeners = new Set();
+
+    this._gpuProbeFn =
+      typeof options.gpuProbe === 'function' ? options.gpuProbe : _defaultGetGPUTier;
+    this._gpuProbeTimeoutMs =
+      Number.isFinite(options.gpuProbeTimeoutMs) && options.gpuProbeTimeoutMs > 0
+        ? Math.min(options.gpuProbeTimeoutMs, 5000)
+        : GPU_PROBE_TIMEOUT_MS;
+    this._gpuProbePromise = null;
+    this._gpuProbeInfo = {
+      status: 'idle',
+      source: 'heuristic',
+      tier: null,
+      type: null,
+      gpu: null,
+      fps: null,
+      isMobile: null,
+      renderer: _probeGpuRenderer(),
+      recommendedProfileId: this._detectedProfileId,
+      applied: false,
+    };
 
     // Dynamic resolution governor state.
     this._emaMs = null;
@@ -326,6 +412,14 @@ export class AdaptivePerfManager {
 
     this._loadState();
     this._currentScale = this.getActiveConfig().resolutionScale;
+
+    const shouldAutoProbe =
+      options.autoProbeGpu !== undefined
+        ? Boolean(options.autoProbeGpu)
+        : typeof window !== 'undefined' && typeof document !== 'undefined';
+    if (shouldAutoProbe) {
+      void this.probeGpuTier();
+    }
   }
 
   _loadState() {
@@ -440,6 +534,206 @@ export class AdaptivePerfManager {
 
   getCurrentScale() {
     return this._currentScale;
+  }
+
+  /**
+   * Return a copy of the latest GPU probe metadata (heuristic fallback or
+   * asynchronous `detect-gpu` tier result).
+   */
+  getGpuProbeInfo() {
+    return { ...this._gpuProbeInfo };
+  }
+
+  /**
+   * Asynchronously probe the GPU tier via `detect-gpu` inside a strict 1.5s
+   * race timeout and offline-safe try/catch. Never throws, never emits console
+   * errors offline/headless, and never overrides an explicit manual profile.
+   *
+   * @param {{ timeoutMs?: number, benchmarksURL?: string, force?: boolean }} [options]
+   * @returns {Promise<object>}
+   */
+  probeGpuTier(options = {}) {
+    if (this._gpuProbePromise && !options.force) {
+      return this._gpuProbePromise;
+    }
+
+    const renderer = _probeGpuRenderer();
+    const timeoutMs =
+      Number.isFinite(options.timeoutMs) && options.timeoutMs > 0
+        ? Math.min(options.timeoutMs, 5000)
+        : this._gpuProbeTimeoutMs;
+    const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+
+    if (isOffline) {
+      this._gpuProbeInfo = {
+        status: 'offline',
+        source: 'heuristic',
+        tier: null,
+        type: 'OFFLINE',
+        gpu: null,
+        fps: null,
+        isMobile: null,
+        renderer,
+        recommendedProfileId: this._detectedProfileId,
+        applied: false,
+      };
+      this._gpuProbePromise = Promise.resolve(this.getGpuProbeInfo());
+      return this._gpuProbePromise;
+    }
+
+    if (typeof this._gpuProbeFn !== 'function') {
+      this._gpuProbeInfo = {
+        status: 'fallback',
+        source: 'heuristic',
+        tier: null,
+        type: 'UNAVAILABLE',
+        gpu: null,
+        fps: null,
+        isMobile: null,
+        renderer,
+        recommendedProfileId: this._detectedProfileId,
+        applied: false,
+      };
+      this._gpuProbePromise = Promise.resolve(this.getGpuProbeInfo());
+      return this._gpuProbePromise;
+    }
+
+    this._gpuProbeInfo = {
+      ...this._gpuProbeInfo,
+      status: 'probing',
+      renderer,
+    };
+
+    const run = async () => {
+      let timerId = null;
+      const controller = typeof AbortController === 'function' ? new AbortController() : null;
+      const benchmarksURL =
+        typeof options.benchmarksURL === 'string' && options.benchmarksURL
+          ? options.benchmarksURL
+          : 'https://unpkg.com/detect-gpu@5.0.70/dist/benchmarks';
+
+      const loadBenchmarks = async (file) => {
+        if (typeof fetch !== 'function') {
+          throw new Error('fetch unavailable');
+        }
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+          throw new Error('offline');
+        }
+        const res = await fetch(`${benchmarksURL}/${file}`, {
+          signal: controller ? controller.signal : undefined,
+        });
+        if (!res || !res.ok) {
+          throw new Error('benchmark fetch failed');
+        }
+        const data = await res.json();
+        if (!Array.isArray(data) || data.length === 0) {
+          throw new Error('empty benchmark data');
+        }
+        const ver = String(data.shift() ?? '');
+        if (parseInt(ver.split('.')[0], 10) < 4) {
+          throw new Error('unsupported benchmark version');
+        }
+        return data;
+      };
+
+      const override = { loadBenchmarks };
+      if (renderer) {
+        override.renderer = renderer;
+      }
+
+      const probeOpts = {
+        failIfMajorPerformanceCaveat: false,
+        benchmarksURL,
+        override,
+      };
+
+      try {
+        const timeoutPromise = new Promise((_, reject) => {
+          timerId = setTimeout(() => {
+            if (controller) {
+              try {
+                controller.abort();
+              } catch {
+                // Ignore abort errors.
+              }
+            }
+            const err = new Error('gpu-probe-timeout');
+            err.name = 'TimeoutError';
+            reject(err);
+          }, timeoutMs);
+        });
+
+        const probePromise = Promise.resolve().then(() => this._gpuProbeFn(probeOpts));
+        // Prevent unhandled rejections if the probe finishes after timeout.
+        probePromise.catch(() => {});
+
+        const result = await Promise.race([probePromise, timeoutPromise]);
+        const tier = Number.isFinite(Number(result?.tier)) ? Number(result.tier) : null;
+        const type = typeof result?.type === 'string' ? result.type : null;
+        const gpu = typeof result?.gpu === 'string' ? result.gpu : null;
+        const fps = Number.isFinite(Number(result?.fps)) ? Number(result.fps) : null;
+        const isMobile = typeof result?.isMobile === 'boolean' ? result.isMobile : null;
+
+        const isAuthoritativeHit = type === 'BENCHMARK' || type === 'BLOCKLISTED';
+        const mapped = isAuthoritativeHit && tier !== null ? _mapGpuTierToProfile(tier) : null;
+        const shouldApply = Boolean(mapped && _isValidProfileId(mapped) && this._mode === 'auto');
+
+        let applied = false;
+        let profileChanged = false;
+        if (shouldApply) {
+          const prevId = this._detectedProfileId;
+          this._detectedProfileId = mapped;
+          applied = true;
+          profileChanged = prevId !== mapped;
+          if (profileChanged) {
+            this._resetGovernorTimers();
+            this._currentScale = this.getActiveConfig().resolutionScale;
+            _syncDestroyPerfConfig(mapped);
+          }
+        }
+
+        this._gpuProbeInfo = {
+          status: isAuthoritativeHit ? 'done' : 'fallback',
+          source: isAuthoritativeHit ? 'detect-gpu' : 'heuristic',
+          tier,
+          type,
+          gpu,
+          fps,
+          isMobile,
+          renderer,
+          recommendedProfileId: mapped || this._detectedProfileId,
+          applied,
+        };
+
+        if (profileChanged) {
+          this._emit('gpu-probe');
+        }
+      } catch (err) {
+        const isTimeout = err && err.name === 'TimeoutError';
+        this._gpuProbeInfo = {
+          status: isTimeout ? 'timeout' : 'fallback',
+          source: 'heuristic',
+          tier: null,
+          type: isTimeout ? 'TIMEOUT' : 'ERROR',
+          gpu: null,
+          fps: null,
+          isMobile: null,
+          renderer,
+          recommendedProfileId: this._detectedProfileId,
+          applied: false,
+        };
+      } finally {
+        if (timerId !== null) {
+          clearTimeout(timerId);
+          timerId = null;
+        }
+      }
+
+      return this.getGpuProbeInfo();
+    };
+
+    this._gpuProbePromise = run();
+    return this._gpuProbePromise;
   }
 
   onChange(listener) {
@@ -726,6 +1020,9 @@ export class AdaptivePerfManager {
     bar.appendChild(dprBtn);
 
     const syncUi = () => {
+      const curDetected = PERF_PROFILES[this._detectedProfileId] || PERF_PROFILES.balanced;
+      autoBtn.textContent = `Auto (${curDetected.shortLabel})`;
+      autoBtn.title = `Auto-detected profile: ${curDetected.label} (${curDetected.targetFps} fps target, ${Math.round(curDetected.resolutionScale * 100)}% scale)`;
       for (const [id, btn] of modeButtons.entries()) {
         setBtnActive(btn, this._mode === id, 'cyan');
       }

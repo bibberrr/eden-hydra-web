@@ -75,7 +75,9 @@ Everything living can die and everything can break — with a Dual-Loadout **Exp
 
 - [`@dgreenheck/three-pinata`](https://github.com/dgreenheck/three-pinata) (MIT) — real-time Voronoi fracture & slicing for destructible meshes
 - [`plinkfx`](https://github.com/maximilianfeix/plinkfx) (MIT / CC0) — procedural Web Audio SFX synthesis presets
+- [`detect-gpu`](https://github.com/pmndrs/detect-gpu) (MIT) — offline-safe GPU tier classification in `AdaptivePerfManager`
 - Three.js r187 `DecalGeometry` — surface blood splatters and blast scorch decals
+- Phase 1 Sandbox Quick Wins (documented in [`docs/sandbox-game-research.md`](docs/sandbox-game-research.md)): TSL multi-spectrum ocean & crater-rim slumping (`owenyuwono/poseidon`, `winchxyz/tidewright`, MIT), lean zero-texture parametric trees (`dgreenheck/ez-tree` branching concepts, MIT), `MAT_RESISTANCE` & CA reactions (`Wachu2005/jev-alchemy`, MIT), **1-blast-per-tick detonation queue** + dual-shell shockwaves + debris trails + slow-mo hitstop, **Habitability & Evolution-Stall Diagnostics** + **God Whisper** + **World Chronicle** (`MesutYilmazJS/gezegen-atolyesi`, `spacetime1314/lumenia-world`, MIT), and **`#build=v1:` `BlueprintCodec`** delta saves + **Ghost-Slot Kit Mode** (`TejaPriyan/BRICKVERSE`, `shenzhepei/voxel-island-builder`, MIT)
 
 ## Development & Build
 

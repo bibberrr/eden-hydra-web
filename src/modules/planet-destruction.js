@@ -14,6 +14,9 @@ const MAX_BURN_PATCHES = 20;
 const MAX_RESTORE_PER_TYPE = 80;
 const MAX_OBSTACLE_HITS_PER_BLAST = 96;
 const MAX_ORG_HITS_PER_BLAST = 160;
+const MAX_BLAST_QUEUE = 24;
+const BLAST_COALESCE_DIST = 1.6;
+const BLAST_COALESCE_DIST_SQ = BLAST_COALESCE_DIST * BLAST_COALESCE_DIST;
 const OBSTACLE_KINDS = ['rainforest', 'temperate', 'boreal', 'palm', 'desert', 'iceberg', 'coral', 'biolum'];
 const OBSTACLE_MAT_KIND = {
   rainforest: 'wood',
@@ -252,6 +255,12 @@ export class PlanetDestructionEngine {
     this._delayedEvents = []; // { delay, fn }
     this._waves = []; // { mesh, mat, age, dur, startScale, maxScale, baseScale }
     this._burnPatches = []; // { localPos, radius, age, dur, tickAcc }
+
+    // 1-blast-per-tick detonation throttle queue (coalesces nearby pending blasts)
+    this._blastQueue = []; // { localPos, localNormal, radius, craterRadius, damage, knockback, ... }
+    this._blastExecutedThisTick = false;
+    this._blastColorA = new THREE.Color();
+    this._blastColorB = new THREE.Color();
 
     // Reusable zero-GC math temporaries (strictly partitioned by call layer to avoid aliasing)
     this._zeroMatrix = createZeroMatrix();
@@ -960,13 +969,20 @@ export class PlanetDestructionEngine {
     const targetW = aim.hitWorld;
     const muzzleW = this._wpVecD.copy(aim.origin).addScaledVector(aim.direction, 0.85);
     this._vfx?.spawnTracer?.(muzzleW, targetW, { color: 0xff8533, width: 0.065, life: 0.09 });
-    this._vfx?.spawnExplosion?.(targetW, aim.hitNormal, { radius: 2.8, color: 0xff7020, smoke: false, shockwave: true });
-    const res = this._applyAreaDamage(aim.hitLocal, aim.localNormal, 3.6, {
+    const res = this._triggerBlast(aim.hitLocal, aim.localNormal, {
+      radius: 3.6,
+      fxRadius: 2.8,
+      craterRadius: aim.isSky ? 0 : 1.0,
       damage: 78,
       knockback: 15,
+      color: 0xff7020,
+      smoke: false,
+      shockwave: true,
+      fireCount: 0,
+      sound: null,
+      shake: 0,
       gibsKind: 'stone',
       scorch: !aim.isSky && !aim.isWater,
-      craterRadius: aim.isSky ? 0 : 1.0,
       maxObstacles: 8,
       isSky: aim.isSky,
       isWater: aim.isWater,
@@ -1033,7 +1049,7 @@ export class PlanetDestructionEngine {
     this._playAudio('rocket_fire', { intensity: 0.95 });
     const muzzleW = this._wpVecA.copy(aim.origin).addScaledVector(aim.direction, 0.9);
     this._vfx?.spawnTracer?.(muzzleW, aim.hitWorld, { color: 0xffaa33, width: 0.12, life: 0.16 });
-    const blast = this._detonateAt(aim.hitLocal, aim.localNormal, {
+    const blast = this._triggerBlast(aim.hitLocal, aim.localNormal, {
       radius: 9.0,
       craterRadius: aim.isSky ? 0 : 3.4,
       damage: 260,
@@ -1052,7 +1068,7 @@ export class PlanetDestructionEngine {
     this._playAudio('rocket_fire', { intensity: 1 });
     const allowSurface = !aim.isSky;
     const allowFire = !aim.isSky && !aim.isWater;
-    const primary = this._detonateAt(aim.hitLocal, aim.localNormal, {
+    const primary = this._triggerBlast(aim.hitLocal, aim.localNormal, {
       radius: 6.5,
       craterRadius: allowSurface ? 2.3 : 0,
       damage: 180,
@@ -1083,7 +1099,7 @@ export class PlanetDestructionEngine {
         if (this._disposed) return;
         const subW = this._localToWorld(subL, this._updVecA);
         const subWater = !subSky && this._isWaterAtWorldPos(subW);
-        this._detonateAt(subL, subN, {
+        this._enqueueBlast(subL, subN, {
           radius: 5.2,
           craterRadius: subSky ? 0 : 1.9,
           damage: 165,
@@ -1236,7 +1252,7 @@ export class PlanetDestructionEngine {
       const cL = this._worldToLocal(centerWorld || vortexWorld, this._detLocal);
       const cN = safeNormalize(this._detNormal.copy(cL));
       const cWater = !isSky && this._isWaterAtWorldPos(centerWorld || vortexWorld);
-      this._detonateAt(cL, cN, {
+      this._triggerBlast(cL, cN, {
         radius: Math.max(11, radius * 0.9),
         craterRadius: isSky ? 0 : 4.5,
         damage: 420,
@@ -1279,7 +1295,7 @@ export class PlanetDestructionEngine {
     this._playAudio('orbital_beam', { intensity: 1 });
     this._flash(1.0, 0.42, 0x67f5ff);
     this._shake(1.6, 0.85);
-    const blast = this._detonateAt(aim.hitLocal, aim.localNormal, {
+    const blast = this._triggerBlast(aim.hitLocal, aim.localNormal, {
       radius: 16.5,
       craterRadius: aim.isSky ? 0 : 6.2,
       damage: 850,
@@ -1314,14 +1330,12 @@ export class PlanetDestructionEngine {
     const isWater = !isSky && (opts.isWater !== undefined ? !!opts.isWater : this._isWaterAtWorldPos(hitW));
 
     const fxRadius = Math.min(9.5, Math.max(4.5, (this._planetRadius || 15) * 0.52));
-    this._playAudio('nuke_detonate', { intensity: 1 });
-    this._flash(0.55, 0.24, 0xffd2a0);
-    this._shake(1.6, 0.9, 0.85);
-    this._vfx?.spawnExplosion?.(hitW, hitN, { radius: fxRadius, color: 0xff6b1a, smoke: true, shockwave: true, isNuke: true });
-    this._spawnWaveRing(hitL, 18, 0xff9f43, 1.4);
-
-    const blast = this._detonateAt(hitL, nL, {
+    const blast = this._triggerBlast(hitL, nL, {
       radius: 21,
+      fxRadius,
+      waveRadius: 18,
+      waveColor: 0xff9f43,
+      waveDuration: 1.4,
       craterRadius: isSky ? 0 : 7.4,
       damage: 1200,
       knockback: 56,
@@ -1329,10 +1343,15 @@ export class PlanetDestructionEngine {
       isNuke: true,
       fireCount: isSky || isWater ? 0 : 4,
       sound: 'nuke_detonate',
-      shake: 1.4,
+      shake: 1.6,
       isSky,
       isWater,
     });
+    if (blast.queued) {
+      // Immediate crisp launch/muzzle cue while heavy detonation awaits next tick
+      this._playAudio('nuke_launch', { intensity: 0.9 });
+      this._flash(0.28, 0.14, 0xffd2a0);
+    }
     if (!isSky) this._planet?.onPlanetEvent?.('meteor');
     this._toast(isSky ? '☢ Orbitale Mini-Nuke luchtdetonatie!' : '☢ Orbitale Mini-Nuke gedetoneerd!', 'warn', 2400);
     return { ok: true, ...blast };
@@ -1359,7 +1378,7 @@ export class PlanetDestructionEngine {
         const activeGrp = this._planetGroup;
         if (!activeGrp) {
           const fallbackN = safeNormalize(this._updNormal.copy(targetLocal));
-          this._detonateAt(targetLocal, fallbackN, {
+          this._enqueueBlast(targetLocal, fallbackN, {
             radius: 9.5 * power,
             craterRadius: 3.4 * power,
             damage: 300,
@@ -1421,7 +1440,7 @@ export class PlanetDestructionEngine {
         if (this._disposed) return;
         const ventW = this._localToWorld(ventL, this._updVecA);
         const ventWater = this._isWaterAtWorldPos(ventW);
-        this._detonateAt(ventL, ventN, {
+        this._enqueueBlast(ventL, ventN, {
           radius: 6.2,
           craterRadius: 2.5,
           damage: 240,
@@ -1616,8 +1635,10 @@ export class PlanetDestructionEngine {
     const r = this._renderer;
     const eco = this._eco;
 
-    // Cancel pending delayed impacts, burn patches & active meteors/waves
+    // Cancel pending delayed impacts, queued blasts, burn patches & active meteors/waves
     this._delayedEvents.length = 0;
+    this._blastQueue.length = 0;
+    this._blastExecutedThisTick = false;
     this._burnPatches.length = 0;
     for (let i = 0; i < this._meteors.length; i++) {
       const m = this._meteors[i];
@@ -1852,6 +1873,7 @@ export class PlanetDestructionEngine {
     if (this._disposed) return;
     const step = clamp(Number(dt) || 0, 0, 0.1);
     this._time += step;
+    this._blastExecutedThisTick = false;
 
     // 1) Keep dead birds & mantas hidden every frame (biomeEcosystem.update rewrites matrices!)
     this._maskDeadAgents();
@@ -1866,16 +1888,21 @@ export class PlanetDestructionEngine {
     // 3) Process delayed events (cluster sub-bombs, fissure vents, meteors)
     if (this._delayedEvents.length > 0) this._updateDelayedEvents(step);
 
-    // 4) Update falling meteors
+    // 4) Update falling meteors (impacts enqueue into _blastQueue)
     if (this._meteors.length > 0) this._updateMeteors(step);
 
-    // 5) Update expanding apocalypse waves
+    // 5) Drain AT MOST 1 heavy detonation per tick (coalesced queue)
+    if (this._blastQueue.length > 0) {
+      this._drainOneBlast();
+    }
+
+    // 6) Update expanding apocalypse waves
     if (this._waves.length > 0) this._updateWaves(step);
 
-    // 6) Update active burning patches (continuous DoT & slow spread)
+    // 7) Update active burning patches (continuous DoT & slow spread)
     if (this._burnPatches.length > 0) this._updateBurnPatches(step);
 
-    // 7) Animate persistent tectonic core crack magma pulse
+    // 8) Animate persistent tectonic core crack magma pulse
     if (this._coreCracked && this._crackGroup) this._updateCrackCore(step);
   }
 
@@ -1923,7 +1950,7 @@ export class PlanetDestructionEngine {
         this._meteors.splice(i, 1);
         impactNormal.copy(m.targetLocal);
         safeNormalize(impactNormal);
-        this._detonateAt(m.targetLocal, impactNormal, {
+        this._enqueueBlast(m.targetLocal, impactNormal, {
           radius: 9.5 * m.power,
           craterRadius: 3.5 * m.power,
           damage: 340,
@@ -1998,6 +2025,8 @@ export class PlanetDestructionEngine {
     if (this._disposed) return;
     this._disposed = true;
     this._delayedEvents.length = 0;
+    this._blastQueue.length = 0;
+    this._blastExecutedThisTick = false;
     this._burnPatches.length = 0;
     for (let i = 0; i < this._meteors.length; i++) {
       const m = this._meteors[i];
@@ -2046,9 +2075,163 @@ export class PlanetDestructionEngine {
     return { tan: outTan, bitan: outBitan };
   }
 
+  getBlastQueueLength() {
+    return this._blastQueue.length;
+  }
+
+  _coalesceBlastInto(target, localPos, localNormal, incoming) {
+    const oldScore = target.damage + target.radius * 20 + (target.isNuke ? 500 : 0);
+    const newScore = incoming.damage + incoming.radius * 20 + (incoming.isNuke ? 500 : 0);
+
+    // Blend color cleanly, weighting toward higher intensity (nuke overrides non-nuke)
+    if (incoming.isNuke && !target.isNuke) {
+      target.color = incoming.color;
+    } else if (!(target.isNuke && !incoming.isNuke)) {
+      this._blastColorA.setHex(Number.isFinite(target.color) ? target.color : 0xff6a1a);
+      this._blastColorB.setHex(Number.isFinite(incoming.color) ? incoming.color : 0xff6a1a);
+      const t = newScore > oldScore ? 0.65 : 0.35;
+      target.color = this._blastColorA.lerp(this._blastColorB, t).getHex();
+    }
+
+    // Keep stronger / nuke audio cue
+    if ((incoming.isNuke && !target.isNuke) || (newScore >= oldScore && incoming.sound) || !target.sound) {
+      if (incoming.sound) target.sound = incoming.sound;
+    }
+
+    // Move epicenter slightly toward stronger blast without drifting off-target
+    if (newScore > oldScore) {
+      target.localPos.lerp(localPos, 0.65);
+      target.localNormal.copy(localNormal);
+      safeNormalize(target.localNormal);
+    }
+
+    target.radius = Math.max(target.radius, incoming.radius);
+    target.craterRadius = Math.max(target.craterRadius, incoming.craterRadius);
+    target.damage = Math.max(target.damage, incoming.damage);
+    target.knockback = Math.max(target.knockback, incoming.knockback);
+    target.shake = Math.max(target.shake, incoming.shake);
+    target.fireCount = Math.max(target.fireCount, incoming.fireCount);
+    target.isNuke = target.isNuke || incoming.isNuke;
+    target.plasma = target.plasma || incoming.plasma;
+    target.lavaRim = target.lavaRim || incoming.lavaRim;
+    target.smoke = target.smoke || incoming.smoke;
+    target.shockwave = target.shockwave || incoming.shockwave;
+    target.isSky = target.isSky && incoming.isSky;
+    target.isWater = target.isWater && incoming.isWater;
+    if (incoming.fxRadius !== null) {
+      target.fxRadius = target.fxRadius !== null ? Math.max(target.fxRadius, incoming.fxRadius) : incoming.fxRadius;
+    }
+    if (incoming.waveRadius > target.waveRadius) {
+      target.waveRadius = incoming.waveRadius;
+      target.waveColor = incoming.waveColor;
+      target.waveDuration = incoming.waveDuration;
+    }
+    if (incoming.gibsKind && (!target.gibsKind || newScore >= oldScore)) {
+      target.gibsKind = incoming.gibsKind;
+    }
+    if (incoming.maxObstacles !== undefined) {
+      target.maxObstacles = target.maxObstacles !== undefined
+        ? Math.max(target.maxObstacles, incoming.maxObstacles)
+        : incoming.maxObstacles;
+    }
+    if (incoming.scorch === true) target.scorch = true;
+    if (Number.isFinite(incoming.fireChance)) {
+      target.fireChance = Number.isFinite(target.fireChance)
+        ? Math.max(target.fireChance, incoming.fireChance)
+        : incoming.fireChance;
+    }
+    target.mergedCount = (target.mergedCount || 1) + 1;
+  }
+
+  _enqueueBlast(localPos, localNormal, opts = {}) {
+    if (this._disposed || !isFiniteVec3(localPos)) {
+      return { queued: false, coalesced: false, queueLength: this._blastQueue.length };
+    }
+
+    const incomingPos = this._updVecA.copy(localPos);
+    const incomingNorm = this._updNormal.copy(isFiniteVec3(localNormal) ? localNormal : localPos);
+    safeNormalize(incomingNorm);
+
+    const incoming = {
+      radius: Number.isFinite(opts.radius) ? Math.max(0.5, opts.radius) : 8,
+      craterRadius: Number.isFinite(opts.craterRadius) ? Math.max(0, opts.craterRadius) : 0,
+      damage: Number.isFinite(opts.damage) ? Math.max(0, opts.damage) : 220,
+      knockback: Number.isFinite(opts.knockback) ? Math.max(0, opts.knockback) : 25,
+      shake: Number.isFinite(opts.shake) ? Math.max(0, opts.shake) : 0,
+      fireCount: Number.isFinite(opts.fireCount) ? Math.max(0, Math.floor(opts.fireCount)) : 0,
+      isNuke: !!opts.isNuke,
+      plasma: !!opts.plasma,
+      lavaRim: !!opts.lavaRim,
+      isSky: !!opts.isSky,
+      isWater: !!opts.isWater,
+      smoke: opts.smoke !== false,
+      shockwave: opts.shockwave !== false,
+      color: opts.color ?? 0xff6a1a,
+      sound: opts.sound ?? null,
+      fxRadius: Number.isFinite(opts.fxRadius) && opts.fxRadius > 0 ? opts.fxRadius : null,
+      waveRadius: Number.isFinite(opts.waveRadius) && opts.waveRadius > 0 ? opts.waveRadius : 0,
+      waveColor: opts.waveColor ?? opts.color ?? 0xff9f43,
+      waveDuration: Number.isFinite(opts.waveDuration) && opts.waveDuration > 0 ? opts.waveDuration : 1.0,
+      gibsKind: opts.gibsKind ?? null,
+      maxObstacles: Number.isFinite(opts.maxObstacles) ? opts.maxObstacles : undefined,
+      scorch: opts.scorch,
+      fireChance: opts.fireChance,
+    };
+
+    // 1) Coalesce into any pending blast within BLAST_COALESCE_DIST (1.6 units)
+    const queue = this._blastQueue;
+    let nearestIdx = -1;
+    let nearestDistSq = Infinity;
+    for (let i = 0; i < queue.length; i++) {
+      const distSq = queue[i].localPos.distanceToSquared(incomingPos);
+      if (distSq < nearestDistSq) {
+        nearestDistSq = distSq;
+        nearestIdx = i;
+      }
+      if (distSq <= BLAST_COALESCE_DIST_SQ) {
+        this._coalesceBlastInto(queue[i], incomingPos, incomingNorm, incoming);
+        return { queued: true, coalesced: true, queueLength: queue.length };
+      }
+    }
+
+    // 2) Enforce hard cap MAX_BLAST_QUEUE (24) by merging into the nearest pending blast
+    if (queue.length >= MAX_BLAST_QUEUE && nearestIdx >= 0) {
+      this._coalesceBlastInto(queue[nearestIdx], incomingPos, incomingNorm, incoming);
+      return { queued: true, coalesced: true, queueLength: queue.length };
+    }
+
+    queue.push({
+      ...incoming,
+      localPos: incomingPos.clone(),
+      localNormal: incomingNorm.clone(),
+      mergedCount: 1,
+    });
+    return { queued: true, coalesced: false, queueLength: queue.length };
+  }
+
+  _triggerBlast(localPos, localNormal, opts = {}) {
+    if (this._disposed || !isFiniteVec3(localPos)) return { kills: 0, destroyed: 0, hits: 0 };
+    // Keep single isolated shots snappy & instant when queue is empty and no blast fired this tick
+    if (this._blastQueue.length === 0 && !this._blastExecutedThisTick) {
+      this._blastExecutedThisTick = true;
+      return this._detonateAt(localPos, localNormal, opts);
+    }
+    const q = this._enqueueBlast(localPos, localNormal, opts);
+    return { kills: 0, destroyed: 0, hits: 0, ...q };
+  }
+
+  _drainOneBlast() {
+    if (this._blastQueue.length === 0 || this._disposed) return null;
+    const entry = this._blastQueue.shift();
+    if (!entry) return null;
+    this._blastExecutedThisTick = true;
+    return this._detonateAt(entry.localPos, entry.localNormal, entry);
+  }
+
   _detonateAt(localPos, localNormal, opts = {}) {
     if (this._disposed || !isFiniteVec3(localPos)) return { kills: 0, destroyed: 0, hits: 0 };
     const radius = opts.radius ?? 8;
+    const fxRadius = Number.isFinite(opts.fxRadius) && opts.fxRadius > 0 ? opts.fxRadius : radius;
     const isSky = !!opts.isSky;
     const isWater = !!opts.isWater;
     const detLocal = this._detLocal.copy(localPos);
@@ -2058,12 +2241,15 @@ export class PlanetDestructionEngine {
     const worldNorm = this._localDirToWorld(detNormal, this._detWorldNorm);
 
     this._vfx?.spawnExplosion?.(worldPos, worldNorm, {
-      radius,
+      radius: fxRadius,
       color: opts.color ?? 0xff6a1a,
-      smoke: true,
-      shockwave: true,
+      smoke: opts.smoke !== false,
+      shockwave: opts.shockwave !== false,
       isNuke: !!opts.isNuke,
     });
+    if (opts.waveRadius > 0) {
+      this._spawnWaveRing(detLocal, opts.waveRadius, opts.waveColor ?? opts.color ?? 0xff7722, opts.waveDuration ?? 1.0);
+    }
     if (!isSky && opts.craterRadius > 0) {
       this._carveCrater(detLocal, detNormal, opts.craterRadius, {
         plasma: !!opts.plasma,
@@ -2084,15 +2270,18 @@ export class PlanetDestructionEngine {
       this._vfx?.spawnFireCluster?.(worldPos, worldNorm, { radius: radius * 0.45, duration: 5.5 });
     }
     if (opts.sound) this._playAudio(opts.sound, { intensity: 1 });
-    if (opts.shake) this._shake(opts.shake, 0.35 + opts.shake * 0.25);
-    this._flash(clamp((opts.shake ?? 0.6) * 0.5, 0.2, 0.9), 0.22, opts.color ?? 0xff8833);
+    if (opts.shake) this._shake(opts.shake, 0.35 + opts.shake * 0.25, opts.isNuke ? 0.85 : opts.shake * 0.65);
+    if (opts.shake !== 0) {
+      this._flash(clamp((opts.shake ?? 0.6) * 0.5, 0.2, 0.9), 0.22, opts.color ?? 0xff8833);
+    }
 
     return this._applyAreaDamage(detLocal, detNormal, radius, {
       damage: opts.damage ?? 220,
       knockback: opts.knockback ?? 25,
-      gibsKind: opts.plasma ? 'molten' : 'stone',
-      scorch: !isSky && !isWater,
-      fireChance: isSky || isWater ? 0 : (opts.fireCount > 0 ? 0.35 : 0.1),
+      gibsKind: opts.gibsKind ?? (opts.plasma ? 'molten' : 'stone'),
+      scorch: opts.scorch !== undefined ? opts.scorch : (!isSky && !isWater),
+      fireChance: opts.fireChance !== undefined ? opts.fireChance : (isSky || isWater ? 0 : (opts.fireCount > 0 ? 0.35 : 0.1)),
+      maxObstacles: opts.maxObstacles,
       isSky,
       isWater,
     });

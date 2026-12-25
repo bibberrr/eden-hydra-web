@@ -11,6 +11,11 @@
 import * as THREE from "three";
 import {
   VOXEL_MATS,
+  MAT_RESISTANCE,
+  getMatResistance,
+  BLUEPRINT_PREFIX,
+  BlueprintCodec,
+  stepCaReactionsPass,
   VoxCodec,
   GlbVoxelExporter,
   buildBuiltinVoxelStamp,
@@ -223,6 +228,49 @@ export class VoxelPortalsManager {
     this._previewSuppressed = false;
     this._previewRadius = 0.85;
 
+    // Ghost-Slot Kit Mode preview (BRICKVERSE MIT pattern) — child of previewMesh so portal renders hide it automatically
+    this._kitGhostEnabled = false;
+    this._activeMode = "build";
+    this._activeStampId = "citadel";
+    this._kitGhostCacheKey = "";
+    this._kitGhostDims = [1, 1, 1];
+    this._lastAutoImportedHash = "";
+
+    this.kitGhostGroup = new THREE.Group();
+    this.kitGhostGroup.name = "EdenPortalsKitGhost";
+    this.kitGhostGroup.visible = false;
+    this.kitGhostGroup.userData.noCollide = true;
+    const ghostBoxGeo = new THREE.BoxGeometry(1, 1, 1);
+    const ghostFillMat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.14,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const ghostEdgesGeo = new THREE.EdgesGeometry(ghostBoxGeo);
+    const ghostEdgesMat = new THREE.LineBasicMaterial({
+      color: 0x7dd3fc,
+      transparent: true,
+      opacity: 0.88,
+      depthWrite: false,
+    });
+    const ghostFloorGeo = new THREE.PlaneGeometry(1, 1, 4, 4);
+    const ghostFloorMat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      wireframe: true,
+      transparent: true,
+      opacity: 0.32,
+      depthWrite: false,
+    });
+    this._kitGhostBox = new THREE.Mesh(ghostBoxGeo, ghostFillMat);
+    this._kitGhostEdges = new THREE.LineSegments(ghostEdgesGeo, ghostEdgesMat);
+    this._kitGhostFloor = new THREE.Mesh(ghostFloorGeo, ghostFloorMat);
+    this._kitGhostFloor.rotation.x = -Math.PI * 0.5;
+    this._kitGhostFloor.position.y = -0.49;
+    this.kitGhostGroup.add(this._kitGhostBox, this._kitGhostEdges, this._kitGhostFloor);
+    this.previewMesh.add(this.kitGhostGroup);
+
     this._simAccum = 0;
     this._simTick = 0;
     this._totalVoxels = 0;
@@ -295,6 +343,16 @@ export class VoxelPortalsManager {
   setPreviewVisible(vis) {
     this._previewSuppressed = !vis;
     if (!vis && this.previewMesh) this.previewMesh.visible = false;
+    if (!vis && this.kitGhostGroup) this.kitGhostGroup.visible = false;
+  }
+
+  setKitGhostEnabled(on) {
+    this._kitGhostEnabled = !!on;
+    if (!this._kitGhostEnabled && this.kitGhostGroup) {
+      this.kitGhostGroup.visible = false;
+      if (this.previewMesh?.material) this.previewMesh.material.visible = true;
+    }
+    return this._kitGhostEnabled;
   }
 
   setToolPreviewStyle(spec = {}) {
@@ -303,8 +361,24 @@ export class VoxelPortalsManager {
         this.previewMesh.material.color.set(spec.colorHex);
       } catch {}
     }
+    if (spec.colorHex && this._kitGhostEdges?.material?.color) {
+      try {
+        this._kitGhostEdges.material.color.set(spec.colorHex);
+        this._kitGhostBox?.material?.color?.set(spec.colorHex);
+        this._kitGhostFloor?.material?.color?.set(spec.colorHex);
+      } catch {}
+    }
     if (Number.isFinite(Number(spec.radius))) {
       this._previewRadius = Math.max(0.25, Math.min(3.0, Number(spec.radius)));
+    }
+    if (spec.mode) {
+      const m = String(spec.mode).toLowerCase();
+      this._activeMode = m;
+      if (m === "stamp") this._kitGhostEnabled = true;
+    }
+    if (spec.stampId) {
+      this._activeStampId = String(spec.stampId);
+      this._kitGhostCacheKey = "";
     }
   }
 
@@ -349,6 +423,17 @@ export class VoxelPortalsManager {
     if (worldId && this._worldStore.has(worldId) && this.volumes.length === 0 && this.ddaVolumes.length === 0) {
       this.restoreSnapshot(this._worldStore.get(worldId), true);
     }
+
+    // 5. Safe auto-import shareable #build=v1: blueprint from URL hash (once per unique hash)
+    if (typeof window !== "undefined") {
+      try {
+        const hash = window.location?.hash || "";
+        if (hash.startsWith(BLUEPRINT_PREFIX) && hash !== this._lastAutoImportedHash) {
+          this._lastAutoImportedHash = hash;
+          this.importBlueprintCode(hash);
+        }
+      } catch {}
+    }
   }
 
   _clearActiveGeometryOnly() {
@@ -358,6 +443,8 @@ export class VoxelPortalsManager {
       this.root.remove(old.group);
       old.dda.dispose();
     }
+    if (this.kitGhostGroup) this.kitGhostGroup.visible = false;
+    if (this.previewMesh?.material) this.previewMesh.material.visible = true;
     this.debrisList = [];
     this.debrisMesh.count = 0;
     this._totalVoxels = 0;
@@ -866,12 +953,19 @@ export class VoxelPortalsManager {
 
   setCustomStamp(voxObj) {
     this._customStamp = voxObj || null;
+    this._kitGhostCacheKey = "";
     return this._customStamp;
   }
 
   // ---------- Unified Slot 8 Dispatch (Primary & Secondary) ----------
   fireAction(opts = {}) {
     const mode = String(opts.mode || "build").toLowerCase();
+    this._activeMode = mode;
+    if (opts.stampId) {
+      this._activeStampId = String(opts.stampId);
+      this._kitGhostCacheKey = "";
+    }
+    if (mode === "stamp") this._kitGhostEnabled = true;
     const secondary = !!opts.secondary;
     const matId = Number.isFinite(Number(opts.matId)) ? Math.max(1, Math.min(14, Number(opts.matId) | 0)) : 9;
     const brush = String(opts.brush || "sphere").toLowerCase();
@@ -933,8 +1027,12 @@ export class VoxelPortalsManager {
     const r2 = rVox * rVox;
     const rimR2 = (rVox + 1) * (rVox + 1);
     const g = vol.grid;
+    const blastPower = Number.isFinite(Number(opts.blastPower))
+      ? Number(opts.blastPower)
+      : (opts.plasma ? 1.25 : 0.92);
 
     let carved = 0;
+    let survived = 0;
     for (let dy = -rVox - 1; dy <= rVox + 1; dy++) {
       const y = cy + dy;
       if (y < 0 || y >= N) continue;
@@ -947,7 +1045,17 @@ export class VoxelPortalsManager {
           const d2 = dx * dx + dy * dy + dz * dz;
           const idx = (y * N + z) * N + x;
           if (d2 <= r2) {
-            if (g[idx] > 0) carved++;
+            const existingMat = g[idx];
+            if (existingMat > 0) {
+              const normDist = Math.sqrt(d2) / Math.max(1, rVox);
+              const res = getMatResistance(existingMat);
+              const effectiveEnergy = (1 - normDist * 0.68) * blastPower;
+              if (normDist >= 0.45 && effectiveEnergy < res) {
+                survived++;
+                continue;
+              }
+              carved++;
+            }
             g[idx] = d2 >= r2 - 2 && opts.lavaRim ? 5 : 0;
             if (opts.lavaRim) vol.simActive = true;
             this._markDirtyAround(vol, x, y, z);
@@ -967,7 +1075,7 @@ export class VoxelPortalsManager {
     this._recountVoxels();
     this.engine?.fpsRig?.addTrauma?.(opts.plasma ? 0.36 : 0.2);
     this.audio.play(opts.plasma ? "plasma" : "crater");
-    return { mode: "crater", carved, craterCount: this._craterCount, debrisCount: this.debrisList.length };
+    return { mode: "crater", carved, survived, craterCount: this._craterCount, debrisCount: this.debrisList.length };
   }
 
   // ---------- 2. BUILD / SCULPT ----------
@@ -1594,6 +1702,117 @@ export class VoxelPortalsManager {
     );
   }
 
+  // ---------- Shareable #build=v1: Blueprint Codec Integration ----------
+  exportBlueprintCode() {
+    const N = this.volSize;
+    const vol = this.volumes[0];
+    try {
+      const grid = vol ? vol.grid : new Uint8Array(N * N * N);
+      return BlueprintCodec.encodeDelta(grid, N, N, N, null);
+    } catch {
+      return null;
+    }
+  }
+
+  importBlueprintCode(code) {
+    let decoded;
+    try {
+      decoded = BlueprintCodec.decodeDelta(code);
+    } catch (err) {
+      return { ok: false, error: err?.message || "Invalid blueprint code" };
+    }
+
+    this.storage.pushUndo(this.captureSnapshot());
+    const anchor = this.engine?.camera?.position
+      ? this._raycastCombined(24, true).point
+      : new THREE.Vector3(0, 0, 0);
+    const vol = this.volumes[0] || this._findOrCreateVolume(anchor);
+    const N = this.volSize;
+    let changed = 0;
+
+    if (decoded.sx === N && decoded.sy === N && decoded.sz === N) {
+      changed = BlueprintCodec.applyDelta(vol.grid, decoded);
+    } else {
+      // Safely map smaller/different dimensions into center of active volume
+      const ox = Math.max(0, Math.floor((N - decoded.sx) * 0.5));
+      const oz = Math.max(0, Math.floor((N - decoded.sz) * 0.5));
+      const sxy = decoded.sx * decoded.sz;
+      for (const entry of decoded.entries) {
+        const mat = entry.mat & 0xff;
+        for (let k = 0; k < entry.count; k++) {
+          const idx = entry.index + k;
+          const y = Math.floor(idx / sxy);
+          const rem = idx - y * sxy;
+          const z = Math.floor(rem / decoded.sx);
+          const x = rem - z * decoded.sx;
+          const tx = ox + x;
+          const ty = y;
+          const tz = oz + z;
+          if (tx >= 0 && ty >= 0 && tz >= 0 && tx < N && ty < N && tz < N) {
+            const gi = (ty * N + tz) * N + tx;
+            if (vol.grid[gi] !== mat) {
+              vol.grid[gi] = mat;
+              changed++;
+            }
+          }
+        }
+      }
+    }
+
+    let hasSim = false;
+    for (let i = 0; i < vol.grid.length; i++) {
+      const m = vol.grid[i];
+      if (m === 3 || m === 4 || m === 5 || m === 6 || m === 7 || m === 14) {
+        hasSim = true;
+        break;
+      }
+    }
+    if (hasSim) vol.simActive = true;
+    for (let cy = 0; cy < 2; cy++)
+      for (let cz = 0; cz < 2; cz++)
+        for (let cx = 0; cx < 2; cx++) vol.dirtySubChunks.add(`${cx},${cy},${cz}`);
+
+    this._flushDirtyVolumes(16);
+    this._recountVoxels();
+    if (this.currentWorldId) {
+      this._worldStore.set(this.currentWorldId, this.captureSnapshot());
+    }
+    try {
+      void this.storage.saveDeltaSlot(1, vol.grid, N, N, N, null, {
+        worldId: this.currentWorldId,
+        voxelCount: this._totalVoxels,
+      });
+    } catch {}
+    this.audio.play("stamp");
+    return { ok: true, changed, sx: decoded.sx, sy: decoded.sy, sz: decoded.sz, voxelCount: this._totalVoxels };
+  }
+
+  _syncKitGhostDims() {
+    const isStamp = this._activeMode === "stamp";
+    const stampKey = isStamp
+      ? (this._activeStampId === "custom" && this._customStamp
+          ? `custom:${this._customStamp.sx}x${this._customStamp.sy}x${this._customStamp.sz}`
+          : `stamp:${this._activeStampId}`)
+      : `brush:${this._previewRadius.toFixed(2)}`;
+    if (stampKey === this._kitGhostCacheKey) return;
+    this._kitGhostCacheKey = stampKey;
+    const vs = this.voxelSize;
+    if (isStamp) {
+      const st =
+        this._activeStampId === "custom" && this._customStamp
+          ? this._customStamp
+          : buildBuiltinVoxelStamp(this._activeStampId || "citadel");
+      this._kitGhostDims[0] = Math.max(vs, st.sx * vs);
+      this._kitGhostDims[1] = Math.max(vs, st.sy * vs);
+      this._kitGhostDims[2] = Math.max(vs, st.sz * vs);
+    } else {
+      const w = Math.max(vs * 2, this._previewRadius * 2.0);
+      this._kitGhostDims[0] = w;
+      this._kitGhostDims[1] = w;
+      this._kitGhostDims[2] = w;
+    }
+  }
+
   // ---------- PER-FRAME UPDATE (30Hz WASM Sim + DDA + Shatter Shard Physics + Brush Preview) ----------
   update(dt, opts = {}) {
     const d = Number.isFinite(dt) && dt > 0 ? Math.min(0.05, dt) : 0;
@@ -1607,7 +1826,7 @@ export class VoxelPortalsManager {
     this.transMat.uniforms.uAudio.value = audio;
     if (this.hydraTex) this.hydraTex.needsUpdate = true;
 
-    // 30Hz WASM 3D Falling-Sand / Fluids / Lava+Water / Cyclic CA stepper
+    // 30Hz WASM 3D Falling-Sand / Fluids / Lava+Water / Cyclic CA stepper + shared reactions pass
     if (d > 0) {
       this._simAccum += d;
       if (this._simAccum >= 0.033) {
@@ -1616,13 +1835,16 @@ export class VoxelPortalsManager {
         const N = this.volSize;
         for (const vol of this.volumes) {
           if (!vol.simActive) continue;
+          const rx = stepCaReactionsPass(vol.grid, N, N, N, this._simTick);
           const r = this.kernel.stepCaSandSync(vol.grid, N, N, N, this._simTick, vol.caMode, audio);
-          if (r && r.changed > 0) {
+          const totalChanged = (rx ? rx.changed : 0) + (r ? r.changed : 0);
+          const totalReactions = (rx ? rx.reactions : 0) + (r ? r.reactions : 0);
+          if (totalChanged > 0) {
             for (let cy = 0; cy < 2; cy++)
               for (let cz = 0; cz < 2; cz++)
                 for (let cx = 0; cx < 2; cx++) vol.dirtySubChunks.add(`${cx},${cy},${cz}`);
-            if (r.reactions > 0) {
-              this._lastReactions += r.reactions;
+            if (totalReactions > 0) {
+              this._lastReactions += totalReactions;
               this.audio.play("hiss");
             }
           }
@@ -1644,16 +1866,37 @@ export class VoxelPortalsManager {
       item.dda.update(d, { audio, isVr });
     }
 
-    // Update Slot 8 wireframe brush preview when equipped
+    // Update Slot 8 wireframe brush preview / Ghost-Slot Kit Mode when equipped
     const activeSlot = this.engine?.getActiveSlot?.() ?? 0;
     const showPreview = !this._previewSuppressed && activeSlot === 7 && (this.engine?.freeFly || isVr);
     if (showPreview) {
       const hit = this._raycastCombined(24, false);
-      this.previewMesh.position.copy(hit.point);
-      this.previewMesh.scale.setScalar(this._previewRadius);
+      const useKitGhost = this._kitGhostEnabled;
+      if (useKitGhost && this.kitGhostGroup) {
+        this._syncKitGhostDims();
+        const vs = this.voxelSize;
+        const sx = this._kitGhostDims[0];
+        const sy = this._kitGhostDims[1];
+        const sz = this._kitGhostDims[2];
+        const gx = Math.round(hit.point.x / vs) * vs;
+        const gy = Math.round(hit.point.y / vs) * vs;
+        const gz = Math.round(hit.point.z / vs) * vs;
+        this.previewMesh.position.set(gx, gy, gz);
+        this.previewMesh.scale.setScalar(1);
+        this.previewMesh.material.visible = false;
+        this.kitGhostGroup.position.set(0, this._activeMode === "stamp" ? sy * 0.5 : 0, 0);
+        this.kitGhostGroup.scale.set(sx, sy, sz);
+        this.kitGhostGroup.visible = true;
+      } else {
+        this.previewMesh.position.copy(hit.point);
+        this.previewMesh.scale.setScalar(this._previewRadius);
+        this.previewMesh.material.visible = true;
+        if (this.kitGhostGroup) this.kitGhostGroup.visible = false;
+      }
       this.previewMesh.visible = true;
     } else if (this.previewMesh.visible) {
       this.previewMesh.visible = false;
+      if (this.kitGhostGroup) this.kitGhostGroup.visible = false;
     }
 
     // Rigid-body tumbling micro-voxel shards with gravity 21 m/s^2 & BVH bounce
@@ -1739,6 +1982,21 @@ export class VoxelPortalsManager {
       redoDepth: this.storage?.redoStack?.length || 0,
       hasCustomStamp: !!this._customStamp,
       shatteredCount: this._shatteredCount,
+      kitGhostEnabled: this._kitGhostEnabled,
+    };
+  }
+
+  getPhase1DebugInfo() {
+    return {
+      kitGhostEnabled: this._kitGhostEnabled,
+      kitGhostVisible: !!this.kitGhostGroup?.visible,
+      activeMode: this._activeMode,
+      activeStampId: this._activeStampId,
+      reactions: this._lastReactions,
+      matResistanceCount: MAT_RESISTANCE.length,
+      blueprintPrefix: BLUEPRINT_PREFIX,
+      lastAutoImportedHash: this._lastAutoImportedHash || null,
+      voxelCount: this._totalVoxels,
     };
   }
 
@@ -1754,6 +2012,12 @@ export class VoxelPortalsManager {
     this.transMat?.mat?.dispose?.();
     this.debrisMesh?.geometry?.dispose?.();
     this.debrisMesh?.material?.dispose?.();
+    this._kitGhostBox?.geometry?.dispose?.();
+    this._kitGhostBox?.material?.dispose?.();
+    this._kitGhostEdges?.geometry?.dispose?.();
+    this._kitGhostEdges?.material?.dispose?.();
+    this._kitGhostFloor?.geometry?.dispose?.();
+    this._kitGhostFloor?.material?.dispose?.();
     this.previewMesh?.geometry?.dispose?.();
     this.previewMesh?.material?.dispose?.();
   }

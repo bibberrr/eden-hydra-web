@@ -16,6 +16,7 @@
   },
   "dependencies": {
     "@dgreenheck/three-pinata": "^2.0.1",
+    "detect-gpu": "^5.0.70",
     "plinkfx": "^0.3.0",
     "three": "0.187.0"
   },

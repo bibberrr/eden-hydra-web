@@ -5,6 +5,8 @@ import { Fs } from '../wasm-eden.js';
 
 const STORAGE_KEY = 'eden_genesis_world_slots_v1';
 const SLOT_COUNT = 6;
+const CHRONICLE_MAX = 12;
+const CHRONICLE_KINDS = ['whisper', 'power', 'apocalypse', 'scenario', 'civ', 'fix', 'slot', 'info'];
 const INVALID_ID = 4294967295;
 const CLICK_DELTA_PX = 8;
 
@@ -24,6 +26,13 @@ const WEATHER_LABELS = {
   rain: 'Regen',
   storm: 'Storm',
 };
+
+const GOD_WHISPERS = [
+  { id: 'peace', icon: '🕊', label: 'Vrede', desc: 'Versterk diplomatie & kalmeer conflicten' },
+  { id: 'war', icon: '⚔', label: 'Oorlog', desc: 'Wek spanning & provocaties op' },
+  { id: 'discovery', icon: '⚡', label: 'Ontdekking', desc: 'Stimuleer kennis & vooruitgang' },
+  { id: 'fertility', icon: '🌱', label: 'Vruchtbaarheid', desc: 'Voed groei, oogst & flora' },
+];
 
 const GOD_POWERS = [
   { id: 'inspect', icon: '🛰', label: 'Inspect', short: 'Inspect', desc: 'Orbit & inspect (blokkeert camera nooit)', color: '#38d9c0' },
@@ -186,6 +195,26 @@ function formatTimestamp(ts) {
   }
 }
 
+function formatChronicleTime(ts) {
+  if (!ts || !Number.isFinite(Number(ts))) return '';
+  try {
+    const d = new Date(Number(ts));
+    return d.toLocaleTimeString('nl-BE', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  } catch {
+    return '';
+  }
+}
+
+function hashText(str) {
+  let h = 2166136261;
+  const s = String(str ?? '');
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
 export class EdenGenesisController {
   constructor({ pipeline, toasts, onEnterFps, onReturnFromFps, onSyncHud } = {}) {
     this._pipeline = pipeline ?? null;
@@ -208,6 +237,8 @@ export class EdenGenesisController {
     this._telemetryTimer = null;
     this._pulseTimers = new Set();
     this._lastStorageError = null;
+    this._chronicle = [];
+    this._chronicleSeq = 1;
     this._pointerDown = null;
     this._raycaster = new THREE.Raycaster();
     this._ndc = new THREE.Vector2();
@@ -278,9 +309,11 @@ export class EdenGenesisController {
       }
       if (this._tab === 'beschaving') {
         this._renderTelemetry();
+        this._renderDiagnostics();
         this._renderTribes();
       } else if (this._tab === 'architect') {
         this._syncLiveReadouts();
+        this._renderDiagnostics();
       }
     }, 550);
   }
@@ -296,6 +329,8 @@ export class EdenGenesisController {
     this._buildDom();
     this._bindEvents(signal);
     this._syncControlsFromPlanet();
+    this._renderDiagnostics();
+    this._renderChronicle();
     this._renderScenarios();
     this._renderSlots();
     this._renderTribes();
@@ -380,6 +415,8 @@ export class EdenGenesisController {
     if (next) {
       this._syncControlsFromPlanet();
       this._renderTelemetry();
+      this._renderDiagnostics();
+      this._renderChronicle();
       this._renderTribes();
       this._renderSlots();
     }
@@ -409,12 +446,15 @@ export class EdenGenesisController {
     }
     if (tabId === 'beschaving') {
       this._renderTelemetry();
+      this._renderDiagnostics();
+      this._renderChronicle();
       this._renderTribes();
     } else if (tabId === 'werelden') {
       this._renderScenarios();
       this._renderSlots();
     } else if (tabId === 'architect') {
       this._syncControlsFromPlanet();
+      this._renderDiagnostics();
     }
     this._syncTelemetryTimer();
     this._syncHud();
@@ -480,13 +520,606 @@ export class EdenGenesisController {
     p.setWeather?.(this._weather);
     p.setHour?.(sc.hour ?? 11);
 
+    this.logChronicle('🌍', `Scenario geladen: ${sc.name} (seed ${sc.seed})`, 'scenario');
     this._syncControlsFromPlanet();
+    this._renderDiagnostics();
     this._renderScenarios();
     this._renderTelemetry();
     this._renderTribes();
     this._toast(`✦ Scenario: ${sc.name} (seed ${sc.seed})`, 'ok', 2200);
     this._syncHud();
     return true;
+  }
+
+  // ---------- Habitability & Evolution-Stall Diagnostics ----------
+
+  _countActiveVec4(arr) {
+    if (!Array.isArray(arr)) return 0;
+    let count = 0;
+    for (let i = 0; i < arr.length; i++) {
+      if (Number(arr[i]?.w ?? 0) > 0.05) count++;
+    }
+    return count;
+  }
+
+  computeDiagnostics() {
+    const p = this._planet;
+    const r = this._renderer;
+    const w = this._wasm;
+    const s = p?.state ?? {};
+    const vp = p?.getVisualParams?.() ?? {};
+    const pd = this._pipeline?.planetDestruction;
+
+    const toNum = (v, fb) => {
+      const n = Number(v);
+      return Number.isFinite(n) ? n : fb;
+    };
+
+    const temp = toNum(vp.temperature ?? s.temperature, 0);
+    const moist = toNum(vp.moisture ?? s.moisture, 0.08);
+    const water = toNum(vp.water ?? s.waterLevel, 0.5);
+    const biodiv = toNum(vp.biodiversity ?? s.biodiversity, 1);
+    const volcanoes = !!(vp.volcanoes ?? s.volcanoes);
+    const craters = this._countActiveVec4(r?.terrainUniforms?.uCraters?.value);
+    const hotspots = this._countActiveVec4(r?.terrainUniforms?.uHotspots?.value);
+    const fires = r?.fires && typeof r.fires.size === 'number' ? r.fires.size : 0;
+    const coreCracked = !!(
+      (typeof pd?.isCoreCracked === 'function' && pd.isCoreCracked())
+      || pd?.coreCracked
+      || pd?._coreCracked
+      || r?.coreCracked
+    );
+
+    let tribesList = [];
+    try {
+      const rawTribes = w?.getAllTribes?.(false);
+      if (Array.isArray(rawTribes)) tribesList = rawTribes;
+    } catch {
+      tribesList = [];
+    }
+    const stats = w?.getStats?.() ?? null;
+    const plantData = w?.getPlantData?.() ?? null;
+    const tribes = Math.max(0, Math.floor(toNum(s.tribes ?? stats?.tribeCount ?? tribesList.length, 0)));
+    const alive = Math.max(0, Math.floor(toNum(s.alive ?? stats?.aliveCount, 0)));
+    const floraCount = Math.max(0, Math.floor(toNum(plantData?.count, 0)));
+    const wars = Math.max(0, Math.floor(toNum(s.wars ?? w?.getActiveWarCount?.(), 0)));
+    const buildings = Math.max(0, Math.floor(toNum(s.buildings ?? stats?.buildingCount, 0)));
+    const epoch = clamp(toNum(s.epoch, 0), 0, 1);
+    const foodMod = toNum(w?.getFoodModifier?.(), 1);
+    const avgFood = tribesList.length > 0
+      ? tribesList.reduce((acc, t) => acc + Math.max(0, toNum(t?.food, 0)), 0) / tribesList.length
+      : null;
+
+    const toneOf = (val) => (val >= 70 ? 'good' : val >= 42 ? 'warn' : 'crit');
+
+    // 1. Temperature balance (-0.20..+0.24 ideal)
+    let tempScore = 100;
+    if (temp > 0.24) tempScore = clamp(Math.round(100 - ((temp - 0.24) / 0.61) * 95), 5, 100);
+    else if (temp < -0.20) tempScore = clamp(Math.round(100 - ((-0.20 - temp) / 0.65) * 95), 5, 100);
+
+    // 2. Moisture balance (0.00..+0.52 ideal)
+    let moistScore = 100;
+    if (moist < 0) moistScore = clamp(Math.round(100 - ((-moist) / 0.85) * 95), 5, 100);
+    else if (moist > 0.52) moistScore = clamp(Math.round(100 - ((moist - 0.52) / 0.33) * 42), 50, 100);
+
+    // 3. Sea level balance (0.40..0.60 ideal)
+    let waterScore = 100;
+    if (water < 0.40) waterScore = clamp(Math.round(100 - ((0.40 - water) / 0.15) * 65), 25, 100);
+    else if (water > 0.60) waterScore = clamp(Math.round(100 - ((water - 0.60) / 0.30) * 85), 10, 100);
+
+    // 4. Biodiversity & flora
+    let bioScore = clamp(Math.round((biodiv / 1.05) * 92 + (biodiv > 1.05 ? Math.min(8, (biodiv - 1.05) * 12) : 0)), 5, 100);
+    if (plantData && floraCount === 0 && alive < 6) bioScore = Math.min(bioScore, 25);
+    else if (plantData && floraCount < 6) bioScore = Math.min(bioScore, 55);
+
+    // 5. Geological stability (volcanoes, craters, hotspots, fires, cracked core)
+    let stabilityScore = 100;
+    if (volcanoes) stabilityScore -= 28;
+    if (craters > 0) stabilityScore -= Math.min(48, craters * 12);
+    if (hotspots > 1) stabilityScore -= Math.min(20, (hotspots - 1) * 5);
+    if (fires > 0) stabilityScore -= Math.min(24, fires * 6);
+    if (coreCracked) stabilityScore -= 42;
+    stabilityScore = clamp(Math.round(stabilityScore), 0, 100);
+
+    // 6. Tribes & organism vitality
+    let lifeScore = 18;
+    if (tribes >= 2 && alive >= 16) lifeScore = 100;
+    else if (tribes >= 1 && alive >= 8) lifeScore = 84;
+    else if (tribes >= 1 && alive >= 1) lifeScore = 66;
+    else if (alive >= 8) lifeScore = 54;
+    else if (alive > 0) lifeScore = 38;
+    if (wars >= 2) lifeScore -= 14;
+    else if (wars === 1) lifeScore -= 5;
+    lifeScore = clamp(Math.round(lifeScore), 0, 100);
+
+    const factors = [
+      { id: 'temp', label: 'Temp', score: tempScore, weight: 0.24, tone: toneOf(tempScore), value: `${temp >= 0 ? '+' : ''}${temp.toFixed(2)}` },
+      { id: 'moist', label: 'Vocht', score: moistScore, weight: 0.18, tone: toneOf(moistScore), value: `${moist >= 0 ? '+' : ''}${moist.toFixed(2)}` },
+      { id: 'water', label: 'Zee', score: waterScore, weight: 0.14, tone: toneOf(waterScore), value: `${Math.round(water * 100)}%` },
+      { id: 'bio', label: 'Bio', score: bioScore, weight: 0.16, tone: toneOf(bioScore), value: `${biodiv.toFixed(2)}×` },
+      { id: 'stability', label: 'Stabil.', score: stabilityScore, weight: 0.16, tone: toneOf(stabilityScore), value: coreCracked ? 'Kern!' : `${craters} kr` },
+      { id: 'life', label: 'Leven', score: lifeScore, weight: 0.12, tone: toneOf(lifeScore), value: `${tribes} st` },
+    ];
+
+    const totalWeight = factors.reduce((acc, f) => acc + f.weight, 0) || 1;
+    let score = Math.round(clamp(factors.reduce((acc, f) => acc + f.score * f.weight, 0) / totalWeight, 0, 100));
+    if (coreCracked) score = Math.min(score, 22);
+
+    let grade = 'Bloeiend';
+    let tone = 'good';
+    if (score < 42) {
+      grade = 'Stagnant';
+      tone = 'crit';
+    } else if (score < 62) {
+      grade = 'Kwetsbaar';
+      tone = 'warn';
+    } else if (score < 82) {
+      grade = 'Stabiel';
+      tone = 'good';
+    }
+
+    const stalls = [];
+    if (coreCracked) {
+      stalls.push({
+        id: 'core-cracked',
+        severity: 'crit',
+        title: 'Planeetkern gescheurd',
+        reason: 'Magma-breuken verwoesten ecosystemen en blokkeren evolutie.',
+        fixLabel: 'Herstel Wereld',
+        fixAction: 'calm-world',
+      });
+    }
+    if (temp > 0.34) {
+      stalls.push({
+        id: 'temp-hot',
+        severity: temp > 0.55 ? 'crit' : 'warn',
+        title: 'Hittestress',
+        reason: `Temperatuur (${temp >= 0 ? '+' : ''}${temp.toFixed(2)}) verdampt water en vertraagt groei.`,
+        fixLabel: 'Herstel Klimaat',
+        fixAction: 'balance-climate',
+      });
+    } else if (temp < -0.34) {
+      stalls.push({
+        id: 'temp-cold',
+        severity: temp < -0.55 ? 'crit' : 'warn',
+        title: 'Diepvries-klimaat',
+        reason: `Temperatuur (${temp.toFixed(2)}) bevriest ecosystemen en oogsten.`,
+        fixLabel: 'Herstel Klimaat',
+        fixAction: 'balance-climate',
+      });
+    }
+    if (moist < -0.18) {
+      stalls.push({
+        id: 'moist-dry',
+        severity: moist < -0.45 ? 'crit' : 'warn',
+        title: 'Droogte & woestijnvorming',
+        reason: `Vochtigheid (${moist.toFixed(2)}) is te laag voor vruchtbare flora.`,
+        fixLabel: 'Herstel Klimaat',
+        fixAction: 'balance-climate',
+      });
+    } else if (moist > 0.72) {
+      stalls.push({
+        id: 'moist-wet',
+        severity: 'warn',
+        title: 'Oververzadigd klimaat',
+        reason: `Extreem vocht (${moist.toFixed(2)}) veroorzaakt stormfronten.`,
+        fixLabel: 'Herstel Klimaat',
+        fixAction: 'balance-climate',
+      });
+    }
+    if (water > 0.68) {
+      stalls.push({
+        id: 'water-flood',
+        severity: water > 0.78 ? 'crit' : 'warn',
+        title: 'Overstroomde continenten',
+        reason: `Zeespiegel (${Math.round(water * 100)}%) laat te weinig land over voor stammen.`,
+        fixLabel: 'Balans Zee',
+        fixAction: 'balance-water',
+      });
+    } else if (water < 0.34) {
+      stalls.push({
+        id: 'water-dry',
+        severity: 'warn',
+        title: 'Uitgedroogde oceanen',
+        reason: `Zeespiegel (${Math.round(water * 100)}%) verzwakt de waterkringloop.`,
+        fixLabel: 'Balans Zee',
+        fixAction: 'balance-water',
+      });
+    }
+    if (!coreCracked && (volcanoes || craters > 0 || fires > 0)) {
+      const parts = [];
+      if (volcanoes) parts.push('actieve vulkanen');
+      if (craters > 0) parts.push(`${craters} krater${craters === 1 ? '' : 's'}`);
+      if (fires > 0) parts.push(`${fires} brand${fires === 1 ? '' : 'en'}`);
+      stalls.push({
+        id: 'geo-hazard',
+        severity: craters >= 3 || (volcanoes && fires > 0) ? 'crit' : 'warn',
+        title: 'Geologische onrust',
+        reason: `Detecteert ${parts.join(', ')} die habitats verstoren.`,
+        fixLabel: 'Kalmeer / Herstel',
+        fixAction: 'calm-world',
+      });
+    }
+    if (biodiv < 0.6 || (plantData && floraCount === 0 && alive < 6)) {
+      stalls.push({
+        id: 'bio-low',
+        severity: biodiv < 0.35 || (plantData && floraCount === 0) ? 'crit' : 'warn',
+        title: 'Schaarse flora & biodiversiteit',
+        reason: `Biodiversiteit (${biodiv.toFixed(2)}×) remt herbivoren en voedselketens.`,
+        fixLabel: 'Zaai Leven',
+        fixAction: 'sow-life',
+      });
+    }
+    if (tribes === 0) {
+      stalls.push({
+        id: 'civ-no-tribes',
+        severity: alive === 0 ? 'crit' : 'warn',
+        title: 'Geen stammen actief',
+        reason: 'Beschaving staat stil zonder kolonisten of nederzettingen.',
+        fixLabel: 'Sticht Stam',
+        fixAction: 'seed-tribe',
+      });
+    } else if (wars >= 2) {
+      stalls.push({
+        id: 'civ-wars',
+        severity: 'warn',
+        title: 'Zware stammenoorlog',
+        reason: `${wars} actieve oorlogen putten bevolking en grondstoffen uit.`,
+        fixLabel: 'Breng Vrede',
+        fixAction: 'force-peace',
+      });
+    }
+    if (tribes > 0 && ((avgFood !== null && avgFood < 15) || foodMod < 0.65)) {
+      stalls.push({
+        id: 'civ-famine',
+        severity: 'warn',
+        title: 'Voedselschaarste',
+        reason: 'Lage voedselreserves of oogstmodifier remmen bevolkingsgroei.',
+        fixLabel: 'Zegen Stammen',
+        fixAction: 'bless-tribes',
+      });
+    } else if (tribes > 0 && epoch > 0.08 && buildings === 0 && alive < 12) {
+      stalls.push({
+        id: 'civ-stall',
+        severity: 'info',
+        title: 'Trage beschavingsgroei',
+        reason: 'Stammen hebben nog geen gebouwen opgetrokken in dit tijdperk.',
+        fixLabel: 'Zegen Stammen',
+        fixAction: 'bless-tribes',
+      });
+    }
+
+    const sevRank = { crit: 0, warn: 1, info: 2 };
+    stalls.sort((a, b) => (sevRank[a.severity] ?? 3) - (sevRank[b.severity] ?? 3));
+
+    return {
+      score,
+      grade,
+      tone,
+      factors,
+      stalls,
+      summary: {
+        temp,
+        moist,
+        water,
+        biodiversity: biodiv,
+        volcanoes,
+        craters,
+        hotspots,
+        fires,
+        tribes,
+        alive,
+        floraCount,
+        wars,
+        buildings,
+        coreCracked,
+      },
+    };
+  }
+
+  getDiagnostics() {
+    return this.computeDiagnostics();
+  }
+
+  applyDiagnosticFix(fixAction) {
+    const p = this._planet;
+    const r = this._renderer;
+    const w = this._wasm;
+    if (!p) return false;
+
+    switch (fixAction) {
+      case 'balance-climate': {
+        p.setClimate?.(0.04, 0.16);
+        this._weather = 'clear';
+        p.setWeather?.('clear');
+        this.logChronicle('🌤', 'Diagnose-herstel: klimaat in balans gebracht', 'fix');
+        this._toast('🌤 Klimaat hersteld (temp +0.04, vocht +0.16)', 'ok', 2000);
+        break;
+      }
+      case 'balance-water': {
+        p.setWaterOverride?.(0.5);
+        this.logChronicle('🌊', 'Diagnose-herstel: zeespiegel gestabiliseerd (50%)', 'fix');
+        this._toast('🌊 Zeespiegel hersteld naar 50%', 'ok', 1900);
+        break;
+      }
+      case 'sow-life': {
+        p.setBiodiversity?.(1.25);
+        if (w?.spawnOrganism) {
+          for (let i = 0; i < 12; i++) {
+            const ox = Math.random() * 100 - 50;
+            const oz = clamp(10 + Math.random() * 80, 4, 96);
+            w.spawnOrganism(Fs.PLANT, ox, 0, oz, INVALID_ID);
+          }
+          for (let i = 0; i < 4; i++) {
+            const ox = Math.random() * 100 - 50;
+            const oz = clamp(10 + Math.random() * 80, 4, 96);
+            w.spawnOrganism(Fs.HERBIVORE, ox, 0, oz, INVALID_ID);
+          }
+        } else {
+          p.spawn?.('plant', 12);
+          p.spawn?.('herbivore', 4);
+        }
+        this.logChronicle('🌿', 'Diagnose-herstel: flora & herbivoren gezaaid', 'fix');
+        this._toast('🌿 Biodiversiteit hersteld & leven gezaaid', 'ok', 2000);
+        break;
+      }
+      case 'calm-world': {
+        p.setVolcanoes?.(false);
+        const pd = this._pipeline?.planetDestruction;
+        if (pd?.restoreWorld) {
+          pd.restoreWorld();
+        } else {
+          r?.voxelCrust?.clearAll?.();
+          const craters = r?.terrainUniforms?.uCraters?.value;
+          if (Array.isArray(craters)) {
+            for (const c of craters) c?.set?.(0, 1, 0, 0);
+            r.craterCursor = 0;
+          }
+          this._clearRendererFires(r);
+        }
+        if (this._refs.volcanoChk) this._refs.volcanoChk.checked = false;
+        this.logChronicle('↺', 'Diagnose-herstel: vulkanen gekalmeerd & kraters gewist', 'fix');
+        this._toast('↺ Vulkanen gekalmeerd & kraters hersteld', 'ok', 2100);
+        break;
+      }
+      case 'seed-tribe': {
+        if (typeof p.createTribe === 'function') {
+          p.createTribe(6);
+        } else if (w?.createTribe && w?.spawnOrganism) {
+          const tid = w.createTribe();
+          if (tid !== INVALID_ID) {
+            for (let i = 0; i < 6; i++) {
+              w.spawnOrganism(Fs.HUMANOID, (Math.random() - 0.5) * 6, 0, clamp(45 + Math.random() * 10, 4, 96), tid);
+            }
+            w.giveResources?.(tid, 80, 60, 30, 15);
+          }
+        }
+        this.logChronicle('🏕', 'Diagnose-herstel: nieuwe stam gesticht', 'fix');
+        this._toast('🏕 Nieuwe stam gesticht (6 kolonisten)', 'ok', 1900);
+        break;
+      }
+      case 'force-peace': {
+        p.forcePeace?.();
+        const tribes = w?.getAllTribes?.(true) ?? [];
+        for (let i = 0; i < tribes.length; i++) {
+          for (let j = i + 1; j < tribes.length; j++) {
+            w?.modifyReputation?.(tribes[i].id, tribes[j].id, 35);
+          }
+        }
+        this.logChronicle('🕊', 'Diagnose-herstel: vrede afgekondigd', 'fix');
+        this._toast('🕊 Vrede hersteld tussen alle stammen', 'ok', 1900);
+        break;
+      }
+      case 'bless-tribes': {
+        p.blessing?.();
+        const tribes = w?.getAllTribes?.(true) ?? [];
+        for (const t of tribes) {
+          w?.giveResources?.(t.id, 90, 50, 25, 10);
+        }
+        if (Number(p.getVisualParams?.()?.biodiversity ?? p.state?.biodiversity ?? 1) < 0.9) {
+          p.setBiodiversity?.(1.1);
+        }
+        this.logChronicle('✧', 'Diagnose-herstel: stammen gezegend (+voedsel & flora)', 'fix');
+        this._toast('✧ Stammen gezegend (+grondstoffen & flora)', 'ok', 2000);
+        break;
+      }
+      default:
+        return false;
+    }
+
+    w?.invalidateTribesCache?.();
+    this._syncControlsFromPlanet();
+    this._renderTelemetry();
+    this._renderDiagnostics();
+    this._renderTribes();
+    this._syncHud();
+    return true;
+  }
+
+  _clearRendererFires(r) {
+    if (!r?.fires?.entries) return;
+    for (const [, f] of r.fires) {
+      f?.mesh?.parent?.remove?.(f.mesh);
+      f?.mesh?.traverse?.((ch) => {
+        ch.geometry?.dispose?.();
+        if (Array.isArray(ch.material)) ch.material.forEach((m) => m?.dispose?.());
+        else ch.material?.dispose?.();
+      });
+    }
+    r.fires.clear?.();
+  }
+
+  // ---------- God Whisper & World Chronicle ----------
+
+  _sanitizeChronicleEntry(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const text = typeof raw.text === 'string' ? raw.text.trim().slice(0, 180) : '';
+    if (!text) return null;
+    const icon = typeof raw.icon === 'string' && raw.icon.trim() ? raw.icon.trim().slice(0, 8) : '✦';
+    const kind = CHRONICLE_KINDS.includes(raw.kind) ? raw.kind : 'info';
+    const tsRaw = Number(raw.ts);
+    const ts = Number.isFinite(tsRaw) && tsRaw >= 0 ? Math.floor(tsRaw) : 0;
+    const id = (typeof raw.id === 'number' && Number.isFinite(raw.id)) || (typeof raw.id === 'string' && raw.id.length <= 48)
+      ? raw.id
+      : `${ts}_${this._chronicleSeq++}`;
+    return { id, icon, text, kind, ts };
+  }
+
+  _sanitizeChronicle(raw) {
+    if (!Array.isArray(raw)) return [];
+    const out = [];
+    for (let i = 0; i < raw.length && out.length < CHRONICLE_MAX; i++) {
+      const entry = this._sanitizeChronicleEntry(raw[i]);
+      if (entry) out.push(entry);
+    }
+    return out;
+  }
+
+  logChronicle(icon, text, kind = 'info') {
+    const entry = this._sanitizeChronicleEntry({
+      id: this._chronicleSeq++,
+      icon,
+      text,
+      kind,
+      ts: Date.now(),
+    });
+    if (!entry) return null;
+    this._chronicle.unshift(entry);
+    if (this._chronicle.length > CHRONICLE_MAX) {
+      this._chronicle.length = CHRONICLE_MAX;
+    }
+    this._renderChronicle();
+    return { ...entry };
+  }
+
+  getChronicle() {
+    return this._chronicle.map((e) => ({ ...e }));
+  }
+
+  _rippleTribeReputation(tribes, delta) {
+    const w = this._wasm;
+    if (!w?.modifyReputation || !Array.isArray(tribes) || tribes.length < 2) return 0;
+    let pairs = 0;
+    for (let i = 0; i < tribes.length; i++) {
+      for (let j = i + 1; j < tribes.length; j++) {
+        w.modifyReputation(tribes[i].id, tribes[j].id, delta);
+        pairs++;
+      }
+    }
+    return pairs;
+  }
+
+  sendGodWhisper(kindOrText) {
+    const raw = typeof kindOrText === 'string' ? kindOrText.trim() : '';
+    if (!raw) return null;
+    const p = this._planet;
+    const w = this._wasm;
+    let tribes = [];
+    try {
+      const list = w?.getAllTribes?.(true);
+      if (Array.isArray(list)) tribes = list;
+    } catch {
+      tribes = [];
+    }
+
+    const lower = raw.toLowerCase();
+    let entry = null;
+    let effect = 'rumor';
+
+    if (lower === 'peace') {
+      p?.forcePeace?.();
+      this._rippleTribeReputation(tribes, 35);
+      effect = 'peace';
+      entry = this.logChronicle('🕊', 'God Fluister: Vrede daalt neer over de stammen', 'whisper');
+      this._toast('🕊 Fluistering van Vrede verspreid', 'ok', 2000);
+    } else if (lower === 'war') {
+      p?.declareWar?.();
+      this._rippleTribeReputation(tribes, -40);
+      effect = 'war';
+      entry = this.logChronicle('⚔', 'God Fluister: Oorlogskoorts wakkert aan', 'whisper');
+      this._toast('⚔ Fluistering van Oorlog verspreid', 'warn', 2000);
+    } else if (lower === 'discovery') {
+      if (tribes.length > 0 && w?.grantTechnology) {
+        for (const t of tribes) {
+          const cur = Number(w.getTechLevel?.(t.id) ?? 0);
+          w.grantTechnology(t.id, Math.min(23, cur + 1));
+        }
+      } else {
+        p?.grantTech?.();
+      }
+      effect = 'discovery';
+      entry = this.logChronicle('⚡', 'God Fluister: Vonk van ontdekking gewekt', 'whisper');
+      this._toast('⚡ Fluistering van Ontdekking gewekt', 'ok', 2000);
+    } else if (lower === 'fertility') {
+      if (tribes.length > 0 && w?.giveResources) {
+        for (const t of tribes) {
+          w.giveResources(t.id, 80, 40, 0, 0);
+        }
+      } else {
+        p?.blessing?.();
+      }
+      const curBio = Number(p?.getVisualParams?.()?.biodiversity ?? p?.state?.biodiversity ?? 1);
+      if (curBio < 1.85) p?.setBiodiversity?.(clamp(curBio + 0.15, 0, 2));
+      if (w?.spawnOrganism) {
+        for (let i = 0; i < 8; i++) {
+          w.spawnOrganism(Fs.PLANT, Math.random() * 100 - 50, 0, clamp(10 + Math.random() * 80, 4, 96), INVALID_ID);
+        }
+        for (let i = 0; i < 2; i++) {
+          w.spawnOrganism(Fs.HERBIVORE, Math.random() * 100 - 50, 0, clamp(10 + Math.random() * 80, 4, 96), INVALID_ID);
+        }
+      }
+      effect = 'fertility';
+      entry = this.logChronicle('🌱', 'God Fluister: Vruchtbaarheid zegent het land', 'whisper');
+      this._toast('🌱 Fluistering van Vruchtbaarheid verzonden', 'ok', 2000);
+    } else {
+      const whisperText = raw.slice(0, 140);
+      if (/(vrede|rust|liefde|handel|verbond|peace|calm|love|trade|truce)/.test(lower)) {
+        p?.forcePeace?.();
+        this._rippleTribeReputation(tribes, 25);
+        effect = 'peace';
+      } else if (/(oorlog|strijd|wraak|bloed|aanval|war|fight|blood|raid|revenge)/.test(lower)) {
+        this._rippleTribeReputation(tribes, -25);
+        effect = 'war';
+      } else if (/(tech|kennis|licht|ster|ontdek|uitvind|discover|science|star|wisdom)/.test(lower)) {
+        if (tribes.length > 0 && w?.grantTechnology) {
+          const lead = tribes[0];
+          const cur = Number(w.getTechLevel?.(lead.id) ?? 0);
+          w.grantTechnology(lead.id, Math.min(23, cur + 1));
+        } else {
+          p?.grantTech?.();
+        }
+        effect = 'discovery';
+      } else if (/(groei|oogst|voed|leven|regen|zaai|bloem|food|life|rain|harvest|grow|seed)/.test(lower)) {
+        for (const t of tribes) w?.giveResources?.(t.id, 50, 20, 0, 0);
+        if (w?.spawnOrganism) {
+          for (let i = 0; i < 4; i++) {
+            w.spawnOrganism(Fs.PLANT, Math.random() * 100 - 50, 0, clamp(10 + Math.random() * 80, 4, 96), INVALID_ID);
+          }
+        }
+        effect = 'fertility';
+      } else {
+        const delta = hashText(whisperText) % 2 === 0 ? 12 : -12;
+        this._rippleTribeReputation(tribes, delta);
+        for (const t of tribes) w?.giveResources?.(t.id, 25, 0, 0, 0);
+        effect = 'rumor';
+      }
+      const short = whisperText.length > 42 ? `${whisperText.slice(0, 41)}…` : whisperText;
+      entry = this.logChronicle('💬', `Fluister: "${whisperText}"`, 'whisper');
+      this._toast(
+        tribes.length > 0
+          ? `💬 Fluister bereikt ${tribes.length} stammen: "${short}"`
+          : `💬 Fluister echo't als mythe: "${short}"`,
+        'info',
+        2200,
+      );
+    }
+
+    w?.invalidateTribesCache?.();
+    this._renderTelemetry();
+    this._renderDiagnostics();
+    this._renderTribes();
+    this._syncHud();
+    return entry ? { ...entry, effect } : null;
   }
 
   // ---------- World Save / Load Slots ----------
@@ -532,6 +1165,7 @@ export class EdenGenesisController {
       epoch: numIn(raw.epoch, 0, 1, 0),
       eraName: typeof raw.eraName === 'string' ? raw.eraName.slice(0, 32) : 'Stone',
       alive: numIn(raw.alive, 0, 999999, 0),
+      chronicle: this._sanitizeChronicle(raw.chronicle),
       timestamp: Number.isFinite(Number(raw.timestamp)) ? Number(raw.timestamp) : 0,
     };
   }
@@ -608,6 +1242,7 @@ export class EdenGenesisController {
       epoch: st.epoch,
       eraName: st.eraName,
       alive: st.alive,
+      chronicle: this.getChronicle(),
       timestamp: Date.now(),
     });
     if (!snapshot) return null;
@@ -662,7 +1297,11 @@ export class EdenGenesisController {
     if (Number.isFinite(snap.speed)) p.setSpeed?.(snap.speed);
     if (typeof snap.paused === 'boolean') p.setPaused?.(snap.paused);
 
+    this._chronicle = this._sanitizeChronicle(snap.chronicle);
+    this.logChronicle('📂', `Slot ${idx + 1} geladen: ${snap.name}`, 'slot');
+
     this._syncControlsFromPlanet();
+    this._renderDiagnostics();
     this._renderScenarios();
     this._renderTelemetry();
     this._renderTribes();
@@ -721,6 +1360,18 @@ export class EdenGenesisController {
           <!-- TAB 1: ARCHITECT -->
           <section class="genesis-tabpanel" role="tabpanel" data-gen-tabpanel="architect">
             <button type="button" class="genesis-fps-cta" id="gen-btn-dive-fps">✦ Duik in FPS</button>
+
+            <button type="button" class="genesis-habitability-pill is-good" id="gen-hab-pill" aria-label="Bekijk leefbaarheid diagnose in tab Beschaving">
+              <span class="gen-hab-left">
+                <span class="gen-hab-dot" aria-hidden="true"></span>
+                <span class="gen-hab-title">Leefbaarheid</span>
+              </span>
+              <span class="gen-hab-right">
+                <span class="gen-hab-score" id="gen-hab-pill-score">100%</span>
+                <span class="gen-hab-grade" id="gen-hab-pill-grade">Bloeiend</span>
+                <span class="gen-hab-stall-badge is-hidden" id="gen-hab-pill-stalls">0</span>
+              </span>
+            </button>
 
             <div class="genesis-section">
               <div class="genesis-section-title"><span>Wereldzaad &amp; Tijd</span><span id="gen-live-clock">11:00</span></div>
@@ -838,6 +1489,37 @@ export class EdenGenesisController {
               </div>
             </div>
 
+            <div class="genesis-section genesis-diag-card" id="gen-diag-card">
+              <div class="genesis-section-title">
+                <span>Leefbaarheid &amp; Diagnose</span>
+                <span class="genesis-diag-badge is-good" id="gen-diag-badge">100% · Bloeiend</span>
+              </div>
+              <div class="genesis-diag-meter" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" id="gen-diag-meter">
+                <span class="genesis-diag-meter-fill is-good" id="gen-diag-meter-fill" style="width:100%"></span>
+              </div>
+              <div class="genesis-diag-factors" id="gen-diag-factors"></div>
+              <div class="genesis-diag-stalls" id="gen-diag-stalls"></div>
+            </div>
+
+            <div class="genesis-section genesis-whisper-section">
+              <div class="genesis-section-title">
+                <span>God Whisper</span>
+                <span class="genesis-whisper-tag">MYTHE</span>
+              </div>
+              <div class="genesis-whisper-grid">
+                ${GOD_WHISPERS.map((wh) => `
+                  <button type="button" class="genesis-btn genesis-whisper-btn" data-gen-whisper="${wh.id}" title="${escapeHtml(wh.desc)}">
+                    <span aria-hidden="true">${wh.icon}</span>
+                    <span>${escapeHtml(wh.label)}</span>
+                  </button>
+                `).join('')}
+              </div>
+              <div class="genesis-whisper-row">
+                <input type="text" class="genesis-input genesis-whisper-input" id="gen-whisper-input" maxlength="140" placeholder="Fluister..." aria-label="Aangepaste God Whisper" />
+                <button type="button" class="genesis-btn is-active genesis-whisper-send" id="gen-whisper-send">Stuur</button>
+              </div>
+            </div>
+
             <div class="genesis-section">
               <div class="genesis-section-title"><span>Globale Acties</span></div>
               <div class="genesis-btn-grid-3">
@@ -854,6 +1536,16 @@ export class EdenGenesisController {
               <div class="genesis-section-title"><span>Actieve Stammen</span><button type="button" class="genesis-btn is-compact" id="gen-btn-refresh-tribes">↻</button></div>
               <div class="genesis-tribes-list" id="gen-tribes-list">
                 <div class="genesis-empty">Nog geen stammen actief.</div>
+              </div>
+            </div>
+
+            <div class="genesis-section">
+              <div class="genesis-section-title">
+                <span>Wereldkroniek</span>
+                <span class="genesis-chronicle-count" id="gen-chronicle-count">0/${CHRONICLE_MAX}</span>
+              </div>
+              <div class="genesis-chronicle-list" id="gen-chronicle-list">
+                <div class="genesis-empty">Nog geen gebeurtenissen vastgelegd.</div>
               </div>
             </div>
           </section>
@@ -913,6 +1605,19 @@ export class EdenGenesisController {
       weatherSel: root.querySelector('#gen-sel-weather'),
       volcanoChk: root.querySelector('#gen-chk-volcanoes'),
       powerHint: root.querySelector('#gen-power-hint'),
+      habPill: root.querySelector('#gen-hab-pill'),
+      habPillScore: root.querySelector('#gen-hab-pill-score'),
+      habPillGrade: root.querySelector('#gen-hab-pill-grade'),
+      habPillStalls: root.querySelector('#gen-hab-pill-stalls'),
+      diagBadge: root.querySelector('#gen-diag-badge'),
+      diagMeter: root.querySelector('#gen-diag-meter'),
+      diagMeterFill: root.querySelector('#gen-diag-meter-fill'),
+      diagFactors: root.querySelector('#gen-diag-factors'),
+      diagStalls: root.querySelector('#gen-diag-stalls'),
+      whisperInput: root.querySelector('#gen-whisper-input'),
+      whisperSend: root.querySelector('#gen-whisper-send'),
+      chronicleCount: root.querySelector('#gen-chronicle-count'),
+      chronicleList: root.querySelector('#gen-chronicle-list'),
       tribesList: root.querySelector('#gen-tribes-list'),
       scenariosList: root.querySelector('#gen-scenarios-list'),
       slotsList: root.querySelector('#gen-slots-list'),
@@ -1027,6 +1732,9 @@ export class EdenGenesisController {
         if (!Number.isFinite(val)) return;
         handler(val);
         this._updateSliderLabel(key, val);
+        if (key === 'water' || key === 'temp' || key === 'moist' || key === 'biodiversity') {
+          this._renderDiagnostics();
+        }
       }, { signal });
     };
 
@@ -1056,23 +1764,57 @@ export class EdenGenesisController {
     bindSlider('nightLights', (v) => this._planet?.setNightLights?.(v));
     bindSlider('biodiversity', (v) => this._planet?.setBiodiversity?.(v));
 
+    // Habitability pill in Architect jumps to Beschaving diagnostics
+    this._refs.habPill?.addEventListener('click', () => {
+      this.setTab('beschaving');
+      this._refs.diagBadge?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+    }, { signal });
+
     // Season & Weather selects
     this._refs.seasonSel?.addEventListener('change', () => {
       this._season = this._refs.seasonSel.value || 'auto';
       this._planet?.setSeason?.(this._season);
+      this._renderDiagnostics();
       this._syncHud();
     }, { signal });
 
     this._refs.weatherSel?.addEventListener('change', () => {
       this._weather = this._refs.weatherSel.value || 'clear';
       this._planet?.setWeather?.(this._weather);
+      this._renderDiagnostics();
       this._syncHud();
     }, { signal });
 
     // Volcanoes toggle
     this._refs.volcanoChk?.addEventListener('change', () => {
       this._planet?.setVolcanoes?.(!!this._refs.volcanoChk.checked);
+      this._renderDiagnostics();
       this._syncHud();
+    }, { signal });
+
+    // Diagnostics 1-click fix buttons
+    this._refs.diagStalls?.addEventListener('click', (e) => {
+      const btn = e.target.closest?.('[data-gen-fix-action]');
+      if (!btn) return;
+      this.applyDiagnosticFix(btn.dataset.genFixAction);
+    }, { signal });
+
+    // God Whisper preset buttons & custom input
+    root.querySelectorAll('[data-gen-whisper]').forEach((btn) => {
+      btn.addEventListener('click', () => this.sendGodWhisper(btn.dataset.genWhisper), { signal });
+    });
+    const sendCustomWhisper = () => {
+      const val = this._refs.whisperInput?.value?.trim?.() ?? '';
+      if (!val) return;
+      this.sendGodWhisper(val);
+      if (this._refs.whisperInput) this._refs.whisperInput.value = '';
+    };
+    this._refs.whisperSend?.addEventListener('click', sendCustomWhisper, { signal });
+    this._refs.whisperInput?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        sendCustomWhisper();
+      }
     }, { signal });
 
     // Global Civ actions
@@ -1081,6 +1823,7 @@ export class EdenGenesisController {
     });
     root.querySelector('#gen-btn-refresh-tribes')?.addEventListener('click', () => {
       this._renderTelemetry();
+      this._renderDiagnostics();
       this._renderTribes();
     }, { signal });
 
@@ -1128,9 +1871,11 @@ export class EdenGenesisController {
       if (!document.hidden && this._open && !this._inFpsDive) {
         if (this._tab === 'beschaving') {
           this._renderTelemetry();
+          this._renderDiagnostics();
           this._renderTribes();
         } else if (this._tab === 'architect') {
           this._syncLiveReadouts();
+          this._renderDiagnostics();
         }
       }
     }, { signal });
@@ -1248,6 +1993,81 @@ export class EdenGenesisController {
     }
   }
 
+  _renderDiagnostics() {
+    const diag = this.computeDiagnostics();
+    const refs = this._refs;
+    const toneClass = `is-${diag.tone}`;
+
+    if (refs.habPill) {
+      refs.habPill.classList.remove('is-good', 'is-warn', 'is-crit');
+      refs.habPill.classList.add(toneClass);
+    }
+    if (refs.habPillScore) refs.habPillScore.textContent = `${diag.score}%`;
+    if (refs.habPillGrade) refs.habPillGrade.textContent = diag.grade;
+    if (refs.habPillStalls) {
+      const n = diag.stalls.length;
+      refs.habPillStalls.textContent = n === 1 ? '1 punt' : `${n} punten`;
+      refs.habPillStalls.classList.toggle('is-hidden', n === 0);
+    }
+
+    if (refs.diagBadge) {
+      refs.diagBadge.textContent = `${diag.score}% · ${diag.grade}`;
+      refs.diagBadge.classList.remove('is-good', 'is-warn', 'is-crit');
+      refs.diagBadge.classList.add(toneClass);
+    }
+    if (refs.diagMeter) {
+      refs.diagMeter.setAttribute('aria-valuenow', String(diag.score));
+    }
+    if (refs.diagMeterFill) {
+      refs.diagMeterFill.style.width = `${diag.score}%`;
+      refs.diagMeterFill.classList.remove('is-good', 'is-warn', 'is-crit');
+      refs.diagMeterFill.classList.add(toneClass);
+    }
+    if (refs.diagFactors) {
+      refs.diagFactors.innerHTML = diag.factors.map((f) => `
+        <div class="genesis-diag-factor is-${escapeHtml(f.tone)}" title="${escapeHtml(f.label)}: ${f.score}%">
+          <span class="gdf-label">${escapeHtml(f.label)}</span>
+          <span class="gdf-val">${escapeHtml(f.value)}</span>
+        </div>
+      `).join('');
+    }
+    if (refs.diagStalls) {
+      if (diag.stalls.length === 0) {
+        refs.diagStalls.innerHTML = '<div class="genesis-diag-ok">✦ Geen knelpunten — ecosystemen en beschaving groeien gezond.</div>';
+      } else {
+        refs.diagStalls.innerHTML = diag.stalls.map((st) => `
+          <div class="genesis-stall-row is-${escapeHtml(st.severity)}">
+            <div class="genesis-stall-copy">
+              <div class="genesis-stall-title"><span class="genesis-stall-dot" aria-hidden="true"></span><span>${escapeHtml(st.title)}</span></div>
+              <div class="genesis-stall-reason">${escapeHtml(st.reason)}</div>
+            </div>
+            <button type="button" class="genesis-btn is-compact genesis-fix-btn" data-gen-fix-action="${escapeHtml(st.fixAction)}">${escapeHtml(st.fixLabel)}</button>
+          </div>
+        `).join('');
+      }
+    }
+    return diag;
+  }
+
+  _renderChronicle() {
+    if (this._refs.chronicleCount) {
+      this._refs.chronicleCount.textContent = `${this._chronicle.length}/${CHRONICLE_MAX}`;
+    }
+    const host = this._refs.chronicleList;
+    if (!host) return;
+    if (!this._chronicle.length) {
+      host.innerHTML = '<div class="genesis-empty">Nog geen gebeurtenissen vastgelegd.</div>';
+      return;
+    }
+    host.innerHTML = this._chronicle.map((e) => `
+      <div class="genesis-chronicle-item is-${escapeHtml(e.kind)}">
+        <span class="gc-icon" aria-hidden="true">${escapeHtml(e.icon)}</span>
+        <span class="gc-text">${escapeHtml(e.text)}</span>
+        <span class="gc-time">${escapeHtml(formatChronicleTime(e.ts))}</span>
+      </div>
+    `).join('');
+  }
+
   _renderTelemetry() {
     const s = this._planet?.state;
     const refs = this._refs.stats;
@@ -1335,6 +2155,8 @@ export class EdenGenesisController {
           </div>
         `;
       }
+      const chronCount = Array.isArray(snap.chronicle) ? snap.chronicle.length : 0;
+      const chronSuffix = chronCount > 0 ? ` · ${chronCount} kroniek` : '';
       return `
         <div class="genesis-slot-card is-filled">
           <div class="genesis-slot-meta">
@@ -1342,7 +2164,7 @@ export class EdenGenesisController {
             <span class="genesis-slot-sub">${escapeHtml(formatTimestamp(snap.timestamp))}</span>
           </div>
           <div class="genesis-slot-sub">
-            Seed ${snap.seed} · ${snap.tribeCount ?? 0} stammen · ${escapeHtml(snap.eraName ?? 'Stone')} · ${Math.round((snap.epoch ?? 0) * 100)}%
+            Seed ${snap.seed} · ${snap.tribeCount ?? 0} stammen · ${escapeHtml(snap.eraName ?? 'Stone')} · ${Math.round((snap.epoch ?? 0) * 100)}%${chronSuffix}
           </div>
           <div class="genesis-slot-actions">
             <button type="button" class="genesis-btn is-compact is-active" data-gen-slot-action="load" data-slot-idx="${idx}">Laad</button>
@@ -1364,14 +2186,17 @@ export class EdenGenesisController {
     switch (action) {
       case 'new-tribe':
         p.createTribe?.(6);
+        this.logChronicle('🏕', 'Nieuwe stam gesticht (6 kolonisten)', 'civ');
         this._toast('🏕 Nieuwe stam gesticht (6 kolonisten)', 'ok', 1800);
         break;
       case 'peace':
         p.forcePeace?.();
+        this.logChronicle('☮', 'Vrede afgekondigd tussen alle stammen', 'civ');
         this._toast('☮ Vrede afgekondigd tussen alle stammen', 'ok', 1800);
         break;
       case 'war':
         p.declareWar?.();
+        this.logChronicle('⚔', 'Oorlog verklaard tussen stammen', 'civ');
         this._toast('⚔ Oorlog verklaard!', 'warn', 1800);
         break;
       case 'tech': {
@@ -1384,15 +2209,18 @@ export class EdenGenesisController {
         } else {
           p.grantTech?.();
         }
+        this.logChronicle('⚡', 'Tech-sprong toegekend aan beschaving', 'civ');
         this._toast('⚡ Tech-sprong toegekend aan beschaving', 'ok', 1800);
         break;
       }
       case 'plague':
         p.startOutbreak?.(3);
+        this.logChronicle('☣', 'Plaag uitgebroken onder de bevolking', 'civ');
         this._toast('☣ Plaag uitgebroken', 'warn', 1800);
         break;
       case 'bless':
         p.blessing?.();
+        this.logChronicle('✧', 'Alle stammen gezegend (+grondstoffen & flora)', 'civ');
         this._toast('✧ Alle stammen gezegend (+grondstoffen & flora)', 'ok', 2000);
         break;
       default:
@@ -1401,6 +2229,7 @@ export class EdenGenesisController {
 
     w?.invalidateTribesCache?.();
     this._renderTelemetry();
+    this._renderDiagnostics();
     this._renderTribes();
     this._syncHud();
   }
@@ -1646,6 +2475,7 @@ export class EdenGenesisController {
       case 'tribe': {
         if (!w?.createTribe || !w?.spawnOrganism) {
           p.createTribe?.(6);
+          this.logChronicle('🏕', 'God-Power: Nieuwe stam gesticht', 'power');
           break;
         }
         const tid = w.createTribe();
@@ -1660,6 +2490,7 @@ export class EdenGenesisController {
         }
         w.giveResources?.(tid, 80, 60, 30, 15);
         w.invalidateTribesCache?.();
+        this.logChronicle('🏕', `God-Power: Stam #${tid + 1} gesticht (6 leden)`, 'power');
         this._renderTelemetry();
         this._renderTribes();
         this._toast(`🏕 Stam #${tid + 1} gesticht (6 leden)`, 'ok', 1900);
@@ -1670,6 +2501,7 @@ export class EdenGenesisController {
         if (!w?.spawnOrganism) {
           p.spawn?.('plant', 12);
           p.spawn?.('herbivore', 4);
+          this.logChronicle('🌿', 'God-Power: Flora en herbivoren gezaaid', 'power');
           break;
         }
         for (let i = 0; i < 12; i++) {
@@ -1682,6 +2514,7 @@ export class EdenGenesisController {
           const oz = clamp(hit.flatZ + (Math.random() - 0.5) * 6, 3, 97);
           w.spawnOrganism(Fs.HERBIVORE, ox, 0, oz, INVALID_ID);
         }
+        this.logChronicle('🌿', 'God-Power: 12 planten + 4 herbivoren gezaaid', 'power');
         this._renderTelemetry();
         this._toast('🌿 12 planten + 4 herbivoren gezaaid', 'ok', 1700);
         break;
@@ -1692,6 +2525,7 @@ export class EdenGenesisController {
         if (this._refs.weatherSel) this._refs.weatherSel.value = 'storm';
         p.setWeather?.('storm');
         p.triggerLightning?.(1);
+        this.logChronicle('⛈', 'God-Power: Stormfront geactiveerd', 'power');
         this._toast('⛈ Stormfront geactiveerd', 'info', 1800);
         break;
 
@@ -1701,6 +2535,7 @@ export class EdenGenesisController {
         r.visualEffects?.triggerLightningFlash?.();
         r.visualEffects?.triggerScreenShake?.(0.55, 0.3);
         p.triggerLightning?.(1);
+        this.logChronicle('⚡', 'God-Power: Blikseminslag op oppervlak', 'power');
         this._toast('⚡ Blikseminslag!', 'warn', 1300);
         break;
 
@@ -1718,6 +2553,7 @@ export class EdenGenesisController {
         } else {
           p.triggerMeteor?.();
         }
+        this.logChronicle('☄', 'God-Power: Meteoor ingeslagen', 'power');
         this._toast('☄ Meteoor ingeslagen!', 'warn', 1700);
         break;
       }
@@ -1728,6 +2564,7 @@ export class EdenGenesisController {
         p.triggerEruption?.(1.15);
         r.startFire?.(null, 'terrain', hit.localPt.clone());
         r.visualEffects?.triggerScreenShake?.(0.7, 0.4);
+        this.logChronicle('🌋', 'God-Power: Vulkaanuitbarsting ontketend', 'power');
         this._toast('🌋 Vulkaanuitbarsting!', 'warn', 1800);
         break;
 
@@ -1737,6 +2574,7 @@ export class EdenGenesisController {
         } else {
           p.startFire?.(1);
         }
+        this.logChronicle('🔥', 'God-Power: Bosbrand ontstoken', 'power');
         this._toast('🔥 Bosbrand ontstoken', 'warn', 1500);
         break;
 
@@ -1749,6 +2587,7 @@ export class EdenGenesisController {
             w.spawnOrganism(Fs.PLANT, ox, 0, oz, INVALID_ID);
           }
         }
+        this.logChronicle('✧', 'God-Power: Wereld gezegend (+flora & overvloed)', 'power');
         this._renderTelemetry();
         this._renderTribes();
         this._toast('✧ Wereld gezegend — overvloed & groei!', 'ok', 1900);
@@ -1773,6 +2612,7 @@ export class EdenGenesisController {
           r.visualEffects?.triggerLightningFlash?.();
           this._toast('☢ Orbitale Nuke inslag!', 'warn', 2100);
         }
+        this.logChronicle('☢', 'Apocalypse: Orbital Nuke inslag', 'apocalypse');
         this._renderTelemetry();
         break;
       }
@@ -1790,6 +2630,7 @@ export class EdenGenesisController {
           this._toast('🌋 Lavaspleet geopend!', 'warn', 1900);
         }
         if (this._refs.volcanoChk) this._refs.volcanoChk.checked = true;
+        this.logChronicle('🌋', 'Apocalypse: Lava Fissure geopend', 'apocalypse');
         break;
       }
 
@@ -1797,6 +2638,7 @@ export class EdenGenesisController {
         break;
     }
 
+    this._renderDiagnostics();
     this._syncHud();
   }
 
@@ -1817,6 +2659,7 @@ export class EdenGenesisController {
           r?.visualEffects?.triggerScreenShake?.(1.1, 0.55);
           this._toast('☄ Meteorenregen ontketend!', 'warn', 2200);
         }
+        this.logChronicle('☄', 'Apocalypse: Meteor Swarm (7 inslagen)', 'apocalypse');
         break;
 
       case 'bio-extinction':
@@ -1828,6 +2671,7 @@ export class EdenGenesisController {
           r?.visualEffects?.triggerScreenShake?.(1.0, 0.5);
           this._toast('☣ Bio-Extinctie golf geactiveerd!', 'warn', 2200);
         }
+        this.logChronicle('☣', 'Apocalypse: Bio-Extinction golf', 'apocalypse');
         break;
 
       case 'crack-core':
@@ -1842,6 +2686,7 @@ export class EdenGenesisController {
           this._toast('💥 Planeetkern gescheurd!', 'warn', 2400);
         }
         if (this._refs.volcanoChk) this._refs.volcanoChk.checked = true;
+        this.logChronicle('💥', 'Apocalypse: Crack Planet Core', 'apocalypse');
         break;
 
       case 'restore-world':
@@ -1854,19 +2699,10 @@ export class EdenGenesisController {
             for (const c of craters) c?.set?.(0, 1, 0, 0);
             r.craterCursor = 0;
           }
-          if (r?.fires?.entries) {
-            for (const [, f] of r.fires) {
-              f?.mesh?.parent?.remove?.(f.mesh);
-              f?.mesh?.traverse?.((ch) => {
-                ch.geometry?.dispose?.();
-                if (Array.isArray(ch.material)) ch.material.forEach((m) => m?.dispose?.());
-                else ch.material?.dispose?.();
-              });
-            }
-            r.fires.clear?.();
-          }
+          this._clearRendererFires(r);
           this._toast('↺ Wereld hersteld!', 'ok', 2000);
         }
+        this.logChronicle('↺', 'Restore World uitgevoerd', 'apocalypse');
         this._syncControlsFromPlanet();
         break;
 
@@ -1875,6 +2711,7 @@ export class EdenGenesisController {
     }
 
     this._renderTelemetry();
+    this._renderDiagnostics();
     this._renderTribes();
     this._syncHud();
   }

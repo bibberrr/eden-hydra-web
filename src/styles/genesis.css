@@ -970,7 +970,12 @@ body.eden-genesis-mode:not(.fps-explorer-mode) #fps-hotbar {
   .genesis-select,
   .genesis-fps-cta,
   .genesis-power-chip,
-  .genesis-return-pill {
+  .genesis-return-pill,
+  .genesis-habitability-pill,
+  .genesis-whisper-btn,
+  .genesis-whisper-input,
+  .genesis-whisper-send,
+  .genesis-fix-btn {
     min-height: 44px;
   }
 
@@ -1170,4 +1175,453 @@ body.eden-genesis-mode:not(.fps-explorer-mode) #fps-hotbar {
   border-color: var(--gen-accent);
   background: rgba(56, 217, 192, 0.24);
 }
+
+/* Habitability Pill (Architect Tab) */
+.genesis-habitability-pill {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(56, 217, 192, 0.34);
+  background: rgba(8, 16, 24, 0.72);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  color: var(--gen-text);
+  cursor: pointer;
+  transition: border-color 150ms ease, background 150ms ease, transform 120ms ease;
+}
+
+.genesis-habitability-pill:hover {
+  transform: translateY(-1px);
+  background: rgba(56, 217, 192, 0.12);
+}
+
+.genesis-habitability-pill:focus-visible,
+.genesis-whisper-btn:focus-visible,
+.genesis-whisper-send:focus-visible,
+.genesis-fix-btn:focus-visible {
+  outline: 2px solid var(--gen-accent);
+  outline-offset: 2px;
+}
+
+.genesis-habitability-pill.is-warn {
+  border-color: rgba(242, 169, 59, 0.48);
+  background: rgba(34, 24, 10, 0.68);
+}
+
+.genesis-habitability-pill.is-crit {
+  border-color: rgba(248, 113, 113, 0.56);
+  background: rgba(40, 12, 14, 0.72);
+}
+
+.gen-hab-left,
+.gen-hab-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.gen-hab-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--gen-accent);
+  box-shadow: 0 0 8px var(--gen-accent);
+  flex-shrink: 0;
+}
+
+.genesis-habitability-pill.is-warn .gen-hab-dot {
+  background: var(--gen-amber);
+  box-shadow: 0 0 8px var(--gen-amber);
+}
+
+.genesis-habitability-pill.is-crit .gen-hab-dot {
+  background: var(--gen-danger);
+  box-shadow: 0 0 8px var(--gen-danger);
+}
+
+.gen-hab-title {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--gen-muted);
+}
+
+.gen-hab-score {
+  font: 700 12px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--gen-accent);
+}
+
+.genesis-habitability-pill.is-warn .gen-hab-score {
+  color: var(--gen-amber);
+}
+
+.genesis-habitability-pill.is-crit .gen-hab-score {
+  color: var(--gen-danger);
+}
+
+.gen-hab-grade {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--gen-text);
+}
+
+.gen-hab-stall-badge {
+  padding: 2px 6px;
+  border-radius: 999px;
+  border: 1px solid rgba(242, 169, 59, 0.45);
+  background: rgba(242, 169, 59, 0.16);
+  color: #fde68a;
+  font: 700 9.5px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  white-space: nowrap;
+}
+
+.genesis-habitability-pill.is-crit .gen-hab-stall-badge {
+  border-color: rgba(248, 113, 113, 0.5);
+  background: rgba(248, 113, 113, 0.2);
+  color: #fecaca;
+}
+
+.gen-hab-stall-badge.is-hidden {
+  display: none;
+}
+
+/* Diagnostics Card (Beschaving Tab) */
+.genesis-diag-badge {
+  padding: 2px 7px;
+  border-radius: 999px;
+  font: 700 10px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
+  border: 1px solid rgba(56, 217, 192, 0.4);
+  background: rgba(56, 217, 192, 0.14);
+  color: var(--gen-accent);
+  text-transform: none;
+  letter-spacing: 0.02em;
+}
+
+.genesis-diag-badge.is-warn {
+  border-color: rgba(242, 169, 59, 0.48);
+  background: rgba(242, 169, 59, 0.16);
+  color: var(--gen-amber);
+}
+
+.genesis-diag-badge.is-crit {
+  border-color: rgba(248, 113, 113, 0.54);
+  background: rgba(248, 113, 113, 0.18);
+  color: var(--gen-danger);
+}
+
+.genesis-diag-meter {
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(148, 184, 214, 0.16);
+  overflow: hidden;
+}
+
+.genesis-diag-meter-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #14b8a6, var(--gen-accent));
+  transition: width 260ms ease, background 200ms ease;
+}
+
+.genesis-diag-meter-fill.is-warn {
+  background: linear-gradient(90deg, #d97706, var(--gen-amber));
+}
+
+.genesis-diag-meter-fill.is-crit {
+  background: linear-gradient(90deg, #dc2626, var(--gen-danger));
+}
+
+.genesis-diag-factors {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+}
+
+.genesis-diag-factor {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 5px 7px;
+  border-radius: 7px;
+  border: 1px solid var(--gen-border);
+  background: rgba(4, 7, 12, 0.52);
+  font-size: 9.5px;
+  min-width: 0;
+}
+
+.genesis-diag-factor.is-good {
+  border-color: rgba(56, 217, 192, 0.28);
+}
+
+.genesis-diag-factor.is-warn {
+  border-color: rgba(242, 169, 59, 0.42);
+}
+
+.genesis-diag-factor.is-crit {
+  border-color: rgba(248, 113, 113, 0.5);
+}
+
+.gdf-label {
+  color: var(--gen-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.gdf-val {
+  font: 700 10px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--gen-accent);
+  white-space: nowrap;
+}
+
+.genesis-diag-factor.is-warn .gdf-val {
+  color: var(--gen-amber);
+}
+
+.genesis-diag-factor.is-crit .gdf-val {
+  color: var(--gen-danger);
+}
+
+.genesis-diag-stalls {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.genesis-diag-ok {
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(56, 217, 192, 0.3);
+  background: rgba(56, 217, 192, 0.08);
+  color: #ccfbf1;
+  font-size: 10.5px;
+  line-height: 1.3;
+}
+
+.genesis-stall-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  border: 1px solid rgba(242, 169, 59, 0.34);
+  background: rgba(28, 20, 10, 0.56);
+}
+
+.genesis-stall-row.is-crit {
+  border-color: rgba(248, 113, 113, 0.46);
+  background: rgba(34, 12, 14, 0.62);
+}
+
+.genesis-stall-row.is-info {
+  border-color: rgba(56, 217, 192, 0.3);
+  background: rgba(8, 20, 26, 0.56);
+}
+
+.genesis-stall-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.genesis-stall-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--gen-text);
+}
+
+.genesis-stall-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--gen-amber);
+  flex-shrink: 0;
+}
+
+.genesis-stall-row.is-crit .genesis-stall-dot {
+  background: var(--gen-danger);
+  box-shadow: 0 0 6px var(--gen-danger);
+}
+
+.genesis-stall-row.is-info .genesis-stall-dot {
+  background: var(--gen-accent);
+}
+
+.genesis-stall-reason {
+  font-size: 10px;
+  line-height: 1.25;
+  color: var(--gen-muted);
+}
+
+.genesis-fix-btn {
+  flex-shrink: 0;
+  border-color: rgba(56, 217, 192, 0.45);
+  background: rgba(56, 217, 192, 0.14);
+  color: #d6fff7;
+}
+
+.genesis-fix-btn:hover {
+  border-color: var(--gen-accent);
+  background: rgba(56, 217, 192, 0.26);
+  color: #ffffff;
+}
+
+/* God Whisper Strip */
+.genesis-whisper-section {
+  border-color: rgba(56, 217, 192, 0.26);
+  background: linear-gradient(180deg, rgba(56, 217, 192, 0.06), rgba(4, 9, 15, 0.45));
+}
+
+.genesis-whisper-tag {
+  padding: 2px 6px;
+  border-radius: 999px;
+  border: 1px solid rgba(56, 217, 192, 0.36);
+  background: rgba(56, 217, 192, 0.12);
+  color: var(--gen-accent);
+  font: 700 8.5px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  letter-spacing: 0.1em;
+}
+
+.genesis-whisper-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+}
+
+.genesis-whisper-btn {
+  width: 100%;
+  justify-content: center;
+  gap: 6px;
+}
+
+.genesis-whisper-btn[data-gen-whisper="war"] {
+  border-color: rgba(248, 113, 113, 0.36);
+  color: #fecaca;
+}
+
+.genesis-whisper-btn[data-gen-whisper="war"]:hover {
+  border-color: var(--gen-danger);
+  background: rgba(248, 113, 113, 0.16);
+}
+
+.genesis-whisper-btn[data-gen-whisper="discovery"] {
+  border-color: rgba(242, 169, 59, 0.38);
+  color: #fde68a;
+}
+
+.genesis-whisper-btn[data-gen-whisper="discovery"]:hover {
+  border-color: var(--gen-amber);
+  background: rgba(242, 169, 59, 0.16);
+}
+
+.genesis-whisper-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.genesis-whisper-input {
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-weight: 500;
+}
+
+.genesis-whisper-send {
+  flex-shrink: 0;
+  padding: 0 12px;
+}
+
+/* World Chronicle Feed */
+.genesis-chronicle-count {
+  font: 700 9.5px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--gen-accent);
+}
+
+.genesis-chronicle-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 196px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 184, 214, 0.28) transparent;
+}
+
+.genesis-chronicle-item {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--gen-border);
+  border-left: 3px solid rgba(148, 184, 214, 0.4);
+  background: rgba(4, 7, 12, 0.56);
+  font-size: 10.5px;
+  line-height: 1.3;
+}
+
+.genesis-chronicle-item.is-whisper {
+  border-left-color: var(--gen-accent);
+}
+
+.genesis-chronicle-item.is-power {
+  border-left-color: var(--gen-amber);
+}
+
+.genesis-chronicle-item.is-apocalypse {
+  border-left-color: var(--gen-danger);
+  background: rgba(30, 10, 12, 0.52);
+}
+
+.genesis-chronicle-item.is-scenario {
+  border-left-color: #38bdf8;
+}
+
+.genesis-chronicle-item.is-fix {
+  border-left-color: #4ade80;
+}
+
+.gc-icon {
+  font-size: 12px;
+  line-height: 1.2;
+  text-align: center;
+}
+
+.gc-text {
+  color: var(--gen-text);
+  overflow-wrap: anywhere;
+}
+
+.gc-time {
+  font: 600 9px/1.35 ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--gen-muted);
+  white-space: nowrap;
+}
+
+@media (max-width: 420px) {
+  .genesis-stall-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .genesis-fix-btn {
+    width: 100%;
+  }
+}
+
 

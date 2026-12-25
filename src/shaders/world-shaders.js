@@ -302,7 +302,21 @@ export function createSurfaceInstancedMaterial(baseOpts = {}, uniforms = {}) {
         .mul(0.048)
         .mul(aCanopy)
         .mul(windAmp);
-      positionLocal.x.addAssign(swayX);
+      const flutterScale = float(1.0)
+        .sub(clamp(uFastPath, float(0.0), float(1.0)))
+        .mul(aCanopy.mul(aCanopy))
+        .mul(windAmp);
+      const flutterPhase = uTime
+        .mul(float(4.2).add(uWind.mul(1.8)))
+        .add(aPhase.mul(2.3))
+        .add(positionLocal.x.mul(7.5))
+        .add(positionLocal.z.mul(6.8));
+      const flutterY = sin(flutterPhase).mul(0.016).mul(flutterScale);
+      const flutterX = cos(flutterPhase.mul(1.17).add(positionLocal.y.mul(5.2)))
+        .mul(0.014)
+        .mul(flutterScale);
+      positionLocal.x.addAssign(swayX.add(flutterX));
+      positionLocal.y.addAssign(flutterY);
       positionLocal.z.addAssign(swayZ);
     }
 
@@ -403,16 +417,20 @@ export function createSurfaceInstancedMaterial(baseOpts = {}, uniforms = {}) {
       .toVar();
     const eView = normalize(cameraPosition.sub(vEcoWorldPos)).toVar();
 
-    // Subsurface sunlight translucency through leafy canopies
-    If(uFastPath.lessThan(0.5).and(vEcoCanopy.greaterThan(0.32)).and(dayMask.greaterThan(0.01)), () => {
-      const backLit = pow(clamp(dot(eView, sDir.negate()), float(0.0001), float(1.0)), float(2.8));
-      const topRim = smoothstep(float(0.45), float(1.15), vEcoLocalY);
+    // Subsurface sunlight translucency through leafy canopies (wrapped backlight + forward scatter)
+    If(uFastPath.lessThan(0.5).and(vEcoCanopy.greaterThan(0.28)).and(dayMask.greaterThan(0.01)), () => {
+      const backDot = dot(eView, sDir.negate());
+      const backLit = pow(clamp(backDot, float(0.0001), float(1.0)), float(2.6));
+      const wrapBackRaw = clamp(backDot.mul(0.52).add(0.48), float(0.0), float(1.0));
+      const wrapBack = wrapBackRaw.mul(wrapBackRaw);
+      const topRim = smoothstep(float(0.42), float(1.18), vEcoLocalY);
+      const canopyWeight = vEcoCanopy.mul(float(0.45).add(vEcoCanopy.mul(0.55)));
       outEmissive.addAssign(
         diffuseColor.rgb
-          .mul(vec3(1.24, 1.16, 0.62))
-          .mul(backLit.mul(0.56).add(topRim.mul(0.14)))
+          .mul(vec3(1.26, 1.18, 0.58))
+          .mul(backLit.mul(0.48).add(wrapBack.mul(0.22)).add(topRim.mul(0.14)))
           .mul(dayMask)
-          .mul(vEcoCanopy),
+          .mul(canopyWeight),
       );
     });
 
@@ -1190,6 +1208,28 @@ export function createVoxelSurfaceMaterial(translucent = false, hydraTex = null)
     const edge = smoothstep(float(0.0), float(0.08), minEdge);
     const base = vColor.mul(float(0.86).add(edge.mul(0.14))).toVar();
 
+    // Subtle crater-rim moisture darkening & slumped-sand shading accents (pure TSL)
+    const rimField = sin(vWorldPos.x.mul(0.55).add(vWorldPos.z.mul(0.48)))
+      .mul(cos(vWorldPos.z.mul(0.37).sub(vWorldPos.x.mul(0.41))))
+      .mul(0.5)
+      .add(0.5)
+      .toVar();
+    const slope = clamp(float(1.0).sub(abs(N.y)), float(0.0), float(1.0)).toVar();
+    const seamMoist = float(1.0).sub(smoothstep(float(0.0), float(0.24), minEdge));
+    const moistureMask = seamMoist
+      .mul(smoothstep(float(0.32), float(0.82), rimField))
+      .mul(float(1.0).sub(clamp(vEmit.mul(2.0), float(0.0), float(1.0))))
+      .mul(float(1.0).sub(vHydra))
+      .mul(select(uTrans.greaterThan(0.5), float(0.0), float(0.16)));
+    base.mulAssign(float(1.0).sub(moistureMask));
+
+    const sandSlumpMask = slope
+      .mul(smoothstep(float(0.45), float(0.92), rimField))
+      .mul(float(1.0).sub(clamp(vEmit.mul(2.0), float(0.0), float(1.0))))
+      .mul(float(1.0).sub(vHydra))
+      .mul(select(uTrans.greaterThan(0.5), float(0.0), float(0.12)));
+    base.assign(mix(base, base.mul(vec3(1.08, 0.99, 0.84)), sandSlumpMask));
+
     // Live Hydra o0 texture projection on Hydra Shader Blocks (ID 13)
     If(vHydra.greaterThan(0.5).and(uHasHydra.greaterThan(0.5)), () => {
       const huv = fract(vUv.mul(0.25).add(vec2(uTime.mul(0.04), float(0.0))));
@@ -1421,6 +1461,24 @@ export function createVoxelDdaMaterial(uniforms = {}, tex3d = null, dummyHydraTe
 
     const props = matProps(hitMat).toVar();
     const base = props.rgb.toVar();
+
+    // Subtle crater-rim moisture darkening in concave AO creases + slumped-sand slope tint
+    const isGranular = hitMat.equal(1).or(hitMat.equal(2)).or(hitMat.equal(3));
+    If(isGranular, () => {
+      const mpF = vec3(mapPos);
+      const rimWave = sin(mpF.x.mul(0.45).add(mpF.z.mul(0.38)))
+        .mul(cos(mpF.z.mul(0.29).sub(mpF.x.mul(0.34))))
+        .mul(0.5)
+        .add(0.5);
+      const moist = float(1.0)
+        .sub(smoothstep(float(0.45), float(0.95), ao))
+        .mul(float(0.14).add(rimWave.mul(0.1)));
+      base.mulAssign(float(1.0).sub(moist));
+
+      const sideSlope = float(1.0).sub(abs(N.y));
+      const slump = sideSlope.mul(smoothstep(float(0.4), float(0.92), rimWave)).mul(0.12);
+      base.assign(mix(base, base.mul(vec3(1.08, 0.98, 0.82)), slump));
+    });
 
     If(hitMat.equal(13).and(uHasHydra.greaterThan(0.5)), () => {
       const huv = fract(

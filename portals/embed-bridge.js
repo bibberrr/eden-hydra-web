@@ -1742,6 +1742,25 @@ const l = {
   getVoxelState() {
     return t?.getVoxelState ? t.getVoxelState() : null;
   },
+  exportBlueprintCode() {
+    return t?.voxelPortals?.exportBlueprintCode?.() ?? null;
+  },
+  importBlueprintCode(code) {
+    return t?.voxelPortals?.importBlueprintCode
+      ? t.voxelPortals.importBlueprintCode(code)
+      : { ok: !1, error: "not-ready" };
+  },
+  setKitGhostEnabled(on) {
+    return t?.voxelPortals?.setKitGhostEnabled
+      ? t.voxelPortals.setKitGhostEnabled(on)
+      : !1;
+  },
+  getPhase1DebugInfo() {
+    return {
+      voxel: t?.voxelPortals?.getPhase1DebugInfo?.() ?? null,
+      destruction: _destroy?.getDebugInfo?.() ?? null,
+    };
+  },
   setArsenalMode(bool) {
     const on = !!bool;
     if (!on) stopArsenalHold();

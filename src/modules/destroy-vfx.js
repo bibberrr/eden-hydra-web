@@ -14,6 +14,7 @@ import { DecalGeometry } from 'three/addons/geometries/DecalGeometry.js';
 const PERF_CAPS = Object.freeze({
   'ultra-low': Object.freeze({
     gibs: 90,
+    trails: 28,
     fragments: 24,
     decals: 16,
     explosions: 6,
@@ -26,6 +27,7 @@ const PERF_CAPS = Object.freeze({
   }),
   'low-spec': Object.freeze({
     gibs: 150,
+    trails: 48,
     fragments: 36,
     decals: 28,
     explosions: 8,
@@ -38,6 +40,7 @@ const PERF_CAPS = Object.freeze({
   }),
   balanced: Object.freeze({
     gibs: 260,
+    trails: 88,
     fragments: 56,
     decals: 48,
     explosions: 12,
@@ -50,6 +53,7 @@ const PERF_CAPS = Object.freeze({
   }),
   high: Object.freeze({
     gibs: 380,
+    trails: 132,
     fragments: 84,
     decals: 76,
     explosions: 16,
@@ -62,6 +66,7 @@ const PERF_CAPS = Object.freeze({
   }),
   ultra: Object.freeze({
     gibs: 520,
+    trails: 184,
     fragments: 112,
     decals: 110,
     explosions: 22,
@@ -74,6 +79,7 @@ const PERF_CAPS = Object.freeze({
   }),
   'quest-3': Object.freeze({
     gibs: 180,
+    trails: 60,
     fragments: 42,
     decals: 34,
     explosions: 10,
@@ -94,6 +100,7 @@ const _tmpV1 = new THREE.Vector3();
 const _tmpV2 = new THREE.Vector3();
 const _tmpV3 = new THREE.Vector3();
 const _tmpV4 = new THREE.Vector3();
+const _tmpTrailDir = new THREE.Vector3();
 const _tmpUp = new THREE.Vector3();
 const _tmpDir = new THREE.Vector3();
 const _tmpWPos = new THREE.Vector3();
@@ -120,6 +127,13 @@ const _tmpSize = new THREE.Vector3();
 const _tmpCenter = new THREE.Vector3();
 const _tmpInvMat = new THREE.Matrix4();
 const _tmpHideMat = new THREE.Matrix4().makeScale(0, 0, 0);
+
+const TRAIL_PALETTES = Object.freeze({
+  brutalFlesh: [0xd91426, 0xff2638, 0xff8a1f, 0xffb347],
+  brutalDebris: [0xff8a1f, 0xffb347, 0xff5a1a, 0xd93814],
+  stylized: [0x38e8ff, 0x5ff7ff, 0xffd166, 0xffb703],
+  off: [0xff7b29, 0xffb347, 0xd95f18],
+});
 
 const GIB_PALETTES = Object.freeze({
   flesh: [0x8f0d18, 0xb51220, 0x620810, 0xc72d39],
@@ -261,8 +275,15 @@ export class DestroyVfxSystem {
     this._getGravityDir = typeof getGravityDir === 'function' ? getGravityDir : () => DEFAULT_DOWN;
     this._getPerfTier = typeof getPerfTier === 'function' ? getPerfTier : () => 'balanced';
 
+    this._disposed = false;
     this._goreMode = 'brutal';
     this._caps = { ...PERF_CAPS.balanced };
+
+    // Debris slow-mo / hitstop factor (affects gibs & fragments only, never camera/UI)
+    this._debrisTimeScale = 1.0;
+    this._debrisSlowMoStart = 1.0;
+    this._debrisSlowMoTimer = 0;
+    this._debrisSlowMoDuration = 0.35;
 
     this.root = new THREE.Group();
     this.root.name = 'destroy-vfx-root';
@@ -288,6 +309,8 @@ export class DestroyVfxSystem {
       sphereLow: new THREE.SphereGeometry(1, 10, 8),
       ring: new THREE.RingGeometry(0.76, 1.0, 28),
       torus: new THREE.TorusGeometry(1.0, 0.085, 10, 32),
+      torusThin: new THREE.TorusGeometry(1.0, 0.032, 8, 36),
+      trailSegment: new THREE.BoxGeometry(0.055, 1.0, 0.055),
       cylinder: new THREE.CylinderGeometry(1, 1, 1, 10, 1, false),
       plane: new THREE.PlaneGeometry(1, 1),
       flame: new THREE.ConeGeometry(0.32, 1.0, 6),
@@ -308,6 +331,11 @@ export class DestroyVfxSystem {
     this._gibs = [];
     this._gibMesh = null;
     this._gibCursor = 0;
+
+    // Pooled instanced debris velocity streak trails
+    this._trailMesh = null;
+    this._trailCap = 0;
+    this._activeTrailCount = 0;
 
     // Initial perf setup
     this.setPerfConfig(this._getPerfTier());
@@ -347,6 +375,7 @@ export class DestroyVfxSystem {
         life: 1,
         gravityScale: 1,
         glow: false,
+        trailColorHex: 0xffae26,
       };
     }
     inst.instanceMatrix.needsUpdate = true;
@@ -354,6 +383,65 @@ export class DestroyVfxSystem {
     this._gibMesh = inst;
     this._gibCursor = 0;
     this.root.add(inst);
+  }
+
+  _buildTrailPool() {
+    if (this._trailMesh) {
+      this.root.remove(this._trailMesh);
+      this._trailMesh.material.dispose();
+      this._trailMesh = null;
+    }
+    const cap = this._caps.trails;
+    this._trailCap = cap;
+    this._activeTrailCount = 0;
+    if (cap <= 0 || !this._geoms.trailSegment) return;
+
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.78,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const inst = new THREE.InstancedMesh(this._geoms.trailSegment, mat, cap);
+    inst.name = 'destroy-debris-trail-pool';
+    inst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    inst.frustumCulled = false;
+    for (let i = 0; i < cap; i++) {
+      inst.setMatrixAt(i, _tmpHideMat);
+      inst.setColorAt(i, _tmpColor.setHex(0xffae26));
+    }
+    inst.instanceMatrix.needsUpdate = true;
+    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+    this._trailMesh = inst;
+    this.root.add(inst);
+  }
+
+  _pickTrailHex(kind = 'debris') {
+    if (this._goreMode === 'off') {
+      const p = TRAIL_PALETTES.off;
+      return p[Math.floor(Math.random() * p.length)];
+    }
+    if (this._goreMode === 'stylized') {
+      const p = TRAIL_PALETTES.stylized;
+      return p[Math.floor(Math.random() * p.length)];
+    }
+    const p = kind === 'flesh' || kind === 'bone' ? TRAIL_PALETTES.brutalFlesh : TRAIL_PALETTES.brutalDebris;
+    return p[Math.floor(Math.random() * p.length)];
+  }
+
+  triggerDebrisSlowMo(scale = 0.42, duration = 0.35) {
+    if (this._disposed) return;
+    const clampedScale = Math.max(0.25, Math.min(1.0, Number(scale) || 0.42));
+    const clampedDur = Math.max(0.1, Math.min(1.0, Number(duration) || 0.35));
+    this._debrisTimeScale = Math.min(this._debrisTimeScale, clampedScale);
+    this._debrisSlowMoStart = this._debrisTimeScale;
+    this._debrisSlowMoTimer = 0;
+    this._debrisSlowMoDuration = clampedDur;
+  }
+
+  getDebrisTimeScale() {
+    return this._debrisTimeScale;
   }
 
   _gravityAt(pos, out) {
@@ -380,9 +468,11 @@ export class DestroyVfxSystem {
   }
 
   setPerfConfig(cfg) {
+    if (this._disposed) return;
     const tierId = typeof cfg === 'string' ? cfg : cfg?.id || cfg?.tier || 'balanced';
     const base = PERF_CAPS[tierId] || PERF_CAPS.balanced;
     const prevGibs = this._gibMesh ? this._gibs.length : 0;
+    const prevTrails = this._trailMesh ? this._trailCap : -1;
     const next = { ...base };
     if (cfg && typeof cfg === 'object') {
       for (const k of Object.keys(base)) {
@@ -395,6 +485,9 @@ export class DestroyVfxSystem {
     this._caps = next;
     if (prevGibs !== this._caps.gibs) {
       this._buildGibPool();
+    }
+    if (prevTrails !== this._caps.trails) {
+      this._buildTrailPool();
     }
     this._trimList(this._fragments, this._caps.fragments, (it) => this._disposeFragment(it));
     this._trimList(this._decals, this._caps.decals, (it) => this._disposeDecal(it));
@@ -418,6 +511,8 @@ export class DestroyVfxSystem {
     this._removeAndDispose(it.core);
     this._removeAndDispose(it.shell);
     this._removeAndDispose(it.ring);
+    this._removeAndDispose(it.refractionRing);
+    this._removeAndDispose(it.heatHaloRing);
     this._removeAndDispose(it.mushroomStem);
     this._removeAndDispose(it.mushroomCap);
   }
@@ -682,6 +777,7 @@ export class DestroyVfxSystem {
         age: 0,
         life: 3.6 + Math.random() * 2.4,
         bounces: 0,
+        trailColorHex: this._pickTrailHex('debris'),
       };
       this._fragments.push(entry);
       spawned.push(piece);
@@ -784,6 +880,7 @@ export class DestroyVfxSystem {
       g.life = isLight ? 0.45 + Math.random() * 0.55 : 1.6 + Math.random() * 2.2;
       g.gravityScale = effectiveKind === 'spark' ? 0.35 : effectiveKind === 'molten' ? 0.75 : 1.0;
       g.glow = isLight;
+      g.trailColorHex = this._pickTrailHex(effectiveKind);
 
       g.pos.set(
         pos.x + (Math.random() - 0.5) * 0.28,
@@ -940,8 +1037,8 @@ export class DestroyVfxSystem {
   /**
    * Fireball + shockwave ring + rising smoke puffs (or towering mushroom cloud for nuke).
    */
-  spawnExplosion(pos, normal, { radius = 5, color = 0xff6a1a, smoke = true, shockwave = true, isNuke = false } = {}) {
-    if (!pos || this._caps.explosions <= 0) return;
+  spawnExplosion(pos, normal, { radius = 5, color = 0xff6a1a, smoke = true, shockwave = true, isNuke = false, slowMo = false } = {}) {
+    if (!pos || this._caps.explosions <= 0 || this._disposed) return;
     if (normal) {
       _tmpV4.copy(normal);
       if (_tmpV4.lengthSq() < 1e-6) _tmpV4.copy(UP_REF);
@@ -950,6 +1047,13 @@ export class DestroyVfxSystem {
     }
     const n = _tmpV4.normalize();
     const r = Math.max(0.8, radius);
+
+    // Trigger subtle debris slow-mo / hitstop on massive blasts (affects gibs & fragments only)
+    if (isNuke) {
+      this.triggerDebrisSlowMo(0.42, 0.38);
+    } else if (slowMo || r >= 7.5) {
+      this.triggerDebrisSlowMo(0.46, 0.32);
+    }
 
     // Core fireball
     const coreMat = new THREE.MeshBasicMaterial({
@@ -977,7 +1081,11 @@ export class DestroyVfxSystem {
     this.root.add(shell);
 
     let ring = null;
+    let refractionRing = null;
+    let heatHaloRing = null;
     if (shockwave) {
+      _tmpQuat.setFromUnitVectors(FWD_REF, n);
+
       const ringMat = new THREE.MeshBasicMaterial({
         color: isNuke ? 0xffe6a8 : getSafeColor(color, 0xffae52),
         transparent: true,
@@ -988,10 +1096,39 @@ export class DestroyVfxSystem {
       });
       ring = new THREE.Mesh(this._geoms.torus, ringMat);
       ring.position.copy(pos).addScaledVector(n, 0.25);
-      _tmpQuat.setFromUnitVectors(FWD_REF, n);
       ring.quaternion.copy(_tmpQuat);
       ring.scale.setScalar(r * 0.22);
       this.root.add(ring);
+
+      // Dual-shell outer shimmering translucent refraction torus (WebGPU-safe MeshBasicMaterial)
+      const refractMat = new THREE.MeshBasicMaterial({
+        color: isNuke ? 0xdff6ff : 0xfff1d8,
+        transparent: true,
+        opacity: isNuke ? 0.48 : 0.36,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        blending: THREE.NormalBlending,
+      });
+      refractionRing = new THREE.Mesh(this._geoms.torusThin, refractMat);
+      refractionRing.position.copy(pos).addScaledVector(n, 0.38);
+      refractionRing.quaternion.copy(_tmpQuat);
+      refractionRing.scale.setScalar(r * 0.3);
+      this.root.add(refractionRing);
+
+      // Dual-shell inner heat-halo pulse ring
+      const haloMat = new THREE.MeshBasicMaterial({
+        color: isNuke ? 0xffd27a : getSafeColor(color, 0xffaa44),
+        transparent: true,
+        opacity: isNuke ? 0.78 : 0.62,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      });
+      heatHaloRing = new THREE.Mesh(this._geoms.ring, haloMat);
+      heatHaloRing.position.copy(pos).addScaledVector(n, 0.16);
+      heatHaloRing.quaternion.copy(_tmpQuat);
+      heatHaloRing.scale.setScalar(r * 0.18);
+      this.root.add(heatHaloRing);
     }
 
     let mushroomStem = null;
@@ -1028,6 +1165,8 @@ export class DestroyVfxSystem {
       core,
       shell,
       ring,
+      refractionRing,
+      heatHaloRing,
       mushroomStem,
       mushroomCap,
       origin: new THREE.Vector3().copy(pos),
@@ -1248,29 +1387,39 @@ export class DestroyVfxSystem {
    * @param {number} dt
    */
   update(dt) {
+    if (this._disposed) return;
     const step = Math.min(Math.max(Number(dt) || 0, 0), 0.1);
     if (step <= 0) return;
 
-    // 1. Pooled instanced gibs
+    // 0. Smoothly recover debris slow-mo / hitstop factor back to 1.0
+    if (this._debrisTimeScale < 1.0) {
+      this._debrisSlowMoTimer += step;
+      const u = Math.min(1, this._debrisSlowMoTimer / this._debrisSlowMoDuration);
+      const eased = 1 - Math.pow(1 - u, 2);
+      this._debrisTimeScale = u >= 1 ? 1.0 : this._debrisSlowMoStart + (1.0 - this._debrisSlowMoStart) * eased;
+    }
+    const debrisStep = step * this._debrisTimeScale;
+
+    // 1. Pooled instanced gibs (uses debrisStep for juicy slow-mo crunch)
     if (this._gibMesh) {
       let dirty = false;
       for (let i = 0; i < this._gibs.length; i++) {
         const g = this._gibs[i];
         if (!g.active) continue;
         dirty = true;
-        g.age += step;
+        g.age += debrisStep;
         if (g.age >= g.life) {
           g.active = false;
           this._gibMesh.setMatrixAt(i, _tmpHideMat);
           continue;
         }
         const grav = this._gravityAt(g.pos, _tmpV1);
-        g.vel.addScaledVector(grav, 18.5 * g.gravityScale * step);
-        g.vel.multiplyScalar(Math.max(0, 1 - step * 0.45));
-        g.pos.addScaledVector(g.vel, step);
-        g.rot.x += g.angVel.x * step;
-        g.rot.y += g.angVel.y * step;
-        g.rot.z += g.angVel.z * step;
+        g.vel.addScaledVector(grav, 18.5 * g.gravityScale * debrisStep);
+        g.vel.multiplyScalar(Math.max(0, 1 - debrisStep * 0.45));
+        g.pos.addScaledVector(g.vel, debrisStep);
+        g.rot.x += g.angVel.x * debrisStep;
+        g.rot.y += g.angVel.y * debrisStep;
+        g.rot.z += g.angVel.z * debrisStep;
 
         const t = g.age / g.life;
         const fade = t > 0.7 ? Math.max(0.01, (1 - t) / 0.3) : 1;
@@ -1282,22 +1431,22 @@ export class DestroyVfxSystem {
       if (dirty) this._gibMesh.instanceMatrix.needsUpdate = true;
     }
 
-    // 2. Fractured mesh pieces
+    // 2. Fractured mesh pieces (uses debrisStep for juicy slow-mo crunch)
     for (let i = this._fragments.length - 1; i >= 0; i--) {
       const f = this._fragments[i];
-      f.age += step;
+      f.age += debrisStep;
       if (f.age >= f.life) {
         this._disposeFragment(f);
         this._fragments.splice(i, 1);
         continue;
       }
       const grav = this._gravityAt(f.mesh.position, _tmpV1);
-      f.vel.addScaledVector(grav, 16.5 * step);
-      f.vel.multiplyScalar(Math.max(0, 1 - step * 0.32));
-      f.mesh.position.addScaledVector(f.vel, step);
-      f.mesh.rotation.x += f.angVel.x * step;
-      f.mesh.rotation.y += f.angVel.y * step;
-      f.mesh.rotation.z += f.angVel.z * step;
+      f.vel.addScaledVector(grav, 16.5 * debrisStep);
+      f.vel.multiplyScalar(Math.max(0, 1 - debrisStep * 0.32));
+      f.mesh.position.addScaledVector(f.vel, debrisStep);
+      f.mesh.rotation.x += f.angVel.x * debrisStep;
+      f.mesh.rotation.y += f.angVel.y * debrisStep;
+      f.mesh.rotation.z += f.angVel.z * debrisStep;
 
       const t = f.age / f.life;
       if (t > 0.65) {
@@ -1308,7 +1457,68 @@ export class DestroyVfxSystem {
       }
     }
 
-    // 3. Explosions
+    // 2b. Pooled debris velocity streak trails (zero-GC, capped per tier, goreMode-aware)
+    if (this._trailMesh && this._trailCap > 0) {
+      const prevActive = this._activeTrailCount;
+      let used = 0;
+      const cap = this._trailCap;
+      const goreOff = this._goreMode === 'off';
+      const offPalette = TRAIL_PALETTES.off;
+
+      // Fast fractured shards first
+      for (let i = 0; i < this._fragments.length && used < cap; i++) {
+        const f = this._fragments[i];
+        const speedSq = f.vel.lengthSq();
+        if (speedSq < 9.0) continue;
+        const speed = Math.sqrt(speedSq);
+        const t = f.age / f.life;
+        const fade = t > 0.65 ? Math.max(0.05, (1 - t) / 0.35) : 1;
+        const segLen = Math.min(2.1, Math.max(0.28, speed * 0.075)) * fade;
+        const width = (0.95 + fade * 0.45);
+        _tmpTrailDir.copy(f.vel).multiplyScalar(1 / speed);
+        _tmpMid.copy(f.mesh.position).addScaledVector(_tmpTrailDir, -segLen * 0.5);
+        _tmpQuat.setFromUnitVectors(UP_REF, _tmpTrailDir);
+        _tmpScale.set(width, segLen, width);
+        _tmpMat4.compose(_tmpMid, _tmpQuat, _tmpScale);
+        this._trailMesh.setMatrixAt(used, _tmpMat4);
+        const hex = goreOff ? offPalette[i % offPalette.length] : (f.trailColorHex ?? 0xffae26);
+        this._trailMesh.setColorAt(used, _tmpColor.setHex(hex));
+        used++;
+      }
+
+      // Fast pooled gibs & molten sparks
+      for (let i = 0; i < this._gibs.length && used < cap; i++) {
+        const g = this._gibs[i];
+        if (!g.active) continue;
+        const speedSq = g.vel.lengthSq();
+        if (speedSq < 16.0) continue;
+        const speed = Math.sqrt(speedSq);
+        const t = g.age / g.life;
+        const fade = t > 0.65 ? Math.max(0.05, (1 - t) / 0.35) : 1;
+        const segLen = Math.min(1.65, Math.max(0.22, speed * 0.06)) * fade;
+        const width = (g.glow ? 0.72 : 0.88) * fade;
+        _tmpTrailDir.copy(g.vel).multiplyScalar(1 / speed);
+        _tmpMid.copy(g.pos).addScaledVector(_tmpTrailDir, -segLen * 0.5);
+        _tmpQuat.setFromUnitVectors(UP_REF, _tmpTrailDir);
+        _tmpScale.set(width, segLen, width);
+        _tmpMat4.compose(_tmpMid, _tmpQuat, _tmpScale);
+        this._trailMesh.setMatrixAt(used, _tmpMat4);
+        const hex = goreOff ? offPalette[i % offPalette.length] : (g.trailColorHex ?? 0xffae26);
+        this._trailMesh.setColorAt(used, _tmpColor.setHex(hex));
+        used++;
+      }
+
+      for (let i = used; i < prevActive; i++) {
+        this._trailMesh.setMatrixAt(i, _tmpHideMat);
+      }
+      this._activeTrailCount = used;
+      if (used > 0 || prevActive > 0) {
+        this._trailMesh.instanceMatrix.needsUpdate = true;
+        if (used > 0 && this._trailMesh.instanceColor) this._trailMesh.instanceColor.needsUpdate = true;
+      }
+    }
+
+    // 3. Explosions (including dual-shell shockwave refraction & heat-halo pulse rings)
     for (let i = this._explosions.length - 1; i >= 0; i--) {
       const ex = this._explosions[i];
       ex.age += step;
@@ -1330,6 +1540,20 @@ export class DestroyVfxSystem {
       if (ex.ring) {
         ex.ring.scale.setScalar(ex.radius * (0.28 + easeOut * (ex.isNuke ? 2.4 : 1.7)));
         ex.ring.material.opacity = Math.max(0, 1 - t) * 0.85;
+      }
+
+      if (ex.refractionRing) {
+        const shimmer = 0.85 + 0.15 * Math.sin(ex.age * 28);
+        const refScale = ex.radius * (0.34 + easeOut * (ex.isNuke ? 3.2 : 2.35));
+        ex.refractionRing.scale.set(refScale, refScale, refScale * (0.75 + 0.25 * shimmer));
+        ex.refractionRing.material.opacity = Math.max(0, 1 - t) * (ex.isNuke ? 0.46 : 0.34) * shimmer;
+      }
+
+      if (ex.heatHaloRing) {
+        const pulse = 1 + Math.sin(ex.age * 22) * 0.06;
+        const haloScale = ex.radius * (0.2 + easeOut * (ex.isNuke ? 1.85 : 1.35)) * pulse;
+        ex.heatHaloRing.scale.setScalar(haloScale);
+        ex.heatHaloRing.material.opacity = Math.max(0, 1 - Math.pow(t, 1.15)) * (ex.isNuke ? 0.76 : 0.6);
       }
 
       if (ex.isNuke && ex.mushroomStem && ex.mushroomCap) {
@@ -1473,12 +1697,24 @@ export class DestroyVfxSystem {
   }
 
   resetAll() {
+    this._debrisTimeScale = 1.0;
+    this._debrisSlowMoStart = 1.0;
+    this._debrisSlowMoTimer = 0;
+
     if (this._gibMesh) {
       for (let i = 0; i < this._gibs.length; i++) {
         this._gibs[i].active = false;
         this._gibMesh.setMatrixAt(i, _tmpHideMat);
       }
       this._gibMesh.instanceMatrix.needsUpdate = true;
+    }
+
+    if (this._trailMesh) {
+      for (let i = 0; i < this._trailCap; i++) {
+        this._trailMesh.setMatrixAt(i, _tmpHideMat);
+      }
+      this._trailMesh.instanceMatrix.needsUpdate = true;
+      this._activeTrailCount = 0;
     }
 
     for (const f of this._fragments) this._disposeFragment(f);
@@ -1507,6 +1743,8 @@ export class DestroyVfxSystem {
   }
 
   dispose() {
+    if (this._disposed) return;
+    this._disposed = true;
     this.resetAll();
     if (this._gibMesh) {
       this.root.remove(this._gibMesh);
@@ -1514,6 +1752,13 @@ export class DestroyVfxSystem {
       this._gibMesh = null;
     }
     this._gibs.length = 0;
+    if (this._trailMesh) {
+      this.root.remove(this._trailMesh);
+      this._trailMesh.material.dispose();
+      this._trailMesh = null;
+    }
+    this._trailCap = 0;
+    this._activeTrailCount = 0;
     for (const key of Object.keys(this._geoms)) {
       const geom = this._geoms[key];
       if (geom && typeof geom.dispose === 'function') geom.dispose();
