@@ -186,9 +186,9 @@ export const GENESIS_SCENARIOS = [
     water: 0.5,
     temp: 0.0,
     moist: 0.08,
-    relief: 1.15,
+    relief: 1.35,
     season: 'auto',
-    clouds: 0.9,
+    clouds: 0.68,
     atmosphere: 0.62,
     volcanoes: false,
     rings: 0,
@@ -197,7 +197,7 @@ export const GENESIS_SCENARIOS = [
     nightLights: 1.0,
     biodiversity: 1.1,
     weather: 'clear',
-    hour: 11,
+    hour: 14.2,
   },
   {
     id: 'ijstijd',
@@ -2050,7 +2050,7 @@ export class EdenGenesisController {
             </button>
 
             <div class="genesis-section">
-              <div class="genesis-section-title"><span>Wereldzaad &amp; Tijd</span><span id="gen-live-clock">11:00</span></div>
+              <div class="genesis-section-title"><span>Wereldzaad &amp; Tijd</span><span id="gen-live-clock">14:12</span></div>
               <div class="genesis-row">
                 <input type="number" class="genesis-input" id="gen-seed-input" min="1" step="1" aria-label="Wereld seed" />
                 <button type="button" class="genesis-btn" id="gen-seed-apply">Toepas</button>
@@ -2063,13 +2063,13 @@ export class EdenGenesisController {
                   <input type="range" class="genesis-range" id="gen-sl-speed" min="0" max="6" step="0.1" value="1" aria-label="Simulatiesnelheid" />
                 </div>
               </div>
-              ${this._sliderHtml('hour', 'Tijdstip (Uur)', 0, 24, 0.1, 11, '11:00')}
+              ${this._sliderHtml('hour', 'Tijdstip (Uur)', 0, 24, 0.1, 14.2, '14:12')}
             </div>
 
             <div class="genesis-section">
               <div class="genesis-section-title"><span>Terrein &amp; Klimaat</span></div>
               ${this._sliderHtml('water', 'Zeespiegel', 0.25, 0.9, 0.01, 0.5, '0.50')}
-              ${this._sliderHtml('relief', 'Reliëf', 0.1, 4.0, 0.05, 1.15, '1.15')}
+              ${this._sliderHtml('relief', 'Reliëf', 0.1, 4.0, 0.05, 1.35, '1.35')}
               ${this._sliderHtml('temp', 'Temperatuur', -0.85, 0.85, 0.02, 0, '+0.00')}
               ${this._sliderHtml('moist', 'Vochtigheid', -0.85, 0.85, 0.02, 0.08, '+0.08')}
               <div class="genesis-row" style="margin-top:2px;">
@@ -2084,7 +2084,7 @@ export class EdenGenesisController {
 
             <div class="genesis-section">
               <div class="genesis-section-title"><span>Atmosfeer &amp; Kosmos</span></div>
-              ${this._sliderHtml('clouds', 'Wolken', 0, 1.6, 0.02, 0.9, '0.90')}
+              ${this._sliderHtml('clouds', 'Wolken', 0, 1.6, 0.02, 0.68, '0.68')}
               ${this._sliderHtml('atmosphere', 'Atmosfeer', 0, 2.5, 0.02, 0.58, '0.58')}
               ${this._sliderHtml('rings', 'Ringen', 0, 1, 0.01, 0, '0.00')}
               ${this._sliderHtml('eclipse', 'Eclips', 0, 1, 0.01, 0, '0.00')}

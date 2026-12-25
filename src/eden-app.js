@@ -11163,12 +11163,12 @@ class p5 {
       (this._fpsAimNorm = new Q()));
   }
   initLights() {
-    ((this.ambientLight = new I3(12113134, 0.65)),
+    ((this.ambientLight = new I3(12113134, 0.22)),
       this.scene.add(this.ambientLight),
-      (this.hemiLight = new L3(11067647, 2506061, 0.68)),
+      (this.hemiLight = new L3(11067647, 1054756, 0.26)),
       this.hemiLight.position.set(0, 80, 0),
       this.scene.add(this.hemiLight),
-      (this.sunLight = new FS(16775404, 2.05)),
+      (this.sunLight = new FS(16775404, 1.75)),
       this.sunLight.position.set(Xu, 0, 0),
       (this.sunLight.castShadow = !0),
       (this.sunLight.shadow.camera.left = -100),
@@ -13924,8 +13924,8 @@ class p5 {
       const _viewingOuter = (_cosFocus && _cosFocus !== "eden") || (_cosDive && _cosDive !== "eden");
       const u = 1 - this.eclipseAmount * 0.78;
       ((this.sunLight.intensity = _viewingOuter
-        ? Math.max(1.45, i.sunIntensity * 1.48 * u)
-        : Math.max(0.28, i.sunIntensity * 1.48 * u)),
+        ? Math.max(1.45, i.sunIntensity * 1.42 * u)
+        : Math.max(0.32, i.sunIntensity * 1.24 * u)),
         _viewingOuter
           ? (this.sun.material.color.setHex(16777113),
             this.sunLight.color.setHex(16775920))
@@ -14257,7 +14257,7 @@ class p5 {
       this.sunLight.color.lerp(sc, surfaceBlend * 0.9);
     }
     if (this.ambientLight) {
-      const orbAmbI = Math.max(0.42, i.ambientIntensity * 1.25);
+      const orbAmbI = Math.max(0.18, i.ambientIntensity * 0.56);
       const surfAmbI = 0.24 + dayFac * 0.46 + twilight * 0.14 + nightFac * 0.12;
       this.ambientLight.intensity =
         orbAmbI * (1 - surfaceBlend) + surfAmbI * surfaceBlend;
@@ -14298,8 +14298,8 @@ class p5 {
       } else {
         this.hemiLight.position.set(0, 80, 0);
         this.hemiLight.color.setHex(11067647);
-        this.hemiLight.groundColor.setHex(2506061);
-        this.hemiLight.intensity = 0.68;
+        this.hemiLight.groundColor.setHex(1517624);
+        this.hemiLight.intensity = 0.34;
       }
     }
 
@@ -14602,6 +14602,15 @@ class p5 {
       const next = Math.max(0.1, Math.min(4, e));
       if (Math.abs(next - this.terrainUniforms.uRelief.value) > 1e-4) {
         this.terrainUniforms.uRelief.value = next;
+        if (this.biomeEcosystem?.uniforms?.uRelief) {
+          this.biomeEcosystem.uniforms.uRelief.value = next;
+        }
+        const highLift = Math.max(0, next - 1.25);
+        const cloudScale = 1 + highLift * 0.032;
+        const atmoScale = 1 + highLift * 0.048;
+        if (this.cloudDeck) this.cloudDeck.scale.setScalar(cloudScale);
+        if (this.cloudDeckHigh) this.cloudDeckHigh.scale.setScalar(cloudScale);
+        if (this.atmosphere) this.atmosphere.scale.setScalar(atmoScale);
         this.reSeatSurfaceEntities();
       }
     }
@@ -26102,10 +26111,10 @@ eden.speed(1.2)
 eden.orbit(0.12, 0.26)
 eden.zoom(() => 2.55 - a.fft[0] * 0.28)
 eden.atmosphere(() => 0.78 + a.fft[1] * 0.65, () => 0.54 + eden.state.timeOfDay * 0.12)
-eden.clouds(3.2, 0.92)
+eden.clouds(2.6, 0.68)
 eden.nightLights(1.15)
-eden.bloom(() => 0.48 + a.fft[0] * 0.34)
-eden.terrain(1.18)
+eden.bloom(() => 0.36 + a.fft[0] * 0.28)
+eden.terrain(1.35)
 
 // Deep-space procedural nebula projected onto the 3D skybox dome
 noise(2.6, 0.08)
@@ -36915,4 +36924,4 @@ const _hasAdvSys=!!(b.fpsExplorer||b.fpsPortals||b.genesisMode);if(_hasAdvSys){g
  let _expSynthT=0;
  const _expObj={evolution:_evoEngine,geopolitics:_geoEngine,cosmos:_cosmosMgr,buildDnaVoxelPhenotype,tick(dt,pipe){try{if(pipe?.planet?.paused||window.__edenPhase2?.isTimeFrozen?.())return;const _cs=_cosmosMgr.getState?.();const _gs=_geoEngine.getState?.();const _evoEnv={kardashevPenalty:Math.min(0.85,(_cs?.kardashevPenalty||0)+(_gs?.activeCrisis?.kardashevPenalty||0)),cosmosIntegrity:_cs?.overallIntegrity??1,popImpact:_gs?.activeCrisis?.popImpact||0};const _es=_evoEngine.step(dt,_evoEnv);const _tribes=window.__edenGenesis?.getTribes?.()||pipe?.planet?.wasm?.getAllTribes?.(!1)||[];const _gNext=_geoEngine.step(dt,{era:_es.eraIndex,tribes:_tribes,timeScale:_es.timeScale});_cosmosMgr.update(dt,_es,_gNext);_expSynthT+=dt;if(_expSynthT>=0.5){_expSynthT=0;const _st=_evoEngine.getSynthTelemetry?.();if(_st){try{if(pipe?.evaluator?.userVars)Object.assign(pipe.evaluator.userVars,{evo_kardashev:_st.kardashev,evo_era:_st.eraIndex/9,evo_tension:_st.harmonicTension,evo_shimmer:_st.shimmer});}catch{}try{const _ps=pipe?.planetSynth;if(_ps){if(typeof _ps.setChaos==="function")_ps.setChaos(Math.max(0,Math.min(1,_st.harmonicTension??0.25)));if(typeof _ps.setMorph==="function"){const kN=Math.max(0,Math.min(1,(_st.kardashev??0)/2));_ps.setMorph({darkcore:Math.max(0.1,1-kN*0.65),industrial:0.2+(_st.shimmer??0)*0.55,breakcore:kN*0.65},!1);}}}catch{}}}}catch{}},dispose(){try{_cosmosMgr.dispose?.()}catch{}}};
  window.__edenGenesisExp=_expObj;c.genesisExp=_expObj;
- })(),_mhud=new MobileTouchFpsHud({pipeline:F,modePanels:W,toasts:l,isPortalsMode:()=>F.viewMode==="portals",onOpenGallery:()=>de?.open(),onOpenPause:()=>W?.toggleFpsPauseMenu?.(),onCycleVisor:()=>{const vm=F.cycleVisor?.();l.show(`◎ Visor → ${String(vm||"off").toUpperCase()}`,"ok",1400)},onTogglePortalDial:()=>W?.togglePortalGunRadial?.(),onToggleVoxelDial:()=>W?.toggleVoxelRadial?.(),onToggleArsenal:()=>_dapi?.toggleLoadout?.(),onToggleWeaponWheel:()=>_dapi?.arsenal?.toggleRadial?.(),onHoldPrimaryStart:()=>{if(_dapi?.arsenal?.loadout==="arsenal")_dapi.startHoldFire(!1);else{const sl=F.getActiveSlot?.()??0;if(sl===6)void F.firePortalGun?.(!1);else if(sl===7)void F.fireVoxelTool?.(!1);else if(F.viewMode==="portals"&&F.portals?.isBooted?.())F.portals.triggerFpsPrimary?.();else F.planet?.triggerFpsPrimary?.()}},onHoldPrimaryEnd:()=>_dapi?.stopHoldFire?.(!1),onHoldAltStart:()=>{if(_dapi?.arsenal?.loadout==="arsenal")_dapi.startHoldFire(!0);else{const sl=F.getActiveSlot?.()??0;const inP=F.viewMode==="portals"&&F.portals?.isBooted?.();if(sl===6)void F.firePortalGunSecondary?.();else if(sl===7)void F.fireVoxelToolSecondary?.();else if(sl===2)(inP?F.portals.startGrapple?.():F.planet?.startGrapple?.());else(inP?F.portals.triggerFpsInteract?.():F.planet?.triggerFpsInteract?.())}},onHoldAltEnd:()=>{if(_dapi?.arsenal?.loadout==="arsenal")_dapi.stopHoldFire?.(!0);else if((F.getActiveSlot?.()??0)===2){if(F.viewMode==="portals"&&F.portals?.isBooted?.())F.portals.releaseGrapple?.(!0);else F.planet?.releaseGrapple?.(!0)}},onPopulateTargets:()=>_dapi?.populateTargets?.(20),onRestoreWorld:()=>_dapi?.restoreWorld?.()}),_mhud.mount(),window.__edenMobileHud=_mhud,c.mobileHud=_mhud),b.fpsPortals?(void F.ensurePortalsBooted("glass-nave").then(()=>{F.portals?.setQuality?.(edenPerf.getActiveConfig().portalsQuality||"medium"),F.portals?.setFreeFly?.(!0),F.portals?.setLocomotionMode?.("walk"),l.show("✦ FPS AI Portals — Glass Nave loaded · Next World / Gallery (477) / Portal → Eden","ok",3200)}),F.setViewMode("portals"),W?.enterFpsExplorerMode?.(),_mhud?.setMode?.({visible:!0,isPortals:!0})):b.genesisMode?(F.setViewMode("planet"),F.planet.setHour(11),_mhud?.setMode?.({visible:!1,isPortals:!1}),_gen=new EdenGenesisController({pipeline:F,toasts:l,evolution:window.__edenGenesisExp?.evolution,geopolitics:window.__edenGenesisExp?.geopolitics,cosmos:window.__edenGenesisExp?.cosmos,observerCamera:window.__edenPhase3?.observerCamera,onEnterFps:(info)=>{if(info?.cosmosDive&&info?.bodyId&&info.bodyId!=="eden"&&!F.planet?.isFreeFly?.()){F.planet?.enterCosmosDive?.(info.bodyId,window.__edenGenesisExp?.cosmos);}_gen?.setInFpsDive?.(!0),_mhud?.setMode?.({visible:!0,isPortals:!1}),W?.enterFpsExplorerMode?.()},onReturnFromFps:()=>{F.planet?.exitCosmosDive?.(!0),F.planet.setCameraMode?.("orbit"),W?.exitFpsExplorerToStudio?.(),_mhud?.setMode?.({visible:!1,isPortals:!1}),_gen?.setInFpsDive?.(!1)},onSyncHud:()=>{$?.syncFxUI?.(),$?.syncSeedUI?.(F.planet.state.seed),$?.syncSpeedUI?.(F.planet.timeScale),$?.syncPauseUI?.(F.planet.paused)}}),_gen.mount(),window.__edenGenesis=_gen,c.genesis=_gen,window.__edenApi?.attachDeps?.({genesis:_gen}),(window.__edenPhase3?.rivalGod&&(window.__edenPhase3.rivalGod._genesis=_gen)),l.show("✦ Eden Genesis — Terraform, click/tap planet with God-Powers, manage tribes & dive to FPS!","ok",3600)):b.fpsExplorer&&(F.setViewMode("planet"),F.planet.setHour(10.5),F.planet.diveToSurface("rainforest",!0,!0),W?.enterFpsExplorerMode?.(),_mhud?.setMode?.({visible:!0,isPortals:!1}),l.show("✦ FPS Planet Eden — Click/Drag to look · 1–8 Loadout · Q Portal Gun · V Voxel Tool · Tab Menu","ok",3600)),u.hide(),s.classList.add("boot-done"),!0}catch(S){const E=S instanceof Error?S.message:String(S);return o.textContent=`Boot failed: ${E}`,l.show(`Startup error: ${E}`,"error",7e3),f(!0),s.classList.add("boot-done"),!1}finally{h=!1}};u=new jN(r,v=>{m(v)}),window.addEventListener("beforeunload",()=>{f(!1)}),d();const y=cU(window.location.hash);y?m("full-studio",y):u.show()}pU();
+ })(),_mhud=new MobileTouchFpsHud({pipeline:F,modePanels:W,toasts:l,isPortalsMode:()=>F.viewMode==="portals",onOpenGallery:()=>de?.open(),onOpenPause:()=>W?.toggleFpsPauseMenu?.(),onCycleVisor:()=>{const vm=F.cycleVisor?.();l.show(`◎ Visor → ${String(vm||"off").toUpperCase()}`,"ok",1400)},onTogglePortalDial:()=>W?.togglePortalGunRadial?.(),onToggleVoxelDial:()=>W?.toggleVoxelRadial?.(),onToggleArsenal:()=>_dapi?.toggleLoadout?.(),onToggleWeaponWheel:()=>_dapi?.arsenal?.toggleRadial?.(),onHoldPrimaryStart:()=>{if(_dapi?.arsenal?.loadout==="arsenal")_dapi.startHoldFire(!1);else{const sl=F.getActiveSlot?.()??0;if(sl===6)void F.firePortalGun?.(!1);else if(sl===7)void F.fireVoxelTool?.(!1);else if(F.viewMode==="portals"&&F.portals?.isBooted?.())F.portals.triggerFpsPrimary?.();else F.planet?.triggerFpsPrimary?.()}},onHoldPrimaryEnd:()=>_dapi?.stopHoldFire?.(!1),onHoldAltStart:()=>{if(_dapi?.arsenal?.loadout==="arsenal")_dapi.startHoldFire(!0);else{const sl=F.getActiveSlot?.()??0;const inP=F.viewMode==="portals"&&F.portals?.isBooted?.();if(sl===6)void F.firePortalGunSecondary?.();else if(sl===7)void F.fireVoxelToolSecondary?.();else if(sl===2)(inP?F.portals.startGrapple?.():F.planet?.startGrapple?.());else(inP?F.portals.triggerFpsInteract?.():F.planet?.triggerFpsInteract?.())}},onHoldAltEnd:()=>{if(_dapi?.arsenal?.loadout==="arsenal")_dapi.stopHoldFire?.(!0);else if((F.getActiveSlot?.()??0)===2){if(F.viewMode==="portals"&&F.portals?.isBooted?.())F.portals.releaseGrapple?.(!0);else F.planet?.releaseGrapple?.(!0)}},onPopulateTargets:()=>_dapi?.populateTargets?.(20),onRestoreWorld:()=>_dapi?.restoreWorld?.()}),_mhud.mount(),window.__edenMobileHud=_mhud,c.mobileHud=_mhud),b.fpsPortals?(void F.ensurePortalsBooted("glass-nave").then(()=>{F.portals?.setQuality?.(edenPerf.getActiveConfig().portalsQuality||"medium"),F.portals?.setFreeFly?.(!0),F.portals?.setLocomotionMode?.("walk"),l.show("✦ FPS AI Portals — Glass Nave loaded · Next World / Gallery (477) / Portal → Eden","ok",3200)}),F.setViewMode("portals"),W?.enterFpsExplorerMode?.(),_mhud?.setMode?.({visible:!0,isPortals:!0})):b.genesisMode?(F.setViewMode("planet"),F.planet.setHour(14.2),_mhud?.setMode?.({visible:!1,isPortals:!1}),_gen=new EdenGenesisController({pipeline:F,toasts:l,evolution:window.__edenGenesisExp?.evolution,geopolitics:window.__edenGenesisExp?.geopolitics,cosmos:window.__edenGenesisExp?.cosmos,observerCamera:window.__edenPhase3?.observerCamera,onEnterFps:(info)=>{if(info?.cosmosDive&&info?.bodyId&&info.bodyId!=="eden"&&!F.planet?.isFreeFly?.()){F.planet?.enterCosmosDive?.(info.bodyId,window.__edenGenesisExp?.cosmos);}_gen?.setInFpsDive?.(!0),_mhud?.setMode?.({visible:!0,isPortals:!1}),W?.enterFpsExplorerMode?.()},onReturnFromFps:()=>{F.planet?.exitCosmosDive?.(!0),F.planet.setCameraMode?.("orbit"),W?.exitFpsExplorerToStudio?.(),_mhud?.setMode?.({visible:!1,isPortals:!1}),_gen?.setInFpsDive?.(!1)},onSyncHud:()=>{$?.syncFxUI?.(),$?.syncSeedUI?.(F.planet.state.seed),$?.syncSpeedUI?.(F.planet.timeScale),$?.syncPauseUI?.(F.planet.paused)}}),_gen.mount(),window.__edenGenesis=_gen,c.genesis=_gen,window.__edenApi?.attachDeps?.({genesis:_gen}),(window.__edenPhase3?.rivalGod&&(window.__edenPhase3.rivalGod._genesis=_gen)),l.show("✦ Eden Genesis — Terraform, click/tap planet with God-Powers, manage tribes & dive to FPS!","ok",3600)):b.fpsExplorer&&(F.setViewMode("planet"),F.planet.setHour(10.5),F.planet.diveToSurface("rainforest",!0,!0),W?.enterFpsExplorerMode?.(),_mhud?.setMode?.({visible:!0,isPortals:!1}),l.show("✦ FPS Planet Eden — Click/Drag to look · 1–8 Loadout · Q Portal Gun · V Voxel Tool · Tab Menu","ok",3600)),u.hide(),s.classList.add("boot-done"),!0}catch(S){const E=S instanceof Error?S.message:String(S);return o.textContent=`Boot failed: ${E}`,l.show(`Startup error: ${E}`,"error",7e3),f(!0),s.classList.add("boot-done"),!1}finally{h=!1}};u=new jN(r,v=>{m(v)}),window.addEventListener("beforeunload",()=>{f(!1)}),d();const y=cU(window.location.hash);y?m("full-studio",y):u.show()}pU();

@@ -43,10 +43,13 @@ import {
   modelWorldMatrix,
   modelViewMatrix,
   cameraPosition,
+  cameraViewMatrix,
   materialOpacity,
   frontFacing,
   negateOnBackSide,
   output,
+  dFdx,
+  dFdy,
   float,
   int,
   vec2,
@@ -405,8 +408,11 @@ export function createPlanetTerrainMaterial(terrainUniforms = {}) {
   // Shared fragment-stage properties written once in colorNode and reused in normalNode, emissiveNode & outputNode
   const pLdir = property('vec3', 'edenT_ldir');
   const pWorldNorm = property('vec3', 'edenT_worldNorm');
+  const pDisplacedWN = property('vec3', 'edenT_displacedWN');
+  const pRealSlope = property('float', 'edenT_realSlope');
   const pSunDirN = property('vec3', 'edenT_sunDirN');
   const pSunDot = property('float', 'edenT_sunDot');
+  const pSunDotRad = property('float', 'edenT_sunDotRad');
   const pRelH = property('float', 'edenT_relH');
   const pCloseFade = property('float', 'edenT_closeFade');
   const pTemp = property('float', 'edenT_temp');
@@ -432,7 +438,7 @@ export function createPlanetTerrainMaterial(terrainUniforms = {}) {
   });
 
   // Vertex relief displacement + tidewright-inspired angle-of-repose crater-rim slumping
-  // + Total Core Voxelization terrace quantization (shared by positionNode, vEdenWorldPos & vEdenDispH)
+  // + Total Core Voxelization terrace quantization (shared by positionNode, vEdenWorldPos & vEdenBioB.w)
   const edenLen = max(float(0.0001), length(positionGeometry));
   const edenDir = positionGeometry.div(edenLen);
   const edenH = max(float(MIN_BASE_H), edenLen.sub(float(PLANET_RADIUS)));
@@ -488,6 +494,14 @@ export function createPlanetTerrainMaterial(terrainUniforms = {}) {
 
   const displaced = edenDir.mul(rFinal);
 
+  // Analytical relief-scaled smooth vertex normal: decomposes baked uRelief=1 normalGeometry
+  // into radial + tangential gradient and scales the slope proportionally with live uRelief.
+  const nOrig = safeNormalize(normalGeometry);
+  const nRad = edenDir.mul(dot(nOrig, edenDir));
+  const nTan = nOrig.sub(nRad);
+  const nReliefLocal = safeNormalize(nRad.add(nTan.mul(max(float(0.1), uRelief))));
+  const scaledVertexSlope = float(1.0).sub(clamp(dot(edenDir, nReliefLocal), 0.0, 1.0));
+
   const localTan = safeNormalize(
     cross(
       edenDir,
@@ -498,19 +512,15 @@ export function createPlanetTerrainMaterial(terrainUniforms = {}) {
   const mv3 = mat3(modelViewMatrix);
   const mw3 = mat3(modelWorldMatrix);
 
+  // Pack scalar attributes into two vec4 varyings (10 total @location slots, well under WebGPU's 16 limit)
   const vEdenLocalDir = varying(edenDir, 'vEdenLocalDir');
   const vEdenWorldPos = varying(modelWorldMatrix.mul(vec4(displaced, 1.0)).xyz, 'vEdenWorldPos');
-  const vEdenDispH = varying(rFinal.sub(float(PLANET_RADIUS)), 'vEdenDispH');
-  const vEdenWorldNorm = varying(safeNormalize(mw3.mul(normalGeometry)), 'vEdenWorldNorm');
-  const vEdenHeight = varying(aHeight, 'vEdenHeight');
-  const vEdenLat = varying(aLat, 'vEdenLat');
-  const vEdenTemp = varying(aTemp, 'vEdenTemp');
-  const vEdenMoist = varying(aMoist, 'vEdenMoist');
-  const vEdenRiver = varying(aRiver, 'vEdenRiver');
-  const vEdenVolcanic = varying(aVolcanic, 'vEdenVolcanic');
-  const vEdenSlope = varying(
-    float(1.0).sub(clamp(dot(edenDir, safeNormalize(normalGeometry)), 0.0, 1.0)),
-    'vEdenSlope',
+  const vEdenWorldNorm = varying(safeNormalize(mw3.mul(nReliefLocal)), 'vEdenWorldNorm');
+  const vEdenWorldRad = varying(safeNormalize(mw3.mul(edenDir)), 'vEdenWorldRad');
+  const vEdenBioA = varying(vec4(aHeight, aLat, aTemp, aMoist), 'vEdenBioA');
+  const vEdenBioB = varying(
+    vec4(aRiver, aVolcanic, scaledVertexSlope, rFinal.sub(float(PLANET_RADIUS))),
+    'vEdenBioB',
   );
   const vEdenLocalTan = varying(localTan, 'vEdenLocalTan');
   const vEdenLocalBit = varying(localBit, 'vEdenLocalBit');
@@ -520,10 +530,20 @@ export function createPlanetTerrainMaterial(terrainUniforms = {}) {
   mat.positionNode = displaced;
 
   // Shared fragment factor computation helper (plain JS returning TSL nodes — called inside Fn blocks)
-  const computeTerrainFactors = () => {
+  const computeTerrainFactors = (realSlope) => {
     const ldir = safeNormalize(vEdenLocalDir);
+    const vEdenHeight = vEdenBioA.x;
+    const vEdenLat = vEdenBioA.y;
+    const vEdenTemp = vEdenBioA.z;
+    const vEdenMoist = vEdenBioA.w;
+    const vEdenRiver = vEdenBioB.x;
+    const vEdenVolcanic = vEdenBioB.y;
+
+    const reliefScale = max(float(0.55), uRelief);
     const h = vEdenHeight.mul(uRelief);
     const relH = h.sub(uWaterHeight);
+    // Relief-normalized altitude keeps alpine rock & snow zones sculpted rather than whitewashed at high uRelief.
+    const relHNorm = relH.div(mix(float(1.0), reliefScale, float(0.62)));
     const absLat = abs(vEdenLat);
     const latNorm = absLat.div(1.5708);
     const camDist = length(cameraPosition.sub(vEdenWorldPos));
@@ -542,8 +562,8 @@ export function createPlanetTerrainMaterial(terrainUniforms = {}) {
     const microF = _bVnoise3(ldir.mul(26.0));
     const fineF = _bVnoise3(ldir.mul(76.0));
 
-    const volcMask = smoothstep(0.35, 0.78, vEdenVolcanic).mul(smoothstep(0.9, 2.2, relH));
-    const cliffMask = smoothstep(0.06, 0.24, vEdenSlope).mul(smoothstep(0.45, 1.35, relH));
+    const volcMask = smoothstep(0.35, 0.78, vEdenVolcanic).mul(smoothstep(0.8, 2.0, relHNorm));
+    const cliffMask = smoothstep(0.055, 0.28, realSlope).mul(smoothstep(0.28, 1.05, relH));
     const isDry = float(1.0)
       .sub(smoothstep(0.28, 0.48, moist))
       .mul(smoothstep(0.44, 0.72, temp));
@@ -555,22 +575,26 @@ export function createPlanetTerrainMaterial(terrainUniforms = {}) {
       .mul(float(1.0).sub(riverMask))
       .mul(smoothstep(0.08, 0.35, relH));
 
+    // Scale alpine snowline with uRelief and shed snow off steep rock faces so jagged ridges stay crisp & dark
     const snowLine = mix(
-      float(4.35),
-      float(0.45),
+      float(4.15),
+      float(0.88),
       smoothstep(0.45, 1.05, latNorm.add(float(0.45).sub(temp).mul(0.55))),
-    ).sub(winter.mul(0.95));
+    ).sub(winter.mul(0.85));
     const snowMask = smoothstep(
-      snowLine.sub(0.55),
+      snowLine.sub(0.5),
       snowLine.add(0.55),
-      relH.add(microF.mul(0.65)).sub(vEdenSlope.mul(1.4)),
+      relHNorm.add(microF.mul(0.55)).sub(realSlope.mul(2.15)),
     );
-    const polarIce = revSmooth(0.19, 0.06, temp).mul(smoothstep(-0.05, 0.25, relH));
+    const polarIce = revSmooth(0.19, 0.06, temp)
+      .mul(smoothstep(-0.05, 0.25, relH))
+      .mul(float(1.0).sub(smoothstep(0.18, 0.48, realSlope).mul(0.62)));
     const iceFinal = clamp(max(snowMask, polarIce), 0.0, 1.0);
 
     return {
       ldir,
       relH,
+      relHNorm,
       latNorm,
       camDist,
       closeFade,
@@ -590,12 +614,33 @@ export function createPlanetTerrainMaterial(terrainUniforms = {}) {
     };
   };
 
-  // Biome albedo + crater cutouts + cloud shadows + eclipse umbra
-  // Computes shared terrain factors, 32-step voxel crater loop, and 8-step meteor crater loop ONCE per fragment
-  // and stores results in module-scoped WGSL `var<private>` properties for normalNode & emissiveNode.
+  // Biome albedo + true displaced geometric normals + crater cutouts + cloud shadows + eclipse umbra
+  // Computes screen-space derivatives in UNIFORM control flow (before Discard) and stores results
+  // in module-scoped WGSL `var<private>` properties for normalNode & emissiveNode.
   mat.colorNode = Fn(() => {
     const ldir = safeNormalize(vEdenLocalDir).toVar();
     pLdir.assign(ldir);
+
+    // True post-displacement geometric normal (captures uRelief, voxel terraces & crater rims)
+    // Evaluated in UNIFORM control flow BEFORE any conditional Discard() for strict Dawn/Tint WGSL compliance.
+    const dPosX = dFdx(vEdenWorldPos);
+    const dPosY = dFdy(vEdenWorldPos);
+    const rawGeoN = cross(dPosX, dPosY);
+    const rawGeoLen = length(rawGeoN);
+    const wRad = safeNormalize(vEdenWorldRad);
+    const smoothWN = safeNormalize(vEdenWorldNorm);
+    const unitGeoN = rawGeoN.div(max(rawGeoLen, float(0.000001)));
+    // Radial heightfields always face outward (dot(N, wRad) > 0), guaranteeing identical sign on WebGPU & WebGL2.
+    const orientedGeoN = select(dot(unitGeoN, wRad).lessThan(0.0), unitGeoN.negate(), unitGeoN);
+    const validGeo = smoothstep(float(0.00001), float(0.00012), rawGeoLen);
+    const vsGeo = clamp(uVoxelStrength, float(0.0), float(1.0));
+    const geoBlend = mix(float(0.45), float(0.78), vsGeo).mul(validGeo);
+    const displacedWN = safeNormalize(mix(smoothWN, orientedGeoN, geoBlend));
+    const geoSlope = float(1.0).sub(clamp(dot(wRad, displacedWN), 0.0, 1.0));
+    const realSlope = max(vEdenBioB.z, geoSlope);
+    pDisplacedWN.assign(displacedWN);
+    pRealSlope.assign(realSlope);
+
     const voxCraterRim = float(0.0).toVar();
     const craterGlow = float(0.0).toVar();
 
@@ -619,7 +664,7 @@ export function createPlanetTerrainMaterial(terrainUniforms = {}) {
       });
     });
 
-    const f = computeTerrainFactors();
+    const f = computeTerrainFactors(realSlope);
     pRelH.assign(f.relH);
     pCloseFade.assign(f.closeFade);
     pTemp.assign(f.temp);
@@ -632,7 +677,8 @@ export function createPlanetTerrainMaterial(terrainUniforms = {}) {
     pBankMask.assign(f.bankMask);
     pIceFinal.assign(f.iceFinal);
 
-    const strata = sin(pRelH.mul(8.5).add(pMicroF.mul(3.4))).mul(0.5).add(0.5);
+    const vEdenDispH = vEdenBioB.w;
+    const strata = sin(pRelH.mul(7.5).add(pMicroF.mul(3.4))).mul(0.5).add(0.5);
     const dunes = sin(pLdir.x.mul(86.0).add(pLdir.z.mul(64.0)).add(pMicroF.mul(4.2)))
       .mul(0.5)
       .add(0.5);
@@ -644,48 +690,53 @@ export function createPlanetTerrainMaterial(terrainUniforms = {}) {
       vec3(0.88, 0.44, 0.52),
       smoothstep(0.45, 0.82, pFineF),
     );
-    const wetSand = vec3(0.56, 0.5, 0.36);
-    const beach = vec3(0.88, 0.81, 0.6);
+    const wetSand = vec3(0.52, 0.46, 0.33);
+    const beach = vec3(0.82, 0.75, 0.55);
 
-    const desertSand = mix(vec3(0.84, 0.68, 0.4), vec3(0.93, 0.79, 0.51), dunes);
-    const redMesa = mix(vec3(0.64, 0.27, 0.16), vec3(0.83, 0.45, 0.24), strata);
+    const desertSand = mix(vec3(0.78, 0.62, 0.36), vec3(0.88, 0.74, 0.46), dunes);
+    const redMesa = mix(vec3(0.54, 0.21, 0.12), vec3(0.76, 0.38, 0.19), strata);
     const desert = mix(
       desertSand,
       redMesa,
-      smoothstep(0.65, 2.1, pRelH)
-        .mul(0.72)
-        .add(smoothstep(0.08, 0.24, vEdenSlope).mul(0.55)),
+      clamp(
+        smoothstep(0.55, 1.9, f.relHNorm)
+          .mul(0.72)
+          .add(smoothstep(0.07, 0.24, realSlope).mul(0.62)),
+        0.0,
+        1.0,
+      ),
     );
 
-    const savannah = mix(vec3(0.62, 0.62, 0.24), vec3(0.46, 0.54, 0.2), pMicroF);
-    const rainforest = mix(vec3(0.055, 0.29, 0.115), vec3(0.125, 0.44, 0.165), pMicroF);
-    const temperateBase = mix(vec3(0.18, 0.48, 0.17), vec3(0.28, 0.6, 0.21), pMicroF);
+    const savannah = mix(vec3(0.56, 0.56, 0.21), vec3(0.41, 0.49, 0.18), pMicroF);
+    const rainforest = mix(vec3(0.048, 0.26, 0.105), vec3(0.11, 0.4, 0.15), pMicroF);
+    const temperateBase = mix(vec3(0.16, 0.44, 0.15), vec3(0.25, 0.55, 0.19), pMicroF);
     const springTint = mix(
-      vec3(0.32, 0.68, 0.24),
-      vec3(0.88, 0.66, 0.76),
+      vec3(0.28, 0.62, 0.22),
+      vec3(0.82, 0.6, 0.7),
       smoothstep(0.68, 0.92, pFineF).mul(0.45),
     );
     const autumnTint = mix(
-      vec3(0.82, 0.48, 0.12),
-      vec3(0.76, 0.18, 0.1),
+      vec3(0.78, 0.44, 0.11),
+      vec3(0.72, 0.16, 0.09),
       smoothstep(0.32, 0.75, pMicroF),
     );
     const temperate = mix(temperateBase, springTint, f.spring.mul(0.45)).toVar();
     temperate.assign(mix(temperate, autumnTint, f.autumn.mul(0.78)));
-    temperate.assign(mix(temperate, vec3(0.58, 0.63, 0.66), f.winter.mul(0.48)));
+    temperate.assign(mix(temperate, vec3(0.54, 0.59, 0.63), f.winter.mul(0.48)));
 
-    const boreal = mix(vec3(0.11, 0.27, 0.19), vec3(0.18, 0.34, 0.23), pMicroF).toVar();
-    boreal.assign(mix(boreal, vec3(0.66, 0.74, 0.78), f.winter.mul(0.45)));
-    const tundra = mix(vec3(0.42, 0.45, 0.4), vec3(0.54, 0.52, 0.44), pMicroF);
+    const boreal = mix(vec3(0.095, 0.24, 0.17), vec3(0.16, 0.31, 0.21), pMicroF).toVar();
+    boreal.assign(mix(boreal, vec3(0.6, 0.68, 0.73), f.winter.mul(0.45)));
+    const tundra = mix(vec3(0.38, 0.41, 0.36), vec3(0.5, 0.48, 0.41), pMicroF);
     const rock = mix(
-      vec3(0.28, 0.27, 0.27),
-      vec3(0.45, 0.43, 0.41),
-      strata.mul(0.6).add(pMicroF.mul(0.4)),
+      vec3(0.17, 0.16, 0.18),
+      vec3(0.41, 0.38, 0.35),
+      strata.mul(0.65).add(pMicroF.mul(0.35)),
     );
-    const volcanicBasalt = mix(vec3(0.1, 0.09, 0.1), vec3(0.22, 0.16, 0.14), pMicroF);
+    const volcanicBasalt = mix(vec3(0.08, 0.075, 0.085), vec3(0.2, 0.14, 0.12), pMicroF);
+    // Keep snow albedo slightly below 1.0 so sunlit ridges pop against cool glacial slate shadows
     const glacier = mix(
-      vec3(0.76, 0.91, 0.99),
-      vec3(0.95, 0.98, 1.0),
+      vec3(0.66, 0.78, 0.89),
+      vec3(0.86, 0.9, 0.95),
       smoothstep(0.22, 0.78, pMicroF),
     );
 
@@ -712,18 +763,19 @@ export function createPlanetTerrainMaterial(terrainUniforms = {}) {
     col.assign(mix(col, landCol, smoothstep(0.18, 0.68, pRelH)));
 
     // Volcanic basalt plateaus & obsidian slopes
-    col.assign(mix(col, volcanicBasalt, pVolcMask.mul(0.86)));
+    col.assign(mix(col, volcanicBasalt, pVolcMask.mul(0.88)));
 
-    // Steep rocky cliffs
-    const cliffCol = mix(rock, redMesa, pIsDry.mul(0.78));
-    col.assign(mix(col, cliffCol, max(f.cliffMask.mul(0.82), smoothstep(2.85, 4.4, pRelH).mul(0.85))));
+    // Steep rocky mountain cliffs & alpine peak arêtes
+    const cliffCol = mix(rock, redMesa, pIsDry.mul(0.76));
+    const alpineRockMask = max(f.cliffMask.mul(0.9), smoothstep(2.1, 3.7, f.relHNorm).mul(0.88));
+    col.assign(mix(col, cliffCol, alpineRockMask));
 
     // Emerald riverbanks & meandering rivers
     col.assign(mix(col, vec3(0.14, 0.48, 0.18), pBankMask.mul(0.62)));
     const riverCol = mix(vec3(0.07, 0.44, 0.68), vec3(0.14, 0.72, 0.84), pMicroF);
     col.assign(mix(col, riverCol, pRiverMask.mul(0.94)));
 
-    // Alpine snow & polar glaciers
+    // Alpine snow & polar glaciers (sheds cleanly off steep cliffs so ridges read crisply)
     col.assign(mix(col, glacier, pIceFinal));
 
     // Close-up organic ground micro-detail
@@ -866,19 +918,36 @@ export function createPlanetTerrainMaterial(terrainUniforms = {}) {
       col.assign(mix(col, vec3(0.14, 0.12, 0.13), voxCraterRim.mul(0.78)));
     });
 
-    // Synchronized swirling cloud shadows (skipped on uFastPath > 0.5)
-    const wn = safeNormalize(vEdenWorldNorm);
+    // True displaced relief self-shading & synchronized swirling cloud shadows
+    const wn = displacedWN;
     const sunDirN = safeNormalize(uSunDir);
     const sunDotCol = dot(wn, sunDirN);
+    const sunDotRad = dot(wRad, sunDirN);
     pWorldNorm.assign(wn);
     pSunDirN.assign(sunDirN);
     pSunDot.assign(sunDotCol);
+    pSunDotRad.assign(sunDotRad);
+
+    // Hypsometric relief shading: accentuates sunlit mountain slopes vs cool alpine back-slopes
+    // and darkens steep cliff crevices so mountains read unmistakably in 3D from any orbit angle.
+    const landReliefMask = smoothstep(-0.15, 0.45, pRelH);
+    const reliefDelta = clamp(sunDotCol.sub(sunDotRad), float(-0.75), float(0.75));
+    const shadowFaceAmt = clamp(reliefDelta.negate().mul(0.85), float(0.0), float(0.48)).mul(landReliefMask);
+    const litFaceAmt = clamp(reliefDelta.mul(0.3), float(0.0), float(0.22)).mul(landReliefMask);
+    const slopeCreviceAo = mix(
+      float(1.0),
+      float(0.84),
+      smoothstep(0.14, 0.56, realSlope).mul(landReliefMask),
+    );
+    col.assign(mix(col, col.mul(vec3(0.58, 0.65, 0.78)), shadowFaceAmt));
+    col.mulAssign(float(1.0).add(litFaceAmt).mul(slopeCreviceAo));
+
     If(
       uFastPath
         .lessThan(0.5)
         .and(uCloudShadow.greaterThan(0.01))
         .and(uCloudOpacity.greaterThan(0.01))
-        .and(sunDotCol.greaterThan(-0.05))
+        .and(sunDotRad.greaterThan(-0.05))
         .and(pRelH.greaterThan(-0.3)),
       () => {
         const cShade = _bCloudFieldFast(
@@ -886,7 +955,7 @@ export function createPlanetTerrainMaterial(terrainUniforms = {}) {
           uTime,
           uCloudCover,
         )
-          .mul(smoothstep(-0.05, 0.35, sunDotCol))
+          .mul(smoothstep(-0.05, 0.35, sunDotRad))
           .mul(uCloudShadow)
           .mul(clamp(uCloudOpacity, 0.0, 1.2));
         col.mulAssign(float(1.0).sub(cShade.mul(0.42)));
@@ -895,7 +964,7 @@ export function createPlanetTerrainMaterial(terrainUniforms = {}) {
 
     // Solar eclipse umbral shadow
     If(uEclipse.greaterThan(0.01), () => {
-      const umbra = smoothstep(0.55, 0.96, sunDotCol).mul(uEclipse);
+      const umbra = smoothstep(0.55, 0.96, sunDotRad).mul(uEclipse);
       col.mulAssign(float(1.0).sub(umbra.mul(0.68)));
     });
 
@@ -929,22 +998,21 @@ export function createPlanetTerrainMaterial(terrainUniforms = {}) {
       // Spherical terrace riser seams matching positionNode step (0.38) and half-step phase (+0.19)
       const tFrac = fract(vEdenDispH.add(float(TERRACE_STEP * 0.5)).div(float(TERRACE_STEP)));
       const tEdge = min(tFrac, float(1.0).sub(tFrac));
-      const seam = smoothstep(float(0.0), float(0.09), edgeDist).mul(
-        mix(float(0.72), float(1.0), smoothstep(float(0.0), float(0.16), tEdge)),
-      );
+      const terraceRiserDark = mix(float(0.62), float(1.0), smoothstep(float(0.0), float(0.2), tEdge));
+      const seam = smoothstep(float(0.0), float(0.09), edgeDist).mul(terraceRiserDark);
       const bevelHi = smoothstep(float(0.065), float(0.13), edgeDist).mul(
         float(1.0).sub(smoothstep(float(0.13), float(0.24), edgeDist)),
       );
       pVoxBevel.assign(bevelHi.mul(vs));
 
       // Subtle per-voxel lightness jitter + terrace riser corner AO
-      const voxJitter = _bHash3(voxId).sub(0.5).mul(0.14);
-      const cornerAo = mix(float(0.78), float(1.0), smoothstep(float(0.0), float(0.2), edgeDist)).mul(
-        mix(float(0.76), float(1.0), smoothstep(float(0.0), float(0.26), tFrac)),
+      const voxJitter = _bHash3(voxId).sub(0.5).mul(0.13);
+      const cornerAo = mix(float(0.76), float(1.0), smoothstep(float(0.0), float(0.2), edgeDist)).mul(
+        mix(float(0.7), float(1.0), smoothstep(float(0.0), float(0.28), tFrac)),
       );
       const voxColMul = float(1.0)
         .add(voxJitter)
-        .mul(mix(float(0.84), float(1.0), seam))
+        .mul(mix(float(0.8), float(1.0), seam))
         .mul(cornerAo);
       col.mulAssign(mix(float(1.0), voxColMul, vs));
 
@@ -971,18 +1039,18 @@ export function createPlanetTerrainMaterial(terrainUniforms = {}) {
         const sunUpVis = smoothstep(float(-0.08), float(0.28), sunDotCol);
         const brickShadow = mix(
           float(1.0),
-          clamp(float(1.0).sub(occ1.add(occ2).mul(0.42)), float(0.56), float(1.0)),
+          clamp(float(1.0).sub(occ1.add(occ2).mul(0.42)), float(0.54), float(1.0)),
           sunUpVis.mul(vs),
         );
         col.mulAssign(brickShadow);
 
         // 1-bounce warm sunlight GI in occluded crevices + night bioluminescent GI
-        const bounceAo = float(1.0).sub(cornerAo).mul(0.65).add(float(1.0).sub(brickShadow).mul(0.8));
-        const warmBounce = mix(vec3(0.46, 0.34, 0.18), col.mul(1.25), float(0.45))
+        const bounceAo = float(1.0).sub(cornerAo).mul(0.55).add(float(1.0).sub(brickShadow).mul(0.7));
+        const warmBounce = mix(vec3(0.42, 0.3, 0.16), col.mul(1.1), float(0.42))
           .mul(sunUpVis)
           .mul(bounceAo)
-          .mul(0.24);
-        const nightGiVis = max(revSmooth(0.14, -0.22, sunDotCol), uEclipse.mul(0.75));
+          .mul(0.12);
+        const nightGiVis = max(revSmooth(0.14, -0.22, sunDotRad), uEclipse.mul(0.75));
         const bioMask = smoothstep(float(0.42), float(0.74), pMoist)
           .mul(smoothstep(float(0.38), float(0.72), pTemp))
           .add(pBankMask.mul(0.65));
@@ -1000,16 +1068,17 @@ export function createPlanetTerrainMaterial(terrainUniforms = {}) {
     return clamp(col, 0.0, 1.0);
   })();
 
-  // Analytical tangent-space micro-normal perturbation (view space, skipped on uFastPath > 0.5)
+  // True post-displacement view-space normal + analytical tangent-space micro-normal perturbation
   mat.normalNode = Fn(() => {
-    const n = safeNormalize(negateOnBackSide(normalViewGeometry)).toVar();
+    const viewDispN = mat3(cameraViewMatrix).mul(pDisplacedWN);
+    const n = safeNormalize(negateOnBackSide(viewDispN)).toVar();
     If(uFastPath.lessThan(0.5).and(pRelH.greaterThan(-0.25)), () => {
       const bIsRock = clamp(
-        smoothstep(0.06, 0.24, vEdenSlope).add(smoothstep(2.6, 4.2, pRelH)),
+        smoothstep(0.055, 0.24, pRealSlope).add(smoothstep(2.2, 3.8, pRelH)),
         0.0,
         1.0,
       );
-      const bRiverSmooth = float(1.0).sub(smoothstep(0.18, 0.55, vEdenRiver));
+      const bRiverSmooth = float(1.0).sub(smoothstep(0.18, 0.55, vEdenBioB.x));
       const lT = safeNormalize(vEdenLocalTan);
       const lB = safeNormalize(vEdenLocalBit);
       const eps = mix(float(0.0045), float(0.00085), pCloseFade);
@@ -1019,7 +1088,7 @@ export function createPlanetTerrainMaterial(terrainUniforms = {}) {
       const vBump = safeNormalize(vEdenViewTan)
         .mul(hT.sub(h0))
         .add(safeNormalize(vEdenViewBit).mul(hB.sub(h0)));
-      const bumpPower = mix(float(0.2), float(0.46), max(bIsRock, pIsDry.mul(0.8)))
+      const bumpPower = mix(float(0.22), float(0.52), max(bIsRock, pIsDry.mul(0.8)))
         .mul(mix(float(1.0), float(1.48), pCloseFade))
         .mul(bRiverSmooth);
       n.assign(safeNormalize(n.sub(vBump.mul(bumpPower.mul(4.2)))));
@@ -1036,16 +1105,17 @@ export function createPlanetTerrainMaterial(terrainUniforms = {}) {
     const wn = pWorldNorm;
     const sunDirN = pSunDirN;
     const sunDot = pSunDot;
-    const nightMask = max(revSmooth(0.14, -0.24, sunDot), uEclipse.mul(0.78));
+    // Use planet-wide radial sun elevation (pSunDotRad) so daytime mountain shadow faces never trigger night glow
+    const nightMask = max(revSmooth(0.14, -0.24, pSunDotRad), uEclipse.mul(0.78));
     const em = vec3(0.0).toVar();
 
     // Minerust Brick-DF 1-bounce GI + sunlit micro-voxel bevel highlight
     em.addAssign(pVoxBrickGi);
     If(pVoxBevel.greaterThan(0.005), () => {
-      const bSunLit = smoothstep(float(-0.08), float(0.32), sunDot).mul(
+      const bSunLit = smoothstep(float(0.05), float(0.45), sunDot).mul(
         float(1.0).sub(uEclipse.mul(0.72)),
       );
-      em.addAssign(vec3(0.95, 0.96, 0.92).mul(pVoxBevel).mul(bSunLit).mul(0.095));
+      em.addAssign(vec3(0.95, 0.96, 0.92).mul(pVoxBevel).mul(bSunLit).mul(0.048));
     });
 
     // Sparkling specular sunlight reflection on meandering rivers
@@ -1251,7 +1321,7 @@ export function createPlanetTerrainMaterial(terrainUniforms = {}) {
   })();
 
   mat.uniforms = terrainUniforms;
-  mat.customProgramCacheKey = () => 'eden-living-biomes-v10';
+  mat.customProgramCacheKey = () => 'eden-living-biomes-v11';
   return mat;
 }
 
