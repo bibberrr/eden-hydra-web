@@ -1,7 +1,10 @@
-// EDEN // HYDRA — Exact 42-Tool MCP-Compatible Sandbox API & Rival-God AI Agent (Phase 3 Moonshot)
+// EDEN // HYDRA — Exact 54-Tool MCP-Compatible Sandbox API & Rival-God AI Agent (Phase 3 + Exponential Evolution/Cosmos)
 // Inspired by clean-room MCP/agent automation concepts (ethanwiegert/agent-inception MIT).
 
 import { VOXEL_RIG_CATALOG } from './voxel-rigs.js';
+
+const EVO_PRESETS = ['oersoep', 'stam', 'kardashev1'];
+const COSMOS_BODY_IDS = ['eden', 'luna', 'ares', 'boreas', 'orbital_ring', 'dyson_swarm'];
 
 function createMulberry32(seed) {
   let a = (seed >>> 0) || 1;
@@ -29,7 +32,7 @@ function safeCloneSummary(value) {
   return String(value);
 }
 
-// Declarative MCP-compatible catalog — EXACTLY 42 tools across 7 categories.
+// Declarative MCP-compatible catalog — EXACTLY 54 tools across 9 categories.
 const TOOL_DEFS = [
   // ── 1. Voxel Core (6) ──────────────────────────────────────────────
   {
@@ -823,6 +826,379 @@ const TOOL_DEFS = [
       return { ok: true, name: String(args.name), result: res };
     },
   },
+
+  // ── 8. Exponential Evolution & DNA (6) ─────────────────────────────
+  {
+    name: 'evo.getState',
+    category: 'evo',
+    description: 'Return current evolution era, Kardashev rating, population, energy, selected species, and synth telemetry.',
+    inputSchema: { type: 'object', properties: {}, required: [] },
+    handler(ctx) {
+      const evo = ctx.evolution;
+      if (!evo) return { ok: false, error: 'ExponentialEvolutionEngine unavailable' };
+      const state = typeof evo.getState === 'function' ? evo.getState() : null;
+      const activeEra = typeof evo.getActiveEra === 'function' ? evo.getActiveEra() : null;
+      const selectedSpecies = typeof evo.getSelectedSpecies === 'function'
+        ? evo.getSelectedSpecies()
+        : (state?.selectedSpecies ?? null);
+      const synthTelemetry = typeof evo.getSynthTelemetry === 'function' ? evo.getSynthTelemetry() : null;
+      return {
+        ok: true,
+        era: state?.era ?? state?.activeEra ?? activeEra ?? null,
+        eraIndex: state?.eraIndex ?? activeEra?.index ?? null,
+        kardashev: state?.kardashev ?? null,
+        population: state?.population ?? null,
+        energy: state?.energy ?? state?.energyWatts ?? null,
+        energyWatts: state?.energyWatts ?? state?.energy ?? null,
+        timeScale: state?.timeScale ?? (typeof evo.getTimeScale === 'function' ? evo.getTimeScale() : null),
+        selectedSpecies,
+        synthTelemetry,
+        state,
+      };
+    },
+  },
+  {
+    name: 'evo.startPreset',
+    category: 'evo',
+    description: 'Reset exponential evolution to a starting preset (oersoep, stam, or kardashev1).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        preset: { type: 'string', enum: EVO_PRESETS },
+      },
+      required: ['preset'],
+    },
+    handler(ctx, args) {
+      const evo = ctx.evolution;
+      if (!evo || typeof evo.startPreset !== 'function') {
+        return { ok: false, error: 'ExponentialEvolutionEngine unavailable' };
+      }
+      const preset = String(args?.preset ?? '');
+      if (!EVO_PRESETS.includes(preset)) {
+        return { ok: false, error: `Invalid evolution preset: ${preset}` };
+      }
+      const result = evo.startPreset(preset);
+      return {
+        ok: true,
+        preset,
+        state: typeof evo.getState === 'function' ? evo.getState() : null,
+        result,
+      };
+    },
+  },
+  {
+    name: 'evo.advanceEra',
+    category: 'evo',
+    description: 'Advance exponential evolution forward by one or more eras (clamped 1..9).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        count: { type: 'number', minimum: 1, maximum: 9 },
+      },
+      required: [],
+    },
+    handler(ctx, args) {
+      const evo = ctx.evolution;
+      if (!evo || typeof evo.advanceEra !== 'function') {
+        return { ok: false, error: 'ExponentialEvolutionEngine unavailable' };
+      }
+      const rawCount = args?.count === undefined || args?.count === null ? 1 : Number(args.count);
+      const count = Number.isFinite(rawCount) ? Math.max(1, Math.min(9, Math.floor(rawCount))) : 1;
+      const results = [];
+      for (let i = 0; i < count; i++) {
+        results.push(evo.advanceEra());
+      }
+      return {
+        ok: true,
+        count,
+        steps: results.length,
+        result: results[results.length - 1] ?? null,
+        state: typeof evo.getState === 'function' ? evo.getState() : null,
+      };
+    },
+  },
+  {
+    name: 'evo.setTimeScale',
+    category: 'evo',
+    description: 'Set exponential evolution simulation timescale multiplier (clamped 1..1000).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        scale: { type: 'number', minimum: 1, maximum: 1000 },
+      },
+      required: ['scale'],
+    },
+    handler(ctx, args) {
+      const evo = ctx.evolution;
+      if (!evo || typeof evo.setTimeScale !== 'function') {
+        return { ok: false, error: 'ExponentialEvolutionEngine unavailable' };
+      }
+      const rawScale = Number(args?.scale);
+      if (!Number.isFinite(rawScale)) {
+        return { ok: false, error: 'Invalid time scale: expected a finite number' };
+      }
+      const scale = Math.max(1, Math.min(1000, rawScale));
+      const result = evo.setTimeScale(scale);
+      return { ok: true, scale, result };
+    },
+  },
+  {
+    name: 'evo.mutateSpecies',
+    category: 'evo',
+    description: 'Mutate a species branch in the phylogenetic tree with optional 6-gene DNA overrides.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        speciesId: { type: 'string' },
+        genes: { type: 'object' },
+      },
+      required: [],
+    },
+    handler(ctx, args) {
+      const evo = ctx.evolution;
+      if (!evo || typeof evo.mutateSpecies !== 'function') {
+        return { ok: false, error: 'ExponentialEvolutionEngine unavailable' };
+      }
+      const selected = typeof evo.getSelectedSpecies === 'function' ? evo.getSelectedSpecies() : null;
+      const speciesId = args?.speciesId ?? selected?.id ?? null;
+      const genes = args?.genes && typeof args.genes === 'object' ? args.genes : {};
+      const result = evo.mutateSpecies(speciesId, genes);
+      return { ok: true, speciesId, genes, result };
+    },
+  },
+  {
+    name: 'evo.getPhylogeneticTree',
+    category: 'evo',
+    description: 'Retrieve the full phylogenetic lineage tree of evolved species.',
+    inputSchema: { type: 'object', properties: {}, required: [] },
+    handler(ctx) {
+      const evo = ctx.evolution;
+      if (!evo || typeof evo.getPhylogeneticTree !== 'function') {
+        return { ok: false, error: 'ExponentialEvolutionEngine unavailable' };
+      }
+      const tree = evo.getPhylogeneticTree();
+      const count = Array.isArray(tree) ? tree.length : (Array.isArray(tree?.nodes) ? tree.nodes.length : 0);
+      return { ok: true, count, tree };
+    },
+  },
+
+  // ── 9. Cosmos, Megastructures & Great Filters (6) ──────────────────
+  {
+    name: 'cosmos.getState',
+    category: 'cosmos',
+    description: 'Return active celestial body, gravity, megastructure integrity counts, totalBlocksCarved, and kardashevPenalty.',
+    inputSchema: { type: 'object', properties: {}, required: [] },
+    handler(ctx) {
+      const cosmos = ctx.cosmos;
+      if (!cosmos || typeof cosmos.getState !== 'function') {
+        return { ok: false, error: 'CosmosSolarSystemManager unavailable' };
+      }
+      const state = cosmos.getState();
+      const activeBody = typeof cosmos.getActiveBody === 'function' ? cosmos.getActiveBody() : null;
+      return {
+        ok: true,
+        activeBody: activeBody ?? state?.activeBody ?? state?.activeBodyId ?? null,
+        activeBodyId: state?.activeBodyId ?? activeBody?.id ?? null,
+        gravity: state?.activeGravity ?? activeBody?.gravity ?? null,
+        integrity: {
+          overallIntegrity: state?.overallIntegrity ?? null,
+          megacitiesIntact: state?.megacitiesIntact ?? null,
+          megacitiesTotal: state?.megacitiesTotal ?? null,
+          ringIntact: state?.ringIntact ?? null,
+          ringTotal: state?.ringTotal ?? null,
+          dysonIntact: state?.dysonIntact ?? null,
+          dysonTotal: state?.dysonTotal ?? null,
+          coloniesIntact: state?.coloniesIntact ?? null,
+          coloniesTotal: state?.coloniesTotal ?? null,
+          asteroidsIntact: state?.asteroidsIntact ?? null,
+          asteroidsTotal: state?.asteroidsTotal ?? null,
+          fleetsActive: state?.fleetsActive ?? null,
+          destroyedStructures: state?.destroyedStructures ?? null,
+        },
+        totalBlocksCarved: state?.totalBlocksCarved ?? 0,
+        kardashevPenalty: state?.kardashevPenalty ?? 0,
+        state,
+      };
+    },
+  },
+  {
+    name: 'cosmos.focusBody',
+    category: 'cosmos',
+    description: 'Smoothly focus the camera on one of the 6 solar system bodies or megastructures.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        bodyId: { type: 'string', enum: COSMOS_BODY_IDS },
+      },
+      required: ['bodyId'],
+    },
+    handler(ctx, args) {
+      const cosmos = ctx.cosmos;
+      if (!cosmos || typeof cosmos.focusBody !== 'function') {
+        return { ok: false, error: 'CosmosSolarSystemManager unavailable' };
+      }
+      const bodyId = String(args?.bodyId ?? '');
+      if (!COSMOS_BODY_IDS.includes(bodyId)) {
+        return { ok: false, error: `Invalid bodyId: ${bodyId}` };
+      }
+      const result = cosmos.focusBody(bodyId, ctx.renderer ?? null);
+      if (result && typeof result === 'object' && result.ok === false) {
+        return { ok: false, bodyId, error: result.error ?? 'Failed to focus body', result };
+      }
+      return { ok: true, bodyId, result };
+    },
+  },
+  {
+    name: 'cosmos.diveToBody',
+    category: 'cosmos',
+    description: 'Dive in FPS mode onto a celestial body or orbital megastructure deck with local gravity.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        bodyId: { type: 'string', enum: COSMOS_BODY_IDS },
+      },
+      required: ['bodyId'],
+    },
+    handler(ctx, args) {
+      const cosmos = ctx.cosmos;
+      if (!cosmos || typeof cosmos.diveToBody !== 'function') {
+        return { ok: false, error: 'CosmosSolarSystemManager unavailable' };
+      }
+      const bodyId = String(args?.bodyId ?? '');
+      if (!COSMOS_BODY_IDS.includes(bodyId)) {
+        return { ok: false, error: `Invalid bodyId: ${bodyId}` };
+      }
+      const result = cosmos.diveToBody(bodyId, ctx.renderer ?? null);
+      if (result && typeof result === 'object' && result.ok === false) {
+        return { ok: false, bodyId, error: result.error ?? 'Failed to dive to body', result };
+      }
+      return { ok: true, bodyId, gravity: result?.gravity ?? null, result };
+    },
+  },
+  {
+    name: 'cosmos.voxelBlast',
+    category: 'cosmos',
+    description: 'Apply a pure full-voxel blast carving blocks out of deployed megastructures, colonies, fleets, or asteroids.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        targetId: { type: 'string' },
+        position: {
+          type: 'array',
+          items: { type: 'number' },
+          minItems: 3,
+          maxItems: 3,
+        },
+        radius: { type: 'number', minimum: 0.5 },
+        damage: { type: 'number', minimum: 1 },
+      },
+      required: [],
+    },
+    handler(ctx, args) {
+      const cosmos = ctx.cosmos;
+      if (!cosmos || typeof cosmos.applyVoxelBlast !== 'function') {
+        return { ok: false, error: 'CosmosSolarSystemManager unavailable' };
+      }
+      const posArg = args?.position;
+      let worldPos;
+      if (Array.isArray(posArg) && posArg.length >= 3) {
+        worldPos = {
+          x: Number(posArg[0]) || 0,
+          y: Number(posArg[1]) || 0,
+          z: Number(posArg[2]) || 0,
+        };
+      } else if (posArg && typeof posArg === 'object') {
+        worldPos = {
+          x: Number(posArg.x) || 0,
+          y: Number(posArg.y) || 0,
+          z: Number(posArg.z) || 0,
+        };
+      } else {
+        worldPos = args?.targetId ? null : { x: 0, y: 66, z: 0 };
+      }
+      const radius = Number.isFinite(args?.radius) ? Math.max(0.5, Number(args.radius)) : 6;
+      const damage = Number.isFinite(args?.damage) ? Math.max(1, Number(args.damage)) : 80;
+      const opts = args?.targetId ? { targetId: String(args.targetId) } : {};
+      const result = cosmos.applyVoxelBlast(worldPos, radius, damage, opts);
+      return {
+        ok: true,
+        targetId: opts.targetId ?? null,
+        position: worldPos ? [worldPos.x, worldPos.y, worldPos.z] : (result?.point ? [result.point.x, result.point.y, result.point.z] : null),
+        radius,
+        damage,
+        result,
+      };
+    },
+  },
+  {
+    name: 'cosmos.setGreatFilters',
+    category: 'cosmos',
+    description: 'Toggle Great Filters on/off, trigger a specific crisis filter, or activate Planetary Defense.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        enabled: { type: 'boolean' },
+        trigger: { type: 'string' },
+        defense: { type: 'boolean' },
+      },
+      required: [],
+    },
+    handler(ctx, args) {
+      const geo = ctx.geopolitics;
+      if (!geo) return { ok: false, error: 'GeopoliticsFiltersEngine unavailable' };
+      let filtersEnabled = typeof geo.areFiltersEnabled === 'function' ? geo.areFiltersEnabled() : null;
+      let triggered = null;
+      let defense = null;
+      let didSomething = false;
+
+      if (typeof args?.enabled === 'boolean' && typeof geo.setFiltersEnabled === 'function') {
+        filtersEnabled = geo.setFiltersEnabled(args.enabled);
+        didSomething = true;
+      }
+      if (typeof args?.trigger === 'string' && args.trigger.length > 0 && typeof geo.triggerFilter === 'function') {
+        triggered = geo.triggerFilter(args.trigger);
+        didSomething = true;
+      }
+      if (args?.defense === true && typeof geo.activatePlanetaryDefense === 'function') {
+        defense = geo.activatePlanetaryDefense();
+        didSomething = true;
+      }
+
+      if (!didSomething) {
+        return { ok: false, error: 'No valid Great Filters action requested or handler unavailable' };
+      }
+      if (typeof args?.trigger === 'string' && args.trigger.length > 0 && !triggered && typeof args?.enabled !== 'boolean' && args?.defense !== true) {
+        return { ok: false, error: `Unknown Great Filter: ${args.trigger}` };
+      }
+      return {
+        ok: true,
+        filtersEnabled,
+        triggered,
+        defense,
+        state: typeof geo.getState === 'function' ? geo.getState() : null,
+      };
+    },
+  },
+  {
+    name: 'cosmos.restoreCosmos',
+    category: 'cosmos',
+    description: 'Losslessly restore all destructible voxel megastructures, colonies, asteroids, and fleets across the solar system.',
+    inputSchema: { type: 'object', properties: {}, required: [] },
+    handler(ctx) {
+      const cosmos = ctx.cosmos;
+      if (!cosmos) return { ok: false, error: 'CosmosSolarSystemManager unavailable' };
+      const fn = typeof cosmos.restoreAll === 'function'
+        ? cosmos.restoreAll
+        : (typeof cosmos.restoreCosmos === 'function' ? cosmos.restoreCosmos : null);
+      if (!fn) return { ok: false, error: 'Cosmos restore method unavailable' };
+      const result = fn.call(cosmos);
+      return {
+        ok: true,
+        result,
+        state: typeof cosmos.getState === 'function' ? cosmos.getState() : null,
+      };
+    },
+  },
 ];
 
 const TOOL_MAP = new Map(TOOL_DEFS.map((t) => [t.name, t]));
@@ -849,14 +1225,35 @@ export class EdenSandboxApi {
     const phase2 = win?.__edenPhase2 ?? null;
     const settingsRt = win?.__edenSettings?.runtime ?? null;
     const destroyWin = win?.__edenDestroy ?? null;
+    const expWin = win?.__edenGenesisExp ?? null;
     const genesis = this._deps.genesis ?? win?.__edenGenesis ?? settingsRt?.genesis ?? null;
     const pipeline = settingsRt?.pipeline ?? null;
+
+    const evolution = this._deps.evolution
+      ?? expWin?.evolution
+      ?? genesis?.getEvolution?.()
+      ?? win?.__edenGenesis?.getEvolution?.()
+      ?? null;
+    const cosmos = this._deps.cosmos
+      ?? expWin?.cosmos
+      ?? genesis?.getCosmos?.()
+      ?? win?.__edenGenesis?.getCosmos?.()
+      ?? null;
+    const geopolitics = this._deps.geopolitics
+      ?? expWin?.geopolitics
+      ?? genesis?.getGeopolitics?.()
+      ?? win?.__edenGenesis?.getGeopolitics?.()
+      ?? null;
 
     return {
       voxelCore: this._deps.voxelCore ?? phase3?.voxelCore ?? null,
       rigManager: this._deps.rigManager ?? phase3?.rigManager ?? null,
       civEngine: this._deps.civEngine ?? phase3?.civEngine ?? genesis?.getEmergentCiv?.() ?? null,
       genesis,
+      evolution,
+      cosmos,
+      geopolitics,
+      renderer: this._deps.renderer ?? pipeline?.planet?.renderer ?? pipeline?.renderer ?? null,
       planet: this._deps.planet ?? pipeline?.planet ?? null,
       planetDestruction: this._deps.planetDestruction ?? destroyWin?.planetDestruction ?? pipeline?.planetDestruction ?? null,
       arsenal: this._deps.arsenal ?? destroyWin?.arsenal ?? null,
@@ -949,6 +1346,7 @@ export class EdenSandboxApi {
 
 const RIVAL_RIG_KINDS = ['voxel-rover', 'voxel-skiff', 'voxel-turret'];
 const RIVAL_WEATHERS = ['clear', 'cloudy', 'rain', 'storm', 'fog'];
+const RIVAL_DNA_GENES = ['size', 'speed', 'armor', 'biolum', 'intelligence', 'metabolism'];
 const RIVAL_WHISPERS = [
   'The Rival Architect claims the high plateau!',
   'Build faster, mortals — the iron sky is watching.',
@@ -1000,8 +1398,42 @@ export class RivalGodAgent {
   }
 
   _pickAction() {
+    const ctx = typeof this._api?._resolveContext === 'function' ? this._api._resolveContext() : null;
+    const hasEvo = Boolean(ctx?.evolution && typeof ctx.evolution.mutateSpecies === 'function');
+    const hasCosmos = Boolean(ctx?.cosmos && typeof ctx.cosmos.applyVoxelBlast === 'function');
     const roll = this._rand();
-    if (roll < 0.28) {
+
+    let tRig = 0.28;
+    let tWhisper = 0.50;
+    let tWeather = 0.68;
+    let tMeteor = 0.84;
+    let tHeal = 1.0;
+    let tMutate = 1.0;
+
+    if (hasEvo && hasCosmos) {
+      tRig = 0.20;
+      tWhisper = 0.35;
+      tWeather = 0.48;
+      tMeteor = 0.60;
+      tHeal = 0.70;
+      tMutate = 0.85;
+    } else if (hasEvo) {
+      tRig = 0.24;
+      tWhisper = 0.41;
+      tWeather = 0.55;
+      tMeteor = 0.69;
+      tHeal = 0.82;
+      tMutate = 1.0;
+    } else if (hasCosmos) {
+      tRig = 0.24;
+      tWhisper = 0.41;
+      tWeather = 0.55;
+      tMeteor = 0.69;
+      tHeal = 0.82;
+      tMutate = 0.82;
+    }
+
+    if (roll < tRig) {
       const kind = RIVAL_RIG_KINDS[Math.floor(this._rand() * RIVAL_RIG_KINDS.length)];
       return {
         action: 'spawn_rig',
@@ -1011,7 +1443,7 @@ export class RivalGodAgent {
         args: { kind },
       };
     }
-    if (roll < 0.50) {
+    if (roll < tWhisper) {
       const text = RIVAL_WHISPERS[Math.floor(this._rand() * RIVAL_WHISPERS.length)];
       return {
         action: 'whisper',
@@ -1021,7 +1453,7 @@ export class RivalGodAgent {
         args: { text, kind: 'rival' },
       };
     }
-    if (roll < 0.68) {
+    if (roll < tWeather) {
       const weather = RIVAL_WEATHERS[Math.floor(this._rand() * RIVAL_WEATHERS.length)];
       return {
         action: 'shift_weather',
@@ -1031,7 +1463,7 @@ export class RivalGodAgent {
         args: { weather },
       };
     }
-    if (roll < 0.84) {
+    if (roll < tMeteor) {
       const count = 2 + Math.floor(this._rand() * 3);
       return {
         action: 'meteor_pulse',
@@ -1041,13 +1473,42 @@ export class RivalGodAgent {
         args: { count },
       };
     }
-    const amount = 0.35 + Math.round(this._rand() * 30) / 100;
+    if (roll < tHeal) {
+      const amount = 0.35 + Math.round(this._rand() * 30) / 100;
+      return {
+        action: 'heal_craters',
+        icon: '💧',
+        label: `Rival God mended craters (+${Math.round(amount * 100)}%)`,
+        tool: 'world.healCraters',
+        args: { amount },
+      };
+    }
+    if (hasEvo && roll < tMutate) {
+      const gene = RIVAL_DNA_GENES[Math.floor(this._rand() * RIVAL_DNA_GENES.length)];
+      const value = Math.round((0.25 + this._rand() * 0.7) * 100) / 100;
+      return {
+        action: 'mutate_species',
+        icon: '🧬',
+        label: `Rival God mutated species DNA (${gene}→${Math.round(value * 100)}%)`,
+        tool: 'evo.mutateSpecies',
+        args: { genes: { [gene]: value } },
+      };
+    }
+    const targetRing = this._rand() < 0.5;
+    const angle = this._rand() * Math.PI * 2;
+    const orbitR = targetRing ? 66 : 240;
+    const px = Math.round(Math.cos(angle) * orbitR * 100) / 100;
+    const py = Math.round((this._rand() - 0.5) * 6 * 100) / 100;
+    const pz = Math.round(Math.sin(angle) * orbitR * 100) / 100;
+    const radius = 5;
+    const damage = 35;
+    const targetLabel = targetRing ? 'orbital ring' : 'asteroid belt';
     return {
-      action: 'heal_craters',
-      icon: '💧',
-      label: `Rival God mended craters (+${Math.round(amount * 100)}%)`,
-      tool: 'world.healCraters',
-      args: { amount },
+      action: 'cosmos_skirmish',
+      icon: '💥',
+      label: `Rival God struck the ${targetLabel} (r=${radius})`,
+      tool: 'cosmos.voxelBlast',
+      args: { position: [px, py, pz], radius, damage },
     };
   }
 

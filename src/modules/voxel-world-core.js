@@ -32,7 +32,7 @@ const DEFAULT_FACE_SHADE = Object.freeze([
   0.80, // -Z
 ]);
 
-/** All 21 unified voxel entity kinds in Planet Eden. */
+/** All 33 unified voxel entity kinds in Planet Eden. */
 export const VOXEL_ENTITY_KINDS = Object.freeze([
   // 4 Voxel Trees
   'rainforest',
@@ -60,6 +60,21 @@ export const VOXEL_ENTITY_KINDS = Object.freeze([
   // 2 Voxel Landmarks / Crystals
   'voxel_crystal',
   'voxel_obelisk',
+  // 4 Evolution Phenotypes
+  'evo_microbe',
+  'evo_aquatic',
+  'evo_apex',
+  'evo_cyborg',
+  // 5-Tier Megacity & Space Infrastructure
+  'city_stone',
+  'city_metro',
+  'city_arcology',
+  'city_spaceport',
+  'city_tether',
+  // 3 Cosmos & Fleet Assets
+  'voxel_starship',
+  'voxel_ring_seg',
+  'voxel_dyson_node',
 ]);
 
 /** @type {Map<string, THREE.BufferGeometry>} */
@@ -1241,7 +1256,7 @@ function _buildOrgHuman() {
 /* 5 Voxel Tribe Buildings (warm glowing door/windows, pitched roofs, y=0)    */
 /* ========================================================================== */
 
-function _buildBldHut() {
+function _sculptBldHut() {
   const s = _createSculptor(9, 10, 9);
   const stone = s.addMat(0x7c746c, 0);
   const wall = s.addMat(0xb6956e, 0);
@@ -1271,7 +1286,11 @@ function _buildBldHut() {
   // Chimney
   s.box(6, 6, 2, 6, 9, 2, chimney);
 
-  return _finalizeVoxelAsset(s, { targetHeight: 1.55, name: 'VoxelBld_hut' });
+  return s;
+}
+
+function _buildBldHut() {
+  return _finalizeVoxelAsset(_sculptBldHut(), { targetHeight: 1.55, name: 'VoxelBld_hut' });
 }
 
 function _buildBldFarm() {
@@ -1440,6 +1459,742 @@ function _buildVoxelObelisk() {
   return _finalizeVoxelAsset(s, { targetHeight: 1.85, name: 'VoxelLandmark_obelisk' });
 }
 
+/* ========================================================================== */
+/* Color Helpers for Procedural DNA & Debris Hex Extraction                   */
+/* ========================================================================== */
+
+function _hslToHex(h, s, l) {
+  const hue = ((h % 1) + 1) % 1;
+  const sat = _clamp(s, 0, 1);
+  const lig = _clamp(l, 0, 1);
+  const c = (1 - Math.abs(2 * lig - 1)) * sat;
+  const hp = hue * 6;
+  const x = c * (1 - Math.abs((hp % 2) - 1));
+  let r1 = 0;
+  let g1 = 0;
+  let b1 = 0;
+  if (hp < 1) { r1 = c; g1 = x; }
+  else if (hp < 2) { r1 = x; g1 = c; }
+  else if (hp < 3) { g1 = c; b1 = x; }
+  else if (hp < 4) { g1 = x; b1 = c; }
+  else if (hp < 5) { r1 = x; b1 = c; }
+  else { r1 = c; b1 = x; }
+  const m = lig - c * 0.5;
+  const r = Math.round(_clamp(r1 + m, 0, 1) * 255);
+  const g = Math.round(_clamp(g1 + m, 0, 1) * 255);
+  const b = Math.round(_clamp(b1 + m, 0, 1) * 255);
+  return ((r & 0xff) << 16) | ((g & 0xff) << 8) | (b & 0xff);
+}
+
+function _blendHex(hexA, hexB, t) {
+  const k = _clamp(t, 0, 1);
+  const inv = 1 - k;
+  const ar = (hexA >> 16) & 0xff;
+  const ag = (hexA >> 8) & 0xff;
+  const ab = hexA & 0xff;
+  const br = (hexB >> 16) & 0xff;
+  const bg = (hexB >> 8) & 0xff;
+  const bb = hexB & 0xff;
+  const r = Math.round(ar * inv + br * k);
+  const g = Math.round(ag * inv + bg * k);
+  const b = Math.round(ab * inv + bb * k);
+  return ((r & 0xff) << 16) | ((g & 0xff) << 8) | (b & 0xff);
+}
+
+function _decodedToHex(decoded) {
+  const r = Math.round(_clamp(decoded.r, 0, 1) * 255) & 0xff;
+  const g = Math.round(_clamp(decoded.g, 0, 1) * 255) & 0xff;
+  const b = Math.round(_clamp(decoded.b, 0, 1) * 255) & 0xff;
+  return (r << 16) | (g << 8) | b;
+}
+
+/* ========================================================================== */
+/* 4 Voxel Evolution Phenotypes (Stage 0..3 canonical assets)                 */
+/* ========================================================================== */
+
+function _sculptEvoMicrobe(rng) {
+  const s = _createSculptor(13, 11, 13);
+  const membrane = s.addMat(0x28b8c8, 0.35);
+  const cytoplasm = s.addMat(0x4be6d8, 0.55);
+  const nucleus = s.addMat(0x9b6dff, 0, true);
+  const organelle = s.addMat(0x4dff9e, 0.6, true);
+  const cilia = s.addMat(0x76f0ff, 1.0);
+
+  const cx = 6;
+  const cy = 5;
+  const cz = 6;
+  s.ellipsoid(cx, cy, cz, 3.6, 2.8, 3.6, (_x, _y, _z, dy) => (dy > 0.25 ? cytoplasm : membrane), 0.14, rng);
+  // Lobed pseudopods
+  s.ellipsoid(cx + 3.0, cy, cz + 1.0, 1.5, 1.3, 1.4, membrane, 0.08, rng);
+  s.ellipsoid(cx - 2.8, cy + 0.5, cz - 1.2, 1.5, 1.2, 1.4, cytoplasm, 0.08, rng);
+  // Glowing nucleus peeking through dorsal pore
+  s.ellipsoid(cx, cy + 1.0, cz, 1.4, 1.3, 1.4, nucleus, 0, rng);
+  // Bioluminescent vacuoles
+  s.set(cx + 2, cy + 2, cz, organelle);
+  s.set(cx - 2, cy + 2, cz + 1, organelle);
+  s.set(cx, cy - 2, cz + 3, organelle);
+  s.set(cx + 1, cy + 1, cz - 3, organelle);
+  // Undulating cilia & trailing flagellum
+  s.line(cx, cy, cz - 3, cx + (rng() > 0.5 ? 1 : -1), cy + 1, 0, 0.4, 0.15, cilia);
+  s.set(cx + 4, cy + 1, cz, cilia);
+  s.set(cx - 4, cy - 1, cz, cilia);
+  s.set(cx, cy + 4, cz, cilia);
+  s.set(cx + 2, cy, cz + 4, cilia);
+  s.set(cx - 2, cy, cz + 4, cilia);
+
+  return s;
+}
+
+function _buildEvoMicrobe(rng) {
+  return _finalizeVoxelAsset(_sculptEvoMicrobe(rng), {
+    targetHeight: 0.95,
+    rootAtZero: false,
+    centerY: true,
+    name: 'VoxelEvo_microbe',
+  });
+}
+
+function _sculptEvoAquatic(rng) {
+  const s = _createSculptor(11, 9, 17);
+  const back = s.addMat(0x165e92, 0);
+  const flank = s.addMat(0x2898c8, 0);
+  const belly = s.addMat(0x88e6f4, 0);
+  const fin = s.addMat(0x2bd6d0, 1.0);
+  const glow = s.addMat(0x4effe4, 0.4, true);
+  const eye = s.addMat(0xffd85c, 0, true);
+
+  const cx = 5;
+  const cy = 4;
+  // Streamlined hydrodynamic torso along +Z
+  s.ellipsoid(cx, cy, 9.2, 2.2, 2.3, 5.4, (_x, _y, _z, dy) => (dy > 0.25 ? back : dy < -0.3 ? belly : flank), 0.04, rng);
+  // Snout ridge
+  s.box(cx - 1, cy - 1, 13, cx + 1, cy, 15, flank);
+  s.set(cx, cy, 16, back);
+  // Golden eyes
+  s.set(cx - 2, cy + 1, 12, eye);
+  s.set(cx + 2, cy + 1, 12, eye);
+  // Bioluminescent lateral spots
+  for (let z = 6; z <= 11; z += 2) {
+    s.set(cx - 2, cy, z, glow);
+    s.set(cx + 2, cy, z, glow);
+  }
+  // Swept dorsal crest
+  s.line(cx, cy + 2, 10, cx, cy + 4, 6, 0.45, 0.2, fin);
+  s.box(cx, cy + 2, 7, cx, cy + 3, 9, fin);
+  // Swept pectoral fins
+  s.line(cx - 2, cy - 1, 10, 0, cy - 1, 6, 0.5, 0.2, fin);
+  s.line(cx + 2, cy - 1, 10, 10, cy - 1, 6, 0.5, 0.2, fin);
+  // Narrow caudal peduncle & forked tail fin
+  s.box(cx, cy - 1, 3, cx, cy + 1, 5, back);
+  s.line(cx, cy, 3, cx, cy + 3, 0, 0.4, 0.2, fin);
+  s.line(cx, cy, 3, cx, cy - 3, 0, 0.4, 0.2, fin);
+  s.set(cx, cy, 1, glow);
+
+  return s;
+}
+
+function _buildEvoAquatic(rng) {
+  return _finalizeVoxelAsset(_sculptEvoAquatic(rng), {
+    targetHeight: 0.78,
+    rootAtZero: false,
+    centerY: true,
+    name: 'VoxelEvo_aquatic',
+  });
+}
+
+function _sculptEvoApex(rng) {
+  const s = _createSculptor(11, 12, 17);
+  const hide = s.addMat(0x5c2d28, 0);
+  const muscle = s.addMat(0x9a3d2e, 0);
+  const armor = s.addMat(0x2c2832, 0);
+  const spine = s.addMat(0xd99e52, 0);
+  const eye = s.addMat(0xffd038, 0, true);
+  const glow = s.addMat(0xff5a3c, 0, true);
+
+  const cx = 5;
+  // Clawed hind legs (resting at y=0)
+  for (const side of [-1, 1]) {
+    const lx = cx + side * 3;
+    s.box(lx, 0, 5, lx, 1, 7, armor);
+    s.box(lx, 2, 5, lx, 4, 6, muscle);
+    s.set(lx, 0, 8, spine);
+    // Powerful forelegs
+    s.box(lx, 0, 10, lx, 1, 11, armor);
+    s.box(lx, 2, 10, lx, 4, 11, hide);
+    s.set(lx, 0, 12, spine);
+  }
+  // Barrel chest & muscular torso
+  s.box(cx - 2, 4, 5, cx + 2, 7, 11, hide);
+  s.box(cx - 3, 5, 8, cx + 3, 7, 11, muscle);
+  // Armored dorsal carapace & jagged spine ridge
+  s.box(cx - 2, 8, 5, cx + 2, 8, 11, armor);
+  for (let z = 5; z <= 11; z += 2) {
+    s.set(cx, 9, z, spine);
+  }
+  // Bioluminescent flank streaks
+  s.set(cx - 3, 6, 9, glow);
+  s.set(cx + 3, 6, 9, glow);
+  s.set(cx - 2, 6, 6, glow);
+  s.set(cx + 2, 6, 6, glow);
+  // Fierce horned skull & jaws
+  s.box(cx - 2, 6, 12, cx + 2, 9, 15, hide);
+  s.box(cx - 1, 6, 15, cx + 1, 7, 16, armor);
+  s.set(cx - 1, 5, 16, spine);
+  s.set(cx + 1, 5, 16, spine);
+  s.set(cx - 2, 8, 14, eye);
+  s.set(cx + 2, 8, 14, eye);
+  // Swept horns
+  s.line(cx - 2, 9, 13, cx - 3, 11, 11 + (rng() > 0.5 ? 0 : 0), 0.45, 0.15, spine);
+  s.line(cx + 2, 9, 13, cx + 3, 11, 11, 0.45, 0.15, spine);
+  // Counterweight armored tail
+  s.line(cx, 6, 5, cx, 4, 0, 1.0, 0.25, hide);
+  s.set(cx, 5, 2, spine);
+  s.set(cx, 5, 0, glow);
+
+  return s;
+}
+
+function _buildEvoApex(rng) {
+  return _finalizeVoxelAsset(_sculptEvoApex(rng), {
+    targetHeight: 1.45,
+    name: 'VoxelEvo_apex',
+  });
+}
+
+function _sculptEvoCyborg() {
+  const s = _createSculptor(11, 15, 7);
+  const hull = s.addMat(0xcad4e0, 0);
+  const frame = s.addMat(0x2f3a48, 0);
+  const trim = s.addMat(0x4e6078, 0);
+  const visor = s.addMat(0x38f6ff, 0, true);
+  const core = s.addMat(0x48ffd8, 0, true);
+  const halo = s.addMat(0xffc956, 0.2, true);
+
+  const cx = 5;
+  const cz = 3;
+  // Armored hydraulic legs
+  for (const side of [-1, 1]) {
+    const lx = cx + side;
+    s.box(lx, 0, cz - 1, lx, 0, cz + 1, frame);
+    s.box(lx, 1, cz, lx, 5, cz, trim);
+    s.set(lx, 3, cz + 1, hull);
+  }
+  // Tapered pelvis & armored chest
+  s.box(cx - 1, 5, cz - 1, cx + 1, 6, cz + 1, frame);
+  s.box(cx - 2, 7, cz - 1, cx + 2, 10, cz + 1, hull);
+  // Glowing fusion chest core
+  s.set(cx, 8, cz + 1, core);
+  s.set(cx, 9, cz + 1, core);
+  // Sculpted shoulder pauldrons & articulated arms
+  for (const side of [-1, 1]) {
+    s.box(cx + side * 3, 9, cz - 1, cx + side * 4, 10, cz + 1, hull);
+    s.box(cx + side * 3, 6, cz, cx + side * 3, 8, cz, frame);
+    s.set(cx + side * 3, 5, cz + 1, visor);
+  }
+  // Sleek cranium & full-width glowing visor
+  s.box(cx - 1, 11, cz - 1, cx + 1, 13, cz + 1, hull);
+  s.box(cx - 1, 12, cz + 1, cx + 1, 12, cz + 1, visor);
+  // Dorsal neural pack & golden crown halo
+  s.box(cx - 1, 8, cz - 2, cx + 1, 10, cz - 2, frame);
+  s.set(cx - 1, 11, cz - 2, visor);
+  s.set(cx + 1, 11, cz - 2, visor);
+  s.box(cx - 2, 14, cz - 1, cx + 2, 14, cz - 1, halo);
+  s.set(cx - 2, 14, cz, halo);
+  s.set(cx + 2, 14, cz, halo);
+
+  return s;
+}
+
+function _buildEvoCyborg() {
+  return _finalizeVoxelAsset(_sculptEvoCyborg(), {
+    targetHeight: 1.75,
+    name: 'VoxelEvo_cyborg',
+  });
+}
+
+/* ========================================================================== */
+/* 5-Tier Megacity & Space Infrastructure                                     */
+/* ========================================================================== */
+
+function _sculptCityStone() {
+  const s = _createSculptor(15, 13, 15);
+  const stoneDark = s.addMat(0x5d5952, 0);
+  const stone = s.addMat(0x888176, 0);
+  const stoneLight = s.addMat(0xaba396, 0);
+  const roof = s.addMat(0xb64a2e, 0);
+  const banner = s.addMat(0xd99b26, 0.25);
+  const glow = s.addMat(0xffbe4a, 0, true);
+
+  // Courtyard plinth
+  s.box(0, 0, 0, 14, 0, 14, stoneDark);
+  // Fortified perimeter curtain wall
+  s.box(1, 1, 1, 13, 3, 13, stone);
+  s.box(2, 1, 2, 12, 3, 12, 0);
+  // Crenellations
+  for (let i = 1; i <= 13; i += 2) {
+    s.set(i, 4, 1, stoneLight);
+    s.set(i, 4, 13, stoneLight);
+    s.set(1, 4, i, stoneLight);
+    s.set(13, 4, i, stoneLight);
+  }
+  // Glowing arched main gate
+  s.box(6, 1, 13, 8, 2, 13, glow);
+  s.set(7, 3, 13, glow);
+  // Corner watchtowers
+  for (const tx of [1, 12]) {
+    for (const tz of [1, 12]) {
+      s.box(tx, 1, tz, tx + 1, 6, tz + 1, stoneDark);
+      s.box(tx, 7, tz, tx + 1, 7, tz + 1, roof);
+    }
+  }
+  s.set(1, 5, 13, glow);
+  s.set(13, 5, 13, glow);
+  // Stepped central citadel keep
+  s.box(4, 1, 4, 10, 5, 10, stoneLight);
+  s.box(5, 6, 5, 9, 8, 9, stone);
+  s.box(6, 9, 6, 8, 10, 8, roof);
+  s.box(7, 11, 7, 7, 12, 7, banner);
+  // Keep warm windows
+  for (const y of [3, 7]) {
+    s.set(6, y, 10, glow);
+    s.set(8, y, 10, glow);
+    s.set(7, y, 4, glow);
+  }
+  s.set(7, 7, 9, glow);
+
+  return s;
+}
+
+function _buildCityStone() {
+  return _finalizeVoxelAsset(_sculptCityStone(), { targetHeight: 1.9, name: 'VoxelCity_stone' });
+}
+
+function _sculptCityMetro() {
+  const s = _createSculptor(15, 19, 15);
+  const plaza = s.addMat(0x3a404a, 0);
+  const concrete = s.addMat(0x7c8694, 0);
+  const glass = s.addMat(0x28567c, 0);
+  const steel = s.addMat(0xb6c4d4, 0);
+  const winCyan = s.addMat(0x5ae2ff, 0, true);
+  const winWarm = s.addMat(0xffd27a, 0, true);
+  const beacon = s.addMat(0xff4252, 0, true);
+
+  // Urban plaza base
+  s.box(0, 0, 0, 14, 0, 14, plaza);
+  // Primary setback skyscraper (left-rear)
+  s.box(1, 1, 1, 7, 6, 7, concrete);
+  s.box(2, 7, 2, 6, 13, 6, glass);
+  s.box(3, 14, 3, 5, 15, 5, steel);
+  // Vertical window bands on primary tower
+  for (let y = 2; y <= 12; y += 2) {
+    s.box(2, y, 7, 6, y, 7, y <= 6 ? winWarm : winCyan);
+    s.box(7, y, 2, 7, y, 6, y % 4 === 0 ? winWarm : winCyan);
+    s.box(2, y, 1, 6, y, 1, winCyan);
+    s.box(1, y, 2, 1, y, 6, winCyan);
+  }
+  for (let y = 8; y <= 12; y += 2) {
+    s.box(3, y, 6, 5, y, 6, winCyan);
+    s.box(6, y, 3, 6, y, 5, winWarm);
+  }
+  // Rooftop mast & aviation beacon
+  s.box(4, 16, 4, 4, 17, 4, steel);
+  s.set(4, 18, 4, beacon);
+
+  // Secondary office tower (right-front)
+  s.box(8, 1, 6, 13, 9, 12, steel);
+  s.box(9, 10, 7, 12, 11, 11, glass);
+  for (let y = 2; y <= 8; y += 2) {
+    s.box(9, y, 12, 12, y, 12, winWarm);
+    s.box(13, y, 7, 13, y, 11, winCyan);
+  }
+  // Elevated glowing skybridge connecting both towers
+  s.box(6, 5, 7, 8, 6, 8, steel);
+  s.box(7, 5, 8, 7, 5, 8, winCyan);
+
+  // Street-level plaza light strips
+  s.box(2, 1, 12, 6, 1, 12, winWarm);
+
+  return s;
+}
+
+function _buildCityMetro() {
+  return _finalizeVoxelAsset(_sculptCityMetro(), { targetHeight: 2.6, name: 'VoxelCity_metro' });
+}
+
+function _sculptCityArcology() {
+  const s = _createSculptor(17, 21, 17);
+  const base = s.addMat(0x2d3748, 0);
+  const shell = s.addMat(0xdce6f0, 0);
+  const atrium = s.addMat(0x3ba8e6, 0);
+  const garden = s.addMat(0x38b858, 1.0);
+  const glow = s.addMat(0x52ffec, 0, true);
+  const gold = s.addMat(0xffd25a, 0, true);
+
+  // Massive eco-plinth
+  s.box(0, 0, 0, 16, 1, 16, base);
+  // 5 sweeping pyramidal terraced tiers with recessed sky gardens
+  const tiers = [
+    { r: 7, y0: 2, y1: 4 },
+    { r: 6, y0: 5, y1: 7 },
+    { r: 5, y0: 8, y1: 10 },
+    { r: 4, y0: 11, y1: 13 },
+    { r: 2, y0: 14, y1: 16 },
+  ];
+  const cx = 8;
+  const cz = 8;
+  for (let i = 0; i < tiers.length; i++) {
+    const t = tiers[i];
+    s.box(cx - t.r, t.y0, cz - t.r, cx + t.r, t.y1, cz + t.r, shell);
+    // Hanging garden rim on top outer edge
+    if (i < tiers.length - 1) {
+      for (let k = -t.r + 1; k <= t.r - 1; k += 2) {
+        s.set(cx + k, t.y1, cz + t.r, garden);
+        s.set(cx + k, t.y1, cz - t.r, garden);
+        s.set(cx + t.r, t.y1, cz + k, garden);
+        s.set(cx - t.r, t.y1, cz + k, garden);
+      }
+    }
+    // Luminous vertical glass atrium ribbons on all 4 facades
+    s.box(cx - 1, t.y0, cz + t.r, cx + 1, t.y1, cz + t.r, atrium);
+    s.box(cx - 1, t.y0, cz - t.r, cx + 1, t.y1, cz - t.r, atrium);
+    s.box(cx + t.r, t.y0, cz - 1, cx + t.r, t.y1, cz + 1, atrium);
+    s.box(cx - t.r, t.y0, cz - 1, cx - t.r, t.y1, cz + 1, atrium);
+    // Horizontal energy band
+    s.set(cx, t.y0, cz + t.r, glow);
+    s.set(cx, t.y0, cz - t.r, glow);
+    s.set(cx + t.r, t.y0, cz, glow);
+    s.set(cx - t.r, t.y0, cz, glow);
+  }
+  // Golden solar crown spire
+  s.box(cx - 1, 17, cz - 1, cx + 1, 17, cz + 1, gold);
+  s.box(cx, 18, cz, cx, 19, cz, shell);
+  s.set(cx, 20, cz, glow);
+
+  return s;
+}
+
+function _buildCityArcology() {
+  return _finalizeVoxelAsset(_sculptCityArcology(), { targetHeight: 3.1, name: 'VoxelCity_arcology' });
+}
+
+function _sculptCitySpaceport() {
+  const s = _createSculptor(17, 17, 17);
+  const apron = s.addMat(0x3a4048, 0);
+  const hazard = s.addMat(0xe5a82e, 0);
+  const gantry = s.addMat(0xc43c2c, 0);
+  const rocketWhite = s.addMat(0xeef4fa, 0);
+  const rocketDark = s.addMat(0x28303c, 0);
+  const tank = s.addMat(0xa8b8c8, 0);
+  const thruster = s.addMat(0x52f2ff, 0, true);
+  const beacon = s.addMat(0xff9b38, 0, true);
+
+  // Reinforced launch apron
+  s.box(0, 0, 0, 16, 0, 16, apron);
+  s.box(4, 0, 4, 12, 0, 12, hazard);
+  s.box(5, 0, 5, 11, 0, 11, apron);
+  // Corner pad guide beacons
+  for (const x of [1, 15]) for (const z of [1, 15]) s.set(x, 1, z, beacon);
+  // Launch blast plinth
+  s.box(6, 1, 6, 10, 1, 10, rocketDark);
+  // Vertical heavy-lift rocket on pad (centered at 8, 8)
+  s.box(7, 2, 7, 9, 2, 9, thruster);
+  s.box(7, 3, 7, 9, 10, 9, rocketWhite);
+  s.box(7, 6, 7, 9, 7, 9, rocketDark);
+  s.box(8, 11, 8, 8, 15, 8, rocketWhite);
+  s.set(8, 16, 8, beacon);
+  // Side booster pods
+  s.box(6, 3, 8, 6, 7, 8, rocketWhite);
+  s.box(10, 3, 8, 10, 7, 8, rocketWhite);
+  // Tall red lattice gantry tower
+  s.box(2, 1, 6, 4, 1, 10, rocketDark);
+  s.box(2, 2, 6, 2, 13, 6, gantry);
+  s.box(4, 2, 6, 4, 13, 6, gantry);
+  s.box(2, 2, 10, 2, 13, 10, gantry);
+  s.box(4, 2, 10, 4, 13, 10, gantry);
+  // Cross braces & swing arms
+  for (const y of [4, 8, 12]) {
+    s.box(2, y, 6, 4, y, 10, gantry);
+  }
+  s.box(4, 9, 8, 6, 9, 8, hazard);
+  s.box(4, 12, 8, 7, 12, 8, hazard);
+  s.set(3, 14, 8, beacon);
+  // Twin fuel storage tanks
+  s.cylinder(13, 4, 1, 5, 1.5, 1.5, tank);
+  s.cylinder(13, 12, 1, 5, 1.5, 1.5, tank);
+  s.box(11, 1, 4, 12, 1, 4, gantry);
+
+  return s;
+}
+
+function _buildCitySpaceport() {
+  return _finalizeVoxelAsset(_sculptCitySpaceport(), { targetHeight: 2.8, name: 'VoxelCity_spaceport' });
+}
+
+function _sculptCityTether() {
+  const s = _createSculptor(15, 27, 15);
+  const anchor = s.addMat(0x283242, 0);
+  const truss = s.addMat(0x6c7c92, 0);
+  const rail = s.addMat(0xdce8f4, 0);
+  const ring = s.addMat(0x3a6ca8, 0);
+  const energy = s.addMat(0x38f8ff, 0, true);
+  const crown = s.addMat(0xffd65c, 0, true);
+
+  const cx = 7;
+  const cz = 7;
+  // Ground electromagnetic anchor ring
+  s.box(1, 0, 1, 13, 1, 13, anchor);
+  s.box(3, 1, 3, 11, 1, 11, truss);
+  // 4 sweeping buttress anchor legs converging onto the climber tower
+  s.line(1, 1, 1, cx, 10, cz, 0.9, 0.45, truss);
+  s.line(13, 1, 1, cx, 10, cz, 0.9, 0.45, truss);
+  s.line(1, 1, 13, cx, 10, cz, 0.9, 0.45, truss);
+  s.line(13, 1, 13, cx, 10, cz, 0.9, 0.45, truss);
+  // Glowing power conduits on base corners
+  s.set(2, 2, 2, energy);
+  s.set(12, 2, 2, energy);
+  s.set(2, 2, 12, energy);
+  s.set(12, 2, 12, energy);
+  // Central carbon-nanotube climber spine extending skyward
+  s.box(cx - 1, 1, cz - 1, cx + 1, 12, cz + 1, rail);
+  s.box(cx, 12, cz, cx, 25, cz, rail);
+  // Magnetic accelerator collar rings along the shaft
+  for (const ry of [6, 11, 16, 21]) {
+    s.box(cx - 2, ry, cz - 2, cx + 2, ry, cz + 2, ring);
+    s.set(cx - 2, ry, cz, energy);
+    s.set(cx + 2, ry, cz, energy);
+    s.set(cx, ry, cz - 2, energy);
+    s.set(cx, ry, cz + 2, energy);
+  }
+  // Soaring orbital terminus beacon crown
+  s.box(cx - 1, 25, cz - 1, cx + 1, 25, cz + 1, crown);
+  s.set(cx, 26, cz, energy);
+
+  return s;
+}
+
+function _buildCityTether() {
+  return _finalizeVoxelAsset(_sculptCityTether(), { targetHeight: 3.8, name: 'VoxelCity_tether' });
+}
+
+/* ========================================================================== */
+/* 3 Cosmos & Fleet Voxel Assets                                              */
+/* ========================================================================== */
+
+function _sculptVoxelStarship() {
+  const s = _createSculptor(15, 9, 21);
+  const hull = s.addMat(0xdce4ee, 0);
+  const trim = s.addMat(0x3a4658, 0);
+  const bridge = s.addMat(0x52d8ff, 0, true);
+  const engine = s.addMat(0x38f6ff, 0, true);
+  const navRed = s.addMat(0xff4242, 0, true);
+  const navGreen = s.addMat(0x38ff82, 0, true);
+
+  const cx = 7;
+  // Angular armored fuselage tapering toward +Z prow
+  s.box(cx - 2, 3, 4, cx + 2, 5, 13, hull);
+  s.box(cx - 1, 3, 14, cx + 1, 4, 17, hull);
+  s.box(cx, 3, 18, cx, 4, 20, trim);
+  // Dark dorsal panel spine
+  s.box(cx, 5, 5, cx, 5, 15, trim);
+  // Raised command bridge tower
+  s.box(cx - 1, 6, 7, cx + 1, 7, 10, hull);
+  s.box(cx - 1, 7, 10, cx + 1, 7, 10, bridge);
+  s.set(cx, 8, 8, trim);
+  // Swept delta wings
+  for (let i = 0; i < 5; i++) {
+    const z0 = 5 + i;
+    const z1 = 10;
+    s.box(cx - 3 - i, 3, z0, cx - 3 - i, 3, z1 - Math.floor(i * 0.5), i % 2 === 0 ? hull : trim);
+    s.box(cx + 3 + i, 3, z0, cx + 3 + i, 3, z1 - Math.floor(i * 0.5), i % 2 === 0 ? hull : trim);
+  }
+  // Wingtip navigation lights
+  s.set(0, 3, 8, navRed);
+  s.set(14, 3, 8, navGreen);
+  // Twin outboard engine nacelles + bright ion thrusters
+  for (const side of [-1, 1]) {
+    const ex = cx + side * 4;
+    s.box(ex, 2, 2, ex, 4, 8, trim);
+    s.box(ex, 3, 0, ex, 3, 1, engine);
+    s.set(ex, 2, 1, engine);
+  }
+  // Main center stern thruster
+  s.box(cx - 1, 3, 1, cx + 1, 4, 3, trim);
+  s.box(cx - 1, 3, 0, cx + 1, 4, 0, engine);
+
+  return s;
+}
+
+function _buildVoxelStarship() {
+  return _finalizeVoxelAsset(_sculptVoxelStarship(), {
+    targetHeight: 0.95,
+    rootAtZero: false,
+    centerY: true,
+    name: 'VoxelCosmos_starship',
+  });
+}
+
+function _sculptVoxelRingSeg() {
+  const s = _createSculptor(19, 12, 11);
+  const hull = s.addMat(0x2a3342, 0);
+  const hullRib = s.addMat(0x526278, 0);
+  const wall = s.addMat(0xb8c8da, 0);
+  const ocean = s.addMat(0x1f78c8, 0);
+  const land = s.addMat(0x36a852, 1.0);
+  const city = s.addMat(0xffd268, 0, true);
+  const port = s.addMat(0x38f8ff, 0, true);
+
+  // Graceful curved arc segment spanning X (concave upward interior habitat)
+  for (let x = 0; x < 19; x++) {
+    const nx = (x - 9) / 9;
+    const baseY = Math.round(nx * nx * 6.5);
+    // Outer armored hull shell
+    s.box(x, baseY, 1, x, baseY + 1, 9, x % 4 === 0 ? hullRib : hull);
+    // High side atmospheric retention walls
+    s.box(x, baseY + 2, 0, x, baseY + 4, 0, wall);
+    s.box(x, baseY + 2, 10, x, baseY + 4, 10, wall);
+    // Interior terraced biosphere surface (ocean channel + lush land + lit cities)
+    for (let z = 1; z <= 9; z++) {
+      let mat = ocean;
+      if (z <= 2 || z >= 8) mat = land;
+      else if (z === 3 && (x % 5 === 1 || x % 5 === 2)) mat = land;
+      else if (z === 7 && x % 4 === 2) mat = land;
+      if ((x === 5 || x === 13) && (z === 2 || z === 8)) mat = city;
+      s.set(x, baseY + 2, z, mat);
+    }
+  }
+  // Glowing docking beacons on both cut ends
+  for (const ex of [0, 18]) {
+    const baseY = Math.round(1.0 * 6.5);
+    s.set(ex, baseY + 1, 5, port);
+    s.set(ex, baseY + 3, 0, port);
+    s.set(ex, baseY + 3, 10, port);
+  }
+
+  return s;
+}
+
+function _buildVoxelRingSeg() {
+  return _finalizeVoxelAsset(_sculptVoxelRingSeg(), {
+    targetHeight: 1.5,
+    rootAtZero: false,
+    centerY: true,
+    name: 'VoxelCosmos_ring_seg',
+  });
+}
+
+function _sculptVoxelDysonNode() {
+  const s = _createSculptor(19, 17, 11);
+  const steel = s.addMat(0x283242, 0);
+  const goldPanel = s.addMat(0xdca228, 0);
+  const indigoCell = s.addMat(0x243b6b, 0);
+  const core = s.addMat(0xfff08a, 0, true);
+  const laser = s.addMat(0x42f6ff, 0, true);
+
+  const cx = 9;
+  const cy = 8;
+  const cz = 5;
+  // Incandescent central energy core & dark containment frame
+  s.ellipsoid(cx, cy, cz, 2.2, 2.2, 2.2, core, 0, null);
+  s.box(cx - 3, cy, cz - 1, cx + 3, cy, cz + 1, steel);
+  s.box(cx, cy - 3, cz - 1, cx, cy + 3, cz + 1, steel);
+  // 4 sweeping photovoltaic collector wings/petals
+  for (const sx of [-1, 1]) {
+    for (const sy of [-1, 1]) {
+      const x0 = cx + sx * 3;
+      const x1 = cx + sx * 8;
+      const y0 = cy + sy * 2;
+      const y1 = cy + sy * 6;
+      s.box(x0, y0, cz, x1, y1, cz, goldPanel);
+      // Dark indigo solar cell grid inset
+      s.box(cx + sx * 4, cy + sy * 3, cz, cx + sx * 7, cy + sy * 5, cz, indigoCell);
+      // Structural diagonal truss spoke
+      s.line(cx + sx * 2, cy + sy, cz, cx + sx * 8, cy + sy * 6, cz, 0.35, 0.25, steel);
+    }
+  }
+  // Forward & rear cyan laser relay emitter spires
+  s.box(cx, cy, 0, cx, cy, 3, steel);
+  s.box(cx, cy, 7, cx, cy, 10, steel);
+  s.set(cx, cy, 0, laser);
+  s.set(cx, cy, 10, laser);
+  s.set(cx, cy + 3, cz, laser);
+  s.set(cx, cy - 3, cz, laser);
+
+  return s;
+}
+
+function _buildVoxelDysonNode() {
+  return _finalizeVoxelAsset(_sculptVoxelDysonNode(), {
+    targetHeight: 2.1,
+    rootAtZero: false,
+    centerY: true,
+    name: 'VoxelCosmos_dyson_node',
+  });
+}
+
+/* ========================================================================== */
+/* 2 Preset-Only Destructible Structures (asteroid & colony base)             */
+/* ========================================================================== */
+
+function _sculptVoxelAsteroid(rng) {
+  const s = _createSculptor(15, 13, 15);
+  const basalt = s.addMat(0x4a4648, 0);
+  const regolith = s.addMat(0x746d68, 0);
+  const iron = s.addMat(0x9a9ea8, 0);
+  const ore = s.addMat(0x3af0e8, 0, true);
+
+  s.ellipsoid(7, 6, 7, 5.8, 4.8, 5.6, (x, y, z, dy) => {
+    const h = (Math.sin(x * 1.1 + y * 0.7) + Math.cos(z * 1.3)) * 0.5;
+    if (h > 0.72) return iron;
+    return dy > 0.15 ? regolith : basalt;
+  }, 0.28, rng);
+  // Carve 3 characteristic impact craters
+  s.ellipsoid(4, 9, 5, 2.2, 1.8, 2.2, 0, 0.08, rng);
+  s.ellipsoid(11, 7, 8, 2.0, 1.6, 2.0, 0, 0.08, rng);
+  s.ellipsoid(6, 3, 11, 1.8, 1.6, 1.8, 0, 0.08, rng);
+  // Exposed glowing crystalline ore veins inside crater rims
+  s.set(4, 7, 5, ore);
+  s.set(5, 7, 4, ore);
+  s.set(10, 6, 8, ore);
+  s.set(7, 4, 10, ore);
+
+  return s;
+}
+
+function _sculptVoxelColonyBase() {
+  const s = _createSculptor(17, 11, 17);
+  const pad = s.addMat(0x4e525a, 0);
+  const dome = s.addMat(0xe8eef4, 0);
+  const trim = s.addMat(0x364458, 0);
+  const hydro = s.addMat(0x36c45a, 1.0);
+  const solar = s.addMat(0x1f4888, 0);
+  const glow = s.addMat(0x44f4ff, 0, true);
+  const amber = s.addMat(0xffbe4a, 0, true);
+
+  // Pressurized deck plinth
+  s.box(0, 0, 0, 16, 0, 16, pad);
+  // Main white geodesic habitat dome
+  s.ellipsoid(6, 1, 7, 4.4, 4.2, 4.4, (_x, y, _z, _dy) => (y <= 1 ? trim : dome), 0, null);
+  // Airlock corridor & glowing viewport strip
+  s.box(5, 1, 11, 7, 3, 13, trim);
+  s.box(6, 1, 13, 6, 2, 13, amber);
+  s.box(5, 3, 11, 7, 3, 11, glow);
+  // Hydroponics greenhouse bay
+  s.box(11, 1, 4, 15, 2, 11, trim);
+  s.box(12, 3, 5, 14, 3, 10, hydro);
+  s.set(13, 3, 7, glow);
+  // Angled solar wing array
+  s.box(1, 2, 1, 6, 2, 3, solar);
+  s.box(3, 1, 2, 4, 1, 2, trim);
+  // Comms mast & glowing beacon
+  s.box(14, 1, 14, 14, 8, 14, trim);
+  s.box(13, 7, 13, 15, 7, 15, dome);
+  s.set(14, 9, 14, glow);
+  s.set(1, 1, 15, amber);
+  s.set(15, 1, 15, amber);
+
+  return s;
+}
+
 const ENTITY_BUILDERS = Object.freeze({
   rainforest: _buildRainforestTree,
   oak: _buildOakTree,
@@ -1462,7 +2217,672 @@ const ENTITY_BUILDERS = Object.freeze({
   bld_barracks: _buildBldBarracks,
   voxel_crystal: _buildVoxelCrystal,
   voxel_obelisk: _buildVoxelObelisk,
+  evo_microbe: _buildEvoMicrobe,
+  evo_aquatic: _buildEvoAquatic,
+  evo_apex: _buildEvoApex,
+  evo_cyborg: _buildEvoCyborg,
+  city_stone: _buildCityStone,
+  city_metro: _buildCityMetro,
+  city_arcology: _buildCityArcology,
+  city_spaceport: _buildCitySpaceport,
+  city_tether: _buildCityTether,
+  voxel_starship: _buildVoxelStarship,
+  voxel_ring_seg: _buildVoxelRingSeg,
+  voxel_dyson_node: _buildVoxelDysonNode,
 });
+
+const PRESET_SCULPTORS = Object.freeze({
+  bld_hut: { build: _sculptBldHut, centerY: false },
+  city_stone: { build: _sculptCityStone, centerY: false },
+  city_metro: { build: _sculptCityMetro, centerY: false },
+  city_arcology: { build: _sculptCityArcology, centerY: false },
+  city_spaceport: { build: _sculptCitySpaceport, centerY: false },
+  city_tether: { build: _sculptCityTether, centerY: false },
+  voxel_ring_seg: { build: _sculptVoxelRingSeg, centerY: true },
+  voxel_dyson_node: { build: _sculptVoxelDysonNode, centerY: true },
+  voxel_asteroid: { build: _sculptVoxelAsteroid, centerY: true },
+  voxel_colony_base: { build: _sculptVoxelColonyBase, centerY: false },
+  voxel_starship: { build: _sculptVoxelStarship, centerY: true },
+});
+
+/* ========================================================================== */
+/* Procedural DNA-Driven Voxel Phenotype Generator (stages 0..3)              */
+/* ========================================================================== */
+
+function _normGene(val) {
+  const n = Number(val);
+  return Number.isFinite(n) ? _clamp(n, 0, 1) : 0.5;
+}
+
+/**
+ * Procedurally generate a greedy-meshed, AO-baked voxel creature geometry whose
+ * silhouette, armor plates/spines, fins/limbs, bioluminescent accents, and color
+ * palette reflect the 6 DNA genes (`0..1`) across evolution stages `0..3`.
+ *
+ * Stages:
+ * - `0`: microbe (cellular body, nucleus, cilia/flagellum, biolum vacuoles)
+ * - `1`: aquatic (streamlined swimmer, fins, dorsal crest, lateral glow organs)
+ * - `2`: land / apex (quadruped predator, claws, horns, dorsal armor, tail)
+ * - `3`: sapient / cyborg (upright humanoid/biomech, cranium visor, chest core, neural halo)
+ *
+ * @param {{size?:number,speed?:number,armor?:number,biolum?:number,intelligence?:number,metabolism?:number}} [genes={}]
+ * @param {number} [stage=0]
+ * @param {number} [seed=1]
+ * @returns {THREE.BufferGeometry}
+ */
+export function buildDnaVoxelPhenotype(genes = {}, stage = 0, seed = 1) {
+  const size = _normGene(genes?.size);
+  const speed = _normGene(genes?.speed);
+  const armor = _normGene(genes?.armor);
+  const biolum = _normGene(genes?.biolum);
+  const intelligence = _normGene(genes?.intelligence);
+  const metabolism = _normGene(genes?.metabolism);
+
+  const st = _clamp(Math.trunc(Number(stage) || 0), 0, 3);
+  const normSeed = _normalizeSeed(seed);
+  const rng = _makeRng(_hashString(`dna:${st}`) ^ Math.imul(normSeed + 1, 2654435761));
+
+  // Color palette driven primarily by metabolism (hue temp), armor (chitin darkness),
+  // intelligence (neural gold/violet accent), and biolum (emissive brightness/cyan-magenta shift).
+  const baseHue = 0.56 - metabolism * 0.50 + (rng() - 0.5) * 0.06; // cool blue/teal -> emerald -> warm amber/crimson
+  const bodyHex = _hslToHex(baseHue, 0.45 + metabolism * 0.35, 0.44 + (1 - armor) * 0.14);
+  const bellyHex = _hslToHex(baseHue + 0.06, 0.30 + metabolism * 0.25, 0.64 + biolum * 0.12);
+  const armorHex = _blendHex(0x282c36, bodyHex, 0.25 + (1 - armor) * 0.25);
+  const finHex = _hslToHex(baseHue - 0.08 + speed * 0.12, 0.62, 0.52 + speed * 0.12);
+  const glowHue = 0.50 + biolum * 0.34 - metabolism * 0.12;
+  const glowHex = _hslToHex(glowHue, 0.92, 0.56 + biolum * 0.22);
+  const neuralHex = _blendHex(0x6c8cff, 0xffd24c, intelligence);
+
+  let s;
+  let targetHeight;
+  let centerY = false;
+
+  if (st === 0) {
+    // Stage 0: Microbe
+    s = _createSculptor(15, 13, 15);
+    const mBody = s.addMat(bodyHex, 0.35);
+    const mBelly = s.addMat(bellyHex, 0.5);
+    const mArmor = s.addMat(armorHex, 0);
+    const mFin = s.addMat(finHex, 1.0);
+    const mGlow = s.addMat(glowHex, 0.4, biolum > 0.25);
+    const mNeural = s.addMat(neuralHex, 0.2, intelligence > 0.45);
+
+    const cx = 7;
+    const cy = 6;
+    const cz = 7;
+    const rx = 2.6 + size * 1.4 - speed * 0.5;
+    const ry = 2.2 + size * 1.1;
+    const rz = 2.6 + size * 1.4 + speed * 0.9;
+    s.ellipsoid(cx, cy, cz, rx, ry, rz, (_x, _y, _z, dy) => (dy > 0.2 ? mBelly : mBody), 0.16, rng);
+
+    // Armored membrane plates / spines
+    if (armor > 0.35) {
+      const plates = 2 + Math.round(armor * 4);
+      for (let i = 0; i < plates; i++) {
+        const ang = (i / plates) * Math.PI * 2;
+        const px = Math.round(cx + Math.cos(ang) * (rx + 0.6));
+        const pz = Math.round(cz + Math.sin(ang) * (rz + 0.6));
+        s.set(px, cy, pz, mArmor);
+        if (armor > 0.65) s.set(px, cy + 1, pz, mArmor);
+      }
+    }
+
+    // Nucleus core scaled by intelligence
+    s.ellipsoid(cx, cy + 1, cz, 0.9 + intelligence * 0.9, 0.9 + intelligence * 0.7, 0.9 + intelligence * 0.9, mNeural, 0, rng);
+
+    // Flagellum / cilia driven by speed
+    const tailLen = 2 + Math.round(speed * 4);
+    s.line(cx, cy, Math.max(0, cz - Math.round(rz)), cx + (rng() > 0.5 ? 1 : -1), cy, Math.max(0, cz - Math.round(rz) - tailLen), 0.45, 0.15, mFin);
+    if (speed > 0.4) {
+      s.line(cx + Math.round(rx), cy, cz, cx + Math.round(rx) + 2, cy + 1, cz - 1, 0.35, 0.1, mFin);
+      s.line(cx - Math.round(rx), cy, cz, cx - Math.round(rx) - 2, cy - 1, cz - 1, 0.35, 0.1, mFin);
+    }
+
+    // Bioluminescent vacuoles
+    const spots = 1 + Math.round(biolum * 6);
+    for (let i = 0; i < spots; i++) {
+      const sx2 = cx + Math.round((rng() - 0.5) * rx * 1.8);
+      const sy2 = cy + Math.round((rng() - 0.2) * ry * 1.6);
+      const sz2 = cz + Math.round((rng() - 0.5) * rz * 1.8);
+      s.set(sx2, sy2, sz2, mGlow);
+    }
+
+    targetHeight = 0.68 + size * 0.52;
+    centerY = true;
+  } else if (st === 1) {
+    // Stage 1: Aquatic
+    s = _createSculptor(13, 11, 19);
+    const mBody = s.addMat(bodyHex, 0);
+    const mBelly = s.addMat(bellyHex, 0);
+    const mArmor = s.addMat(armorHex, 0);
+    const mFin = s.addMat(finHex, 1.0);
+    const mGlow = s.addMat(glowHex, 0.35, biolum > 0.2);
+    const mNeural = s.addMat(neuralHex, 0, intelligence > 0.35);
+
+    const cx = 6;
+    const cy = 5;
+    const len = 4.0 + speed * 2.4 + size * 0.8;
+    const width = 1.6 + size * 1.3 - speed * 0.35;
+    const height = 1.7 + size * 1.1;
+    s.ellipsoid(cx, cy, 10.5, width, height, len, (_x, _y, _z, dy) => (dy < -0.25 ? mBelly : mBody), 0.04, rng);
+
+    // Enlarged cranium / forehead dome for high intelligence
+    if (intelligence > 0.4) {
+      s.ellipsoid(cx, cy + 0.8, 13.5, 1.1 + intelligence * 0.6, 1.0 + intelligence * 0.7, 1.5, mBody, 0, rng);
+      s.set(cx, cy + 2, 14, mNeural);
+    }
+    // Eyes
+    const ex = Math.max(1, Math.round(width));
+    s.set(cx - ex, cy + 1, 13, mNeural);
+    s.set(cx + ex, cy + 1, 13, mNeural);
+
+    // Dorsal armor scales & ridge spikes
+    if (armor > 0.3) {
+      for (let z = 7; z <= 13; z += 2) {
+        s.set(cx, cy + Math.round(height), z, mArmor);
+        if (armor > 0.65) {
+          s.set(cx - 1, cy + Math.round(height) - 1, z, mArmor);
+          s.set(cx + 1, cy + Math.round(height) - 1, z, mArmor);
+        }
+      }
+    }
+
+    // Pectoral & dorsal fins stretched by speed
+    const finSpan = 2 + Math.round(speed * 3.5);
+    s.line(cx - Math.round(width), cy - 1, 11, Math.max(0, cx - Math.round(width) - finSpan), cy - 1, 7, 0.5, 0.18, mFin);
+    s.line(cx + Math.round(width), cy - 1, 11, Math.min(12, cx + Math.round(width) + finSpan), cy - 1, 7, 0.5, 0.18, mFin);
+    s.line(cx, cy + Math.round(height), 11, cx, Math.min(10, cy + Math.round(height) + 1 + Math.round(speed * 2)), 7, 0.45, 0.2, mFin);
+
+    // Forked caudal tail fin
+    const tailZ = Math.max(0, Math.round(10.5 - len - 2));
+    s.box(cx, cy - 1, tailZ + 1, cx, cy + 1, Math.round(10.5 - len + 1), mBody);
+    s.line(cx, cy, tailZ + 2, cx, Math.min(10, cy + 2 + Math.round(speed * 1.5)), tailZ, 0.4, 0.2, mFin);
+    s.line(cx, cy, tailZ + 2, cx, Math.max(0, cy - 2 - Math.round(speed * 1.5)), tailZ, 0.4, 0.2, mFin);
+
+    // Bioluminescent lateral photophores
+    const glowStep = biolum > 0.65 ? 1 : biolum > 0.3 ? 2 : 3;
+    for (let z = 7; z <= 13; z += glowStep) {
+      s.set(cx - ex, cy, z, mGlow);
+      s.set(cx + ex, cy, z, mGlow);
+    }
+
+    targetHeight = 0.60 + size * 0.55;
+    centerY = true;
+  } else if (st === 2) {
+    // Stage 2: Land / Apex predator
+    s = _createSculptor(13, 14, 19);
+    const mBody = s.addMat(bodyHex, 0);
+    const mBelly = s.addMat(bellyHex, 0);
+    const mArmor = s.addMat(armorHex, 0);
+    const mFin = s.addMat(finHex, 0.4);
+    const mGlow = s.addMat(glowHex, 0.2, biolum > 0.2);
+    const mNeural = s.addMat(neuralHex, 0, intelligence > 0.35);
+
+    const cx = 6;
+    const legH = 2 + Math.round(speed * 2);
+    const bodyW = 2 + Math.round(size * 1.2);
+    const bodyH = 2 + Math.round(size * 1.3);
+    const hipY = legH + 1;
+    const topY = Math.min(11, hipY + bodyH);
+
+    // 4 limbs resting on y=0
+    for (const side of [-1, 1]) {
+      const lx = cx + side * bodyW;
+      s.box(lx, 0, 5, lx, hipY, 6, mArmor);
+      s.box(lx, 0, 11, lx, hipY, 12, mBody);
+      s.set(lx, 0, 7, mFin);
+      s.set(lx, 0, 13, mFin);
+    }
+
+    // Torso
+    s.box(cx - bodyW + 1, hipY, 5, cx + bodyW - 1, topY, 12, mBody);
+    s.box(cx - bodyW + 1, hipY, 6, cx + bodyW - 1, hipY, 11, mBelly);
+
+    // Dorsal armor carapace & spine ridge
+    if (armor > 0.25) {
+      s.box(cx - bodyW + 1, topY, 5, cx + bodyW - 1, topY, 12, mArmor);
+      const step = armor > 0.65 ? 1 : 2;
+      for (let z = 5; z <= 12; z += step) {
+        s.set(cx, topY + 1, z, mArmor);
+      }
+    }
+
+    // Head, jaws & intelligence horns/crest
+    const headY = Math.min(11, topY);
+    s.box(cx - 2, headY - 1, 13, cx + 2, headY + 1, 16 + (speed > 0.5 ? 1 : 0), mBody);
+    s.set(cx - 2, headY + 1, 15, mNeural);
+    s.set(cx + 2, headY + 1, 15, mNeural);
+    if (intelligence > 0.35 || armor > 0.5) {
+      const hornH = Math.min(13, headY + 2 + Math.round(intelligence * 1.6));
+      s.line(cx - 2, headY + 1, 14, cx - 3, hornH, 12, 0.4, 0.15, mArmor);
+      s.line(cx + 2, headY + 1, 14, cx + 3, hornH, 12, 0.4, 0.15, mArmor);
+    }
+    if (intelligence > 0.6) {
+      s.set(cx, headY + 2, 14, mNeural);
+    }
+
+    // Tail length driven by speed
+    const tailEnd = Math.max(0, 4 - Math.round(speed * 4));
+    s.line(cx, hipY + 1, 5, cx, Math.max(2, hipY), tailEnd, 0.85, 0.25, mBody);
+    if (biolum > 0.3) s.set(cx, Math.max(2, hipY) + 1, tailEnd, mGlow);
+
+    // Bioluminescent flank stripes
+    if (biolum > 0.2) {
+      for (let z = 6; z <= 11; z += biolum > 0.6 ? 1 : 2) {
+        s.set(cx - bodyW + 1, Math.min(topY, hipY + 1), z, mGlow);
+        s.set(cx + bodyW - 1, Math.min(topY, hipY + 1), z, mGlow);
+      }
+    }
+
+    targetHeight = 1.05 + size * 0.85;
+  } else {
+    // Stage 3: Sapient / Cyborg
+    s = _createSculptor(13, 17, 9);
+    const mHull = s.addMat(_blendHex(bodyHex, 0xd8e2ee, 0.5), 0);
+    const mArmor = s.addMat(armorHex, 0);
+    const mTrim = s.addMat(finHex, 0.25);
+    const mGlow = s.addMat(glowHex, 0.15, biolum > 0.15);
+    const mNeural = s.addMat(neuralHex, 0.25, true);
+
+    const cx = 6;
+    const cz = 4;
+    const torsoW = 2 + (size > 0.65 ? 1 : 0);
+    const legH = 4 + Math.round(speed * 2);
+    const torsoTop = legH + 4;
+
+    // Legs & boots
+    for (const side of [-1, 1]) {
+      const lx = cx + side;
+      s.box(lx, 0, cz - 1, lx, 0, cz + 1, mArmor);
+      s.box(lx, 1, cz, lx, legH, cz, mTrim);
+    }
+
+    // Armored torso & core reactor
+    s.box(cx - torsoW, legH + 1, cz - 1, cx + torsoW, torsoTop, cz + 1, mHull);
+    s.set(cx, legH + 2, cz + 1, mGlow);
+    s.set(cx, legH + 3, cz + 1, mGlow);
+
+    // Shoulder pauldrons scale with armor
+    const pWidth = armor > 0.45 ? 1 : 0;
+    for (const side of [-1, 1]) {
+      const sx2 = cx + side * (torsoW + 1);
+      s.box(sx2, torsoTop - 1, cz - 1, sx2 + side * pWidth, torsoTop, cz + 1, armor > 0.35 ? mArmor : mHull);
+      s.box(sx2, legH + 1, cz, sx2, torsoTop - 2, cz, mTrim);
+      if (biolum > 0.35) s.set(sx2, legH + 1, cz + 1, mGlow);
+    }
+
+    // Enlarged cranium & illuminated visor
+    const headBase = torsoTop + 1;
+    const headH = intelligence > 0.55 ? 3 : 2;
+    s.box(cx - 1, headBase, cz - 1, cx + 1, Math.min(15, headBase + headH), cz + 1, mHull);
+    s.box(cx - 1, headBase + 1, cz + 1, cx + 1, headBase + 1, cz + 1, mGlow);
+
+    // Neural halo / crown driven by intelligence
+    if (intelligence > 0.3) {
+      const hy = Math.min(16, headBase + headH + 1);
+      s.box(cx - 2, hy, cz - 1, cx + 2, hy, cz - 1, mNeural);
+      if (intelligence > 0.65) {
+        s.set(cx - 2, hy, cz, mNeural);
+        s.set(cx + 2, hy, cz, mNeural);
+      }
+    }
+
+    // Dorsal jet/speed fins
+    if (speed > 0.45) {
+      s.line(cx - 1, legH + 3, cz - 2, cx - 3, torsoTop + 2, cz - 3, 0.35, 0.15, mTrim);
+      s.line(cx + 1, legH + 3, cz - 2, cx + 3, torsoTop + 2, cz - 3, 0.35, 0.15, mTrim);
+      if (biolum > 0.3) {
+        s.set(cx - 1, legH + 2, cz - 2, mGlow);
+        s.set(cx + 1, legH + 2, cz - 2, mGlow);
+      }
+    }
+
+    targetHeight = 1.45 + size * 0.65;
+  }
+
+  return _finalizeVoxelAsset(s, {
+    targetHeight,
+    rootAtZero: !centerY,
+    centerY,
+    name: `VoxelDNA_s${st}`,
+  });
+}
+
+/* ========================================================================== */
+/* Destructible Voxel Structure (live grid + sub-voxel shell + collapse)      */
+/* ========================================================================== */
+
+const MAX_DEBRIS_CELLS = 24;
+
+/**
+ * Pure voxel destructible structure with lossless `restore()`, sparse 1/8
+ * sub-voxel shell carving, optional mass-conserving collapse, and immediate
+ * greedy mesh rebuilding. Uses `three/webgpu` `MeshStandardMaterial` (zero GLSL).
+ */
+export class VoxelDestructibleStructure {
+  /**
+   * @param {object} opts
+   * @param {Uint8Array|Uint16Array} opts.grid
+   * @param {number} opts.sx
+   * @param {number} opts.sy
+   * @param {number} opts.sz
+   * @param {Array<object|number|number[]>|Map<number,object|number|number[]>|Record<number,object|number|number[]>} opts.palette
+   * @param {number} [opts.voxelSize=0.28]
+   * @param {THREE.Material|null} [opts.material=null]
+   * @param {string} [opts.name='voxel_struct']
+   * @param {boolean} [opts.gravityCollapse=true]
+   * @param {number[]} [opts.origin]
+   * @param {boolean} [opts.centerY=false]
+   */
+  constructor({
+    grid,
+    sx,
+    sy,
+    sz,
+    palette = [],
+    voxelSize = 0.28,
+    material = null,
+    name = 'voxel_struct',
+    gravityCollapse = true,
+    origin = null,
+    centerY = false,
+  } = {}) {
+    this.sx = Math.max(0, sx | 0);
+    this.sy = Math.max(0, sy | 0);
+    this.sz = Math.max(0, sz | 0);
+    this.voxelSize = Number.isFinite(voxelSize) && voxelSize > 0 ? voxelSize : 0.28;
+    this.palette = Array.isArray(palette) ? palette.slice() : palette;
+    this.name = typeof name === 'string' && name.length > 0 ? name : 'voxel_struct';
+    this.gravityCollapse = Boolean(gravityCollapse);
+
+    const total = this.sx * this.sy * this.sz;
+    const srcGrid = grid instanceof Uint8Array
+      ? new Uint8Array(grid)
+      : grid && grid.length >= total
+        ? Uint8Array.from(grid.subarray ? grid.subarray(0, total) : grid)
+        : new Uint8Array(total);
+    this.grid = srcGrid;
+    this._initialGrid = new Uint8Array(srcGrid);
+
+    let count = 0;
+    for (let i = 0; i < total; i++) {
+      if (this._initialGrid[i] > 0) count++;
+    }
+    this._initialBlocks = count;
+    this._remainingBlocks = count;
+
+    this._origin = Array.isArray(origin) && origin.length === 3
+      ? [Number(origin[0]) || 0, Number(origin[1]) || 0, Number(origin[2]) || 0]
+      : [
+          -(this.sx * this.voxelSize) * 0.5,
+          centerY ? -(this.sy * this.voxelSize) * 0.5 : 0,
+          -(this.sz * this.voxelSize) * 0.5,
+        ];
+
+    this.octree = new SubVoxelOctree();
+    this._paletteCache = new Map();
+    this._disposed = false;
+
+    if (material) {
+      this._ownsMaterial = false;
+      this.material = material;
+    } else {
+      this._ownsMaterial = true;
+      this.material = new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        roughness: 0.78,
+        metalness: 0.16,
+      });
+    }
+
+    const { geometry } = greedyMeshBinary(
+      this.grid,
+      this.sx,
+      this.sy,
+      this.sz,
+      this.palette,
+      { voxelSize: this.voxelSize, origin: this._origin },
+    );
+    geometry.name = `${this.name}_geom`;
+    this.mesh = new THREE.Mesh(geometry, this.material);
+    this.mesh.name = this.name;
+  }
+
+  /**
+   * Build a destructible structure from one of the 11 named voxel presets.
+   * @param {string} kind
+   * @param {object} [opts]
+   * @returns {VoxelDestructibleStructure}
+   */
+  static fromPreset(kind, opts = {}) {
+    const raw = typeof kind === 'string' ? kind.trim().toLowerCase() : 'bld_hut';
+    const presetKey = Object.prototype.hasOwnProperty.call(PRESET_SCULPTORS, raw) ? raw : 'bld_hut';
+    const spec = PRESET_SCULPTORS[presetKey];
+    const seed = _normalizeSeed(opts.seed ?? 1);
+    const rng = _makeRng(_hashString(`preset:${presetKey}`) ^ Math.imul(seed + 1, 2654435761));
+    const sculpted = spec.build(rng);
+
+    return new VoxelDestructibleStructure({
+      grid: sculpted.grid,
+      sx: sculpted.sx,
+      sy: sculpted.sy,
+      sz: sculpted.sz,
+      palette: sculpted.palette,
+      voxelSize: opts.voxelSize ?? 0.28,
+      material: opts.material ?? null,
+      name: opts.name ?? presetKey,
+      gravityCollapse: opts.gravityCollapse !== undefined ? Boolean(opts.gravityCollapse) : true,
+      origin: opts.origin ?? null,
+      centerY: opts.centerY !== undefined ? Boolean(opts.centerY) : spec.centerY,
+    });
+  }
+
+  _rebuildMesh() {
+    if (this._disposed || !this.mesh) return;
+    const prevGeom = this.mesh.geometry;
+    const { geometry } = greedyMeshBinary(
+      this.grid,
+      this.sx,
+      this.sy,
+      this.sz,
+      this.palette,
+      { voxelSize: this.voxelSize, origin: this._origin },
+    );
+    geometry.name = `${this.name}_geom`;
+    this.mesh.geometry = geometry;
+    if (prevGeom && prevGeom !== geometry) {
+      try {
+        prevGeom.dispose();
+      } catch {
+        // Ignore disposal errors in non-GPU environments.
+      }
+    }
+  }
+
+  /**
+   * Carve a sphere in mesh-local coordinates, removing intersecting voxels,
+   * carving 1/8 sub-voxels along the shell boundary, optionally collapsing
+   * unsupported columns, and rebuilding the greedy mesh.
+   *
+   * @param {{x:number,y:number,z:number}|number[]} localCenter
+   * @param {number} radius
+   * @returns {{ removedBlocks: number, collapsedBlocks: number, remainingBlocks: number, initialBlocks: number, remainingRatio: number, destroyed: boolean, debrisCells: Array<{x:number,y:number,z:number,color:number}> }}
+   */
+  carveSphere(localCenter, radius) {
+    if (this._disposed || !localCenter) {
+      return {
+        removedBlocks: 0,
+        collapsedBlocks: 0,
+        ...this.getIntegrity(),
+        debrisCells: [],
+      };
+    }
+
+    const r = Number(radius);
+    if (!Number.isFinite(r) || r <= 0 || this._remainingBlocks === 0) {
+      return {
+        removedBlocks: 0,
+        collapsedBlocks: 0,
+        ...this.getIntegrity(),
+        debrisCells: [],
+      };
+    }
+
+    const lx = Array.isArray(localCenter) ? Number(localCenter[0]) || 0 : Number(localCenter.x) || 0;
+    const ly = Array.isArray(localCenter) ? Number(localCenter[1]) || 0 : Number(localCenter.y) || 0;
+    const lz = Array.isArray(localCenter) ? Number(localCenter[2]) || 0 : Number(localCenter.z) || 0;
+
+    const vs = this.voxelSize;
+    const [ox, oy, oz] = this._origin;
+    const shellRadius = r + vs * 0.65;
+    const subReach = r + vs * 0.12;
+    const rSq = r * r;
+    const shellSq = shellRadius * shellRadius;
+    const subReachSq = subReach * subReach;
+    const strideXZ = this.sx * this.sz;
+
+    const minX = Math.max(0, Math.floor((lx - shellRadius - ox) / vs));
+    const maxX = Math.min(this.sx - 1, Math.ceil((lx + shellRadius - ox) / vs));
+    const minY = Math.max(0, Math.floor((ly - shellRadius - oy) / vs));
+    const maxY = Math.min(this.sy - 1, Math.ceil((ly + shellRadius - oy) / vs));
+    const minZ = Math.max(0, Math.floor((lz - shellRadius - oz) / vs));
+    const maxZ = Math.min(this.sz - 1, Math.ceil((lz + shellRadius - oz) / vs));
+
+    let removedBlocks = 0;
+    let carvedAnySubvoxel = false;
+    const debrisCells = [];
+
+    for (let y = minY; y <= maxY; y++) {
+      const cy = oy + (y + 0.5) * vs;
+      const dy = cy - ly;
+      const dy2 = dy * dy;
+      const yOff = y * strideXZ;
+      for (let z = minZ; z <= maxZ; z++) {
+        const cz = oz + (z + 0.5) * vs;
+        const dz = cz - lz;
+        const dyz2 = dy2 + dz * dz;
+        const zOff = yOff + z * this.sx;
+        for (let x = minX; x <= maxX; x++) {
+          const idx = zOff + x;
+          const matId = this.grid[idx];
+          if (matId === 0) continue;
+
+          const cx = ox + (x + 0.5) * vs;
+          const dx = cx - lx;
+          const dist2 = dx * dx + dyz2;
+          if (dist2 > shellSq) continue;
+
+          if (dist2 <= rSq) {
+            const decoded = _lookupPalette(this.palette, matId, this._paletteCache);
+            this.grid[idx] = 0;
+            removedBlocks++;
+            if (debrisCells.length < MAX_DEBRIS_CELLS) {
+              debrisCells.push({ x: cx, y: cy, z: cz, color: _decodedToHex(decoded) });
+            }
+          } else {
+            // Shell boundary: carve touching 1/8 micro-voxels in the sparse octree.
+            let mask = this.octree.getSubvoxelMask(x, y, z);
+            const q = vs * 0.25;
+            for (let sy2 = 0; sy2 < 2; sy2++) {
+              const sdy = oy + y * vs + (sy2 ? 3 * q : q) - ly;
+              for (let sz2 = 0; sz2 < 2; sz2++) {
+                const sdz = oz + z * vs + (sz2 ? 3 * q : q) - lz;
+                for (let sx2 = 0; sx2 < 2; sx2++) {
+                  const sdx = ox + x * vs + (sx2 ? 3 * q : q) - lx;
+                  if (sdx * sdx + sdy * sdy + sdz * sdz <= subReachSq) {
+                    mask = this.octree.carveSubvoxel(x, y, z, sx2, sy2, sz2);
+                    carvedAnySubvoxel = true;
+                  }
+                }
+              }
+            }
+            if (mask === 0) {
+              const decoded = _lookupPalette(this.palette, matId, this._paletteCache);
+              this.grid[idx] = 0;
+              removedBlocks++;
+              if (debrisCells.length < MAX_DEBRIS_CELLS) {
+                debrisCells.push({ x: cx, y: cy, z: cz, color: _decodedToHex(decoded) });
+              }
+            }
+          }
+        }
+      }
+    }
+
+    let collapsedBlocks = 0;
+    if (removedBlocks > 0) {
+      if (this.gravityCollapse) {
+        const res = massConservingCollapse(this.grid, this.sx, this.sy, this.sz);
+        collapsedBlocks = res.moved;
+        this._remainingBlocks = res.afterCount;
+        if (collapsedBlocks > 0 && carvedAnySubvoxel) {
+          this.octree.clear();
+        }
+      } else {
+        this._remainingBlocks = Math.max(0, this._remainingBlocks - removedBlocks);
+      }
+      this._rebuildMesh();
+    }
+
+    return {
+      removedBlocks,
+      collapsedBlocks,
+      ...this.getIntegrity(),
+      debrisCells,
+    };
+  }
+
+  /**
+   * Current structural integrity summary.
+   * @returns {{ remainingBlocks: number, initialBlocks: number, remainingRatio: number, destroyed: boolean }}
+   */
+  getIntegrity() {
+    const remainingRatio = this._initialBlocks > 0
+      ? this._remainingBlocks / this._initialBlocks
+      : 0;
+    return {
+      remainingBlocks: this._remainingBlocks,
+      initialBlocks: this._initialBlocks,
+      remainingRatio,
+      destroyed: this._remainingBlocks === 0,
+    };
+  }
+
+  /**
+   * Losslessly restore the structure to its initial voxel state and clear any
+   * sub-voxel carve overrides (`remainingRatio === 1`).
+   * @returns {{ remainingBlocks: number, initialBlocks: number, remainingRatio: number, destroyed: boolean }}
+   */
+  restore() {
+    if (this._disposed) return this.getIntegrity();
+    this.grid.set(this._initialGrid);
+    this.octree.clear();
+    this._remainingBlocks = this._initialBlocks;
+    this._rebuildMesh();
+    return this.getIntegrity();
+  }
+
+  /**
+   * Idempotently dispose geometry (and owned material if created internally).
+   */
+  dispose() {
+    if (this._disposed) return;
+    this._disposed = true;
+    try {
+      this.mesh?.geometry?.dispose?.();
+    } catch {
+      // Ignore disposal errors in non-GPU environments.
+    }
+    if (this._ownsMaterial && this.material) {
+      try {
+        this.material.dispose?.();
+      } catch {
+        // Ignore disposal errors in non-GPU environments.
+      }
+    }
+    this.octree.clear();
+  }
+}
 
 /**
  * Build (or retrieve from cache) a greedy-meshed, AO-baked voxel entity geometry

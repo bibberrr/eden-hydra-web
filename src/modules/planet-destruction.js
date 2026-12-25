@@ -740,6 +740,22 @@ export class PlanetDestructionEngine {
       }
     }
 
+    if (!hasHit && typeof window !== 'undefined' && window.__edenGenesisExp?.cosmos?.raycastCosmos) {
+      try {
+        const cHit = window.__edenGenesisExp.cosmos.raycastCosmos(origin, direction, 2400);
+        if (cHit?.hit && cHit.point && isFiniteVec3(cHit.point)) {
+          hitWorld.copy(cHit.point);
+          hasHit = true;
+          hitSurface = false;
+          isSky = true;
+          if (cHit.normal && isFiniteVec3(cHit.normal) && cHit.normal.lengthSq() >= 1e-6) {
+            hitNormal.copy(cHit.normal);
+            hasNormal = true;
+          }
+        }
+      } catch {}
+    }
+
     if (!hasHit) {
       // Analytic sphere intersection fallback against Planet Eden
       const R = this._planetRadius + 0.55;
@@ -1904,6 +1920,11 @@ export class PlanetDestructionEngine {
     this._killedCounts.carn = 0;
     this._killedCounts.hum = 0;
 
+    // 9) Losslessly restore all Exponential Genesis voxel megacities, Orbital Ring, Dyson-Swarm, colonies, asteroids & fleets
+    if (typeof window !== 'undefined' && window.__edenGenesisExp?.cosmos?.restoreAll) {
+      try { window.__edenGenesisExp.cosmos.restoreAll(); } catch {}
+    }
+
     this._toast('↺ Wereld hersteld — natuur, steden & kraters gerepareerd!', 'ok', 2400);
     return { ok: true };
   }
@@ -2800,6 +2821,25 @@ export class PlanetDestructionEngine {
           hits++;
         }
       }
+    }
+
+    // 9) Pure Full Voxel Destruction on Exponential Genesis megacities, colonies, Orbital Ring, Dyson-Swarm, asteroids & fleets
+    if (typeof window !== 'undefined' && window.__edenGenesisExp?.cosmos?.applyVoxelBlast) {
+      try {
+        const vxBlast = window.__edenGenesisExp.cosmos.applyVoxelBlast(
+          centerW,
+          Math.max(radius * 1.4, 3.2),
+          damage,
+        );
+        if (vxBlast?.hit && vxBlast.removedBlocks > 0) {
+          hits += vxBlast.structuresHit || 1;
+          destroyed += vxBlast.destroyedCount || 0;
+          if (vxBlast.destroyedCount > 0) {
+            this._vfx?.spawnGibs?.(centerW, normW, { kind: 'stone', count: 8, speed: 12 });
+            this._playAudio('wood_shatter', { intensity: 1 });
+          }
+        }
+      } catch {}
     }
 
     this._recordKill(kills);

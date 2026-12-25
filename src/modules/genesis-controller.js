@@ -84,7 +84,98 @@ const GOD_POWERS = [
   { id: 'blessing', icon: '✧', label: 'Zegen', short: 'Zegen', desc: 'Schenk overvloed, flora & grondstoffen', color: '#a78bfa' },
   { id: 'orbital_nuke', icon: '☢', label: 'Orbital Nuke', short: 'Nuke', desc: 'Klik op de planeet voor een gigantische kernkrater', color: '#ff5c26', apocalypse: true },
   { id: 'lava_fissure', icon: '🌋', label: 'Lava Fissure', short: 'Spleet', desc: 'Klik om 5 vulkanische lavakraters te openen', color: '#ff3b30', apocalypse: true },
+  { id: 'dna_mutate', icon: '🧬', label: 'DNA-Mutator', short: 'DNA', desc: 'Muteer de geselecteerde soort op de planeet', color: '#34f5c5' },
 ];
+
+const GENESIS_TABS = ['architect', 'powers', 'evolutie', 'beschaving', 'kosmos', 'werelden'];
+
+const EVO_STAGE_ICONS = {
+  0: '🦠',
+  1: '🪼',
+  2: '🦖',
+  3: '🧑',
+};
+
+const EVO_PRESETS = [
+  { id: 'oersoep', label: 'Oersoep', icon: '🦠', era: 0 },
+  { id: 'stam', label: 'Stam', icon: '🏕', era: 3 },
+  { id: 'kardashev1', label: 'Kardashev I', icon: '🌍', era: 7 },
+];
+
+const EVO_TIMESCALES = [1, 10, 100, 1000];
+
+const EVO_GENES = [
+  { key: 'size', label: 'Grootte', icon: '📏' },
+  { key: 'speed', label: 'Snelheid', icon: '⚡' },
+  { key: 'armor', label: 'Pantser', icon: '🛡' },
+  { key: 'biolum', label: 'Bioluminescentie', icon: '✨' },
+  { key: 'intelligence', label: 'Intelligentie', icon: '🧠' },
+  { key: 'metabolism', label: 'Metabolisme', icon: '🔥' },
+];
+
+const GREAT_FILTER_PILLS = [
+  { id: 'climate_tipping', label: 'Klimaat', icon: '🌡' },
+  { id: 'pandemic', label: 'Pandemie', icon: '☣' },
+  { id: 'ai_uprising', label: 'AI-Opstand', icon: '🤖' },
+  { id: 'grey_goo', label: 'Nanoswarm', icon: '🕸' },
+];
+
+const IDEOLOGY_FALLBACKS = {
+  harmonie: { name: 'Harmonie', icon: '🕊', color: '#38d9c0' },
+  expansie: { name: 'Expansie', icon: '⚔', color: '#f87171' },
+  wetenschap: { name: 'Wetenschap', icon: '🔬', color: '#38bdf8' },
+  transhumanisme: { name: 'Transhumanisme', icon: '⚡', color: '#a78bfa' },
+  sterrengeloof: { name: 'Sterrengeloof', icon: '✨', color: '#f2a93b' },
+};
+
+const COSMOS_BODY_CARDS = [
+  { id: 'eden', name: 'Planeet Eden', gravity: 1.0, icon: '🌍' },
+  { id: 'luna', name: 'Voxel-Maan Luna', gravity: 0.38, icon: '🌙' },
+  { id: 'ares', name: 'Planeet Ares', gravity: 0.62, icon: '🔴' },
+  { id: 'boreas', name: 'Planeet Boreas', gravity: 1.25, icon: '🧊' },
+  { id: 'orbital_ring', name: 'Orbitale Ring', gravity: 0.0, icon: '🛸' },
+  { id: 'dyson_swarm', name: 'Dyson-Swarm', gravity: 0.0, icon: '☀️' },
+];
+
+function formatGravityLabel(g) {
+  const n = Number(g);
+  if (!Number.isFinite(n) || n === 0) return '0g';
+  if (Math.abs(n - 1) < 0.001) return '1.0g';
+  return `${Number(n.toFixed(2))}g`;
+}
+
+function formatMacroPopLocal(n) {
+  const v = Number(n);
+  if (!Number.isFinite(v) || v <= 0) return '0';
+  if (v < 1e3) return String(Math.round(v));
+  if (v < 1e6) return `${(v / 1e3).toFixed(1)}K`;
+  if (v < 1e9) return `${(v / 1e6).toFixed(1)}M`;
+  if (v < 1e12) return `${(v / 1e9).toFixed(1)}B`;
+  return `${(v / 1e12).toFixed(1)}T`;
+}
+
+function formatEnergyWattsLocal(w) {
+  const v = Number(w);
+  if (!Number.isFinite(v) || v <= 0) return '0 W';
+  const units = ['W', 'kW', 'MW', 'GW', 'TW', 'PW', 'EW', 'ZW', 'YW'];
+  let idx = 0;
+  let scaled = v;
+  while (scaled >= 1000 && idx < units.length - 1) {
+    scaled /= 1000;
+    idx++;
+  }
+  if (scaled >= 1000) return `${v.toExponential(1)} W`;
+  return `${scaled >= 100 ? scaled.toFixed(0) : scaled.toFixed(1)} ${units[idx]}`;
+}
+
+function cloneJsonSafe(obj) {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
+  try {
+    return JSON.parse(JSON.stringify(obj));
+  } catch {
+    return null;
+  }
+}
 
 export const GENESIS_SCENARIOS = [
   {
@@ -275,12 +366,15 @@ function formatOralText(text, clarity) {
 }
 
 export class EdenGenesisController {
-  constructor({ pipeline, toasts, onEnterFps, onReturnFromFps, onSyncHud } = {}) {
+  constructor({ pipeline, toasts, onEnterFps, onReturnFromFps, onSyncHud, evolution, cosmos, geopolitics } = {}) {
     this._pipeline = pipeline ?? null;
     this._toasts = toasts ?? null;
     this._onEnterFps = typeof onEnterFps === 'function' ? onEnterFps : null;
     this._onReturnFromFps = typeof onReturnFromFps === 'function' ? onReturnFromFps : null;
     this._onSyncHud = typeof onSyncHud === 'function' ? onSyncHud : null;
+    this._evolution = evolution ?? null;
+    this._cosmos = cosmos ?? null;
+    this._geopolitics = geopolitics ?? null;
 
     this._open = false;
     this._tab = 'architect';
@@ -335,6 +429,29 @@ export class EdenGenesisController {
     return this._planet?.wasm ?? null;
   }
 
+  getEvolution() {
+    if (this._evolution) return this._evolution;
+    return (typeof window !== 'undefined' ? window.__edenGenesisExp?.evolution : null) ?? null;
+  }
+
+  getCosmos() {
+    if (this._cosmos) return this._cosmos;
+    return (typeof window !== 'undefined' ? window.__edenGenesisExp?.cosmos : null) ?? null;
+  }
+
+  getGeopolitics() {
+    if (this._geopolitics) return this._geopolitics;
+    return (typeof window !== 'undefined' ? window.__edenGenesisExp?.geopolitics : null) ?? null;
+  }
+
+  refreshExponentialPanels() {
+    this._renderEvolution();
+    this._renderGeopolitics();
+    this._renderGreatFilters();
+    this._renderCosmos();
+    return true;
+  }
+
   _toast(msg, kind = 'info', ms = 1800) {
     try {
       this._toasts?.show?.(msg, kind, ms);
@@ -354,7 +471,7 @@ export class EdenGenesisController {
   _shouldRunTelemetryTimer() {
     if (this._disposed || !this._mounted || !this._open || this._inFpsDive) return false;
     if (typeof document !== 'undefined' && document.hidden) return false;
-    return this._tab === 'beschaving' || this._tab === 'architect';
+    return this._tab === 'beschaving' || this._tab === 'architect' || this._tab === 'evolutie' || this._tab === 'kosmos';
   }
 
   _stopTelemetryTimer() {
@@ -379,7 +496,13 @@ export class EdenGenesisController {
         this._tickOralHistoryDecay();
         this._renderTelemetry();
         this._renderDiagnostics();
+        this._renderGeopolitics();
+        this._renderGreatFilters();
         this._renderTribes();
+      } else if (this._tab === 'evolutie') {
+        this._renderEvolution();
+      } else if (this._tab === 'kosmos') {
+        this._renderCosmos();
       } else if (this._tab === 'architect') {
         this._tickOralHistoryDecay();
         this._syncLiveReadouts();
@@ -444,6 +567,10 @@ export class EdenGenesisController {
     this._renderScenarios();
     this._renderSlots();
     this._renderTribes();
+    this._renderEvolution();
+    this._renderGeopolitics();
+    this._renderGreatFilters();
+    this._renderCosmos();
     this._syncDirectorUi();
     this._syncVisibility();
     this._syncTelemetryTimer();
@@ -492,6 +619,9 @@ export class EdenGenesisController {
     const p = this._planet;
     const s = p?.state ?? {};
     const vp = p?.getVisualParams?.() ?? {};
+    const evoState = this.getEvolution()?.getState?.() ?? null;
+    const cosmosState = this.getCosmos()?.getState?.() ?? null;
+    const geoState = this.getGeopolitics()?.getState?.() ?? null;
     return {
       open: this._open,
       tab: this._tab,
@@ -520,6 +650,11 @@ export class EdenGenesisController {
       epoch: Number(s.epoch ?? 0),
       eraName: String(s.eraName ?? 'Stone'),
       alive: Number(s.alive ?? 0),
+      evolutionEraIndex: evoState ? Number(evoState.eraIndex ?? 0) : null,
+      kardashev: evoState ? Number(evoState.kardashev ?? 0) : null,
+      activeBodyId: cosmosState?.activeBodyId ?? 'eden',
+      filtersEnabled: geoState ? !!geoState.filtersEnabled : null,
+      planetaryShield: geoState ? Number(geoState.shield ?? 0) : null,
     };
   }
 
@@ -532,6 +667,10 @@ export class EdenGenesisController {
       this._renderDiagnostics();
       this._renderChronicle();
       this._renderTribes();
+      this._renderEvolution();
+      this._renderGeopolitics();
+      this._renderGreatFilters();
+      this._renderCosmos();
       this._renderSlots();
       this._syncDirectorUi();
     }
@@ -546,8 +685,7 @@ export class EdenGenesisController {
   }
 
   setTab(tabId) {
-    const valid = ['architect', 'powers', 'beschaving', 'werelden'];
-    if (!valid.includes(tabId)) return this._tab;
+    if (!GENESIS_TABS.includes(tabId)) return this._tab;
     this._tab = tabId;
     if (this._panel) {
       this._panel.querySelectorAll('[data-gen-tab]').forEach((btn) => {
@@ -562,9 +700,15 @@ export class EdenGenesisController {
     if (tabId === 'beschaving') {
       this._renderTelemetry();
       this._renderDiagnostics();
+      this._renderGeopolitics();
+      this._renderGreatFilters();
       this._renderChronicle();
       this._renderTribes();
       this._syncDirectorUi();
+    } else if (tabId === 'evolutie') {
+      this._renderEvolution();
+    } else if (tabId === 'kosmos') {
+      this._renderCosmos();
     } else if (tabId === 'werelden') {
       this._renderScenarios();
       this._renderSlots();
@@ -1502,6 +1646,16 @@ export class EdenGenesisController {
     const season = SEASONS.includes(raw.season) ? raw.season : 'auto';
     const weather = WEATHER_OPTIONS.includes(raw.weather) ? raw.weather : 'clear';
     const scenarioId = GENESIS_SCENARIOS.some((s) => s.id === raw.scenarioId) ? raw.scenarioId : 'oer-aarde';
+    const safeEvo = cloneJsonSafe(raw.evolution);
+    const safeGeo = cloneJsonSafe(raw.geopolitics);
+    const safeCosmos = cloneJsonSafe(raw.cosmos);
+    const rawEraIdx = raw.evoEraIndex ?? safeEvo?.eraIndex;
+    const evoEraIndex = Number.isFinite(Number(rawEraIdx)) ? clamp(Math.floor(Number(rawEraIdx)), 0, 9) : null;
+    const rawEvoEraName = raw.evoEraName ?? safeEvo?.eraName;
+    const evoEraName = typeof rawEvoEraName === 'string' && rawEvoEraName.trim() ? rawEvoEraName.trim().slice(0, 48) : null;
+    const rawKard = raw.evoKardashev ?? safeEvo?.kardashev ?? safeEvo?.rawKardashev;
+    const evoKardashev = Number.isFinite(Number(rawKard)) ? clamp(Number(rawKard), 0, 2) : null;
+
     return {
       slot: Number.isFinite(Number(raw.slot)) ? clamp(Math.floor(Number(raw.slot)), 0, SLOT_COUNT - 1) : 0,
       name: typeof raw.name === 'string' && raw.name.trim() ? raw.name.slice(0, 64) : `Wereld #${Math.floor(seed)}`,
@@ -1533,6 +1687,12 @@ export class EdenGenesisController {
       alive: numIn(raw.alive, 0, 999999, 0),
       dynasties: this._sanitizeDynasties(raw.dynasties),
       chronicle: this._sanitizeChronicle(raw.chronicle),
+      evolution: safeEvo,
+      geopolitics: safeGeo,
+      cosmos: safeCosmos,
+      evoEraIndex,
+      evoEraName,
+      evoKardashev,
       timestamp: Number.isFinite(Number(raw.timestamp)) ? Number(raw.timestamp) : 0,
     };
   }
@@ -1580,6 +1740,11 @@ export class EdenGenesisController {
     if (!Number.isFinite(idx) || idx < 0 || idx >= SLOT_COUNT) return null;
     const st = this.getState();
     const sc = GENESIS_SCENARIOS.find((s) => s.id === this._scenarioId);
+    const evo = this.getEvolution();
+    const geo = this.getGeopolitics();
+    const cosmos = this.getCosmos();
+    const evoState = evo?.getState?.() ?? null;
+    const evoEra = evo?.getActiveEra?.() ?? null;
     const snapshot = this._sanitizeSlot({
       slot: idx,
       name: sc ? `${sc.name} #${st.seed % 1000}` : `Wereld #${st.seed}`,
@@ -1611,6 +1776,12 @@ export class EdenGenesisController {
       alive: st.alive,
       dynasties: this.getDynasties(),
       chronicle: this._chronicle.map((e) => ({ ...e })),
+      evolution: evo?.serialize?.() ?? null,
+      geopolitics: geo?.serialize?.() ?? null,
+      cosmos: cosmos?.serialize?.() ?? null,
+      evoEraIndex: evoState?.eraIndex ?? evoEra?.index ?? null,
+      evoEraName: evoEra?.name ?? evoState?.eraName ?? null,
+      evoKardashev: evoState?.kardashev ?? null,
       timestamp: Date.now(),
     });
     if (!snapshot) return null;
@@ -1665,6 +1836,10 @@ export class EdenGenesisController {
     if (Number.isFinite(snap.speed)) p.setSpeed?.(snap.speed);
     if (typeof snap.paused === 'boolean') p.setPaused?.(snap.paused);
 
+    if (snap.evolution) this.getEvolution()?.deserialize?.(snap.evolution);
+    if (snap.geopolitics) this.getGeopolitics()?.deserialize?.(snap.geopolitics);
+    if (snap.cosmos) this.getCosmos()?.deserialize?.(snap.cosmos);
+
     this._dynasties.clear();
     const safeDynasties = this._sanitizeDynasties(snap.dynasties);
     for (const [k, v] of Object.entries(safeDynasties)) {
@@ -1678,6 +1853,7 @@ export class EdenGenesisController {
     this._renderScenarios();
     this._renderTelemetry();
     this._renderTribes();
+    this.refreshExponentialPanels();
     this._toast(`📂 Slot ${idx + 1} geladen: ${snap.name}`, 'ok', 2200);
     this._syncHud();
     return true;
@@ -1725,7 +1901,9 @@ export class EdenGenesisController {
         <nav class="genesis-tabs" role="tablist" aria-label="Genesis secties">
           <button type="button" class="genesis-tab is-active" role="tab" aria-selected="true" data-gen-tab="architect">Architect</button>
           <button type="button" class="genesis-tab" role="tab" aria-selected="false" data-gen-tab="powers">God-Powers</button>
+          <button type="button" class="genesis-tab" role="tab" aria-selected="false" data-gen-tab="evolutie">Evolutie</button>
           <button type="button" class="genesis-tab" role="tab" aria-selected="false" data-gen-tab="beschaving">Beschaving</button>
+          <button type="button" class="genesis-tab" role="tab" aria-selected="false" data-gen-tab="kosmos">Kosmos</button>
           <button type="button" class="genesis-tab" role="tab" aria-selected="false" data-gen-tab="werelden">Werelden</button>
         </nav>
 
@@ -1845,7 +2023,77 @@ export class EdenGenesisController {
             </div>
           </section>
 
-          <!-- TAB 3: BESCHAVING -->
+          <!-- TAB 3: EVOLUTIE -->
+          <section class="genesis-tabpanel is-hidden" role="tabpanel" data-gen-tabpanel="evolutie">
+            <div class="genesis-section genesis-evo-banner" id="gen-evo-banner">
+              <div class="genesis-section-title">
+                <span class="genesis-evo-era-title" id="gen-evo-era-label">🦠 Era 0 / 9 · Oersoep (Eencellig)</span>
+                <span class="genesis-evo-badge" id="gen-evo-status-badge">LIVE</span>
+              </div>
+              <div class="genesis-kardashev-wrap">
+                <div class="genesis-kardashev-head">
+                  <span>Kardashev-schaal</span>
+                  <span class="genesis-kardashev-val" id="gen-evo-kardashev-val">0.00 / 2.00</span>
+                </div>
+                <div class="genesis-kardashev-bar" role="progressbar" aria-valuemin="0" aria-valuemax="200" aria-valuenow="0" id="gen-evo-kardashev-bar">
+                  <span class="genesis-kardashev-fill" id="gen-evo-kardashev-fill" style="width:0%"></span>
+                </div>
+              </div>
+              <div class="genesis-evo-macro-grid">
+                <div class="genesis-stat"><span class="genesis-stat-label">Macro Pop</span><span class="genesis-stat-value is-accent" id="gen-evo-pop">0</span></div>
+                <div class="genesis-stat"><span class="genesis-stat-label">Energie</span><span class="genesis-stat-value" id="gen-evo-energy">0 W</span></div>
+              </div>
+            </div>
+
+            <div class="genesis-section">
+              <div class="genesis-section-title"><span>Start-Presets &amp; Tijdschaal</span></div>
+              <div class="genesis-btn-grid-3 genesis-evo-presets">
+                ${EVO_PRESETS.map((pr) => `
+                  <button type="button" class="genesis-btn genesis-evo-preset-btn ${pr.id === 'oersoep' ? 'is-active' : ''}" data-gen-evo-preset="${pr.id}" aria-pressed="${pr.id === 'oersoep' ? 'true' : 'false'}">
+                    <span aria-hidden="true">${pr.icon}</span>
+                    <span>${escapeHtml(pr.label)}</span>
+                  </button>
+                `).join('')}
+              </div>
+              <div class="genesis-evo-scale-row">
+                ${EVO_TIMESCALES.map((sc) => `
+                  <button type="button" class="genesis-btn is-compact genesis-evo-scale-btn ${sc === 1 ? 'is-active' : ''}" data-gen-evo-scale="${sc}" aria-pressed="${sc === 1 ? 'true' : 'false'}">${sc}×</button>
+                `).join('')}
+              </div>
+              <button type="button" class="genesis-btn genesis-evo-next-btn" id="gen-btn-evo-next-era">⏭ Volgende Era</button>
+            </div>
+
+            <div class="genesis-section genesis-dna-section">
+              <div class="genesis-section-title">
+                <span>6-Gen DNA-Matrix</span>
+                <span class="genesis-dna-species-tag" id="gen-dna-species-name">Geen soort</span>
+              </div>
+              <div class="genesis-dna-sliders" id="gen-dna-sliders">
+                ${EVO_GENES.map((g) => `
+                  <div class="genesis-slider-row genesis-dna-row">
+                    <div class="genesis-slider-label">
+                      <strong><span aria-hidden="true">${g.icon}</span> ${escapeHtml(g.label)}</strong>
+                      <span class="genesis-slider-val genesis-dna-val" id="gen-dna-val-${g.key}">50</span>
+                    </div>
+                    <input type="range" class="genesis-range genesis-dna-range" id="gen-dna-sl-${g.key}" data-gen-dna-gene="${g.key}" min="0" max="100" step="1" value="50" aria-label="${escapeHtml(g.label)}" />
+                  </div>
+                `).join('')}
+              </div>
+              <button type="button" class="genesis-btn genesis-evo-mutate-btn" id="gen-btn-evo-mutate">🧬 Muteer Soort</button>
+            </div>
+
+            <div class="genesis-section">
+              <div class="genesis-section-title">
+                <span>Fylogenetische Stamboom</span>
+                <span class="genesis-chrono-tag" id="gen-evo-species-count">0 soorten</span>
+              </div>
+              <div class="genesis-phylo-list" id="gen-phylo-list">
+                <div class="genesis-empty">Evolutie-engine wordt geladen…</div>
+              </div>
+            </div>
+          </section>
+
+          <!-- TAB 4: BESCHAVING -->
           <section class="genesis-tabpanel is-hidden" role="tabpanel" data-gen-tabpanel="beschaving">
             <div class="genesis-section">
               <div class="genesis-section-title"><span>Beschaving Telemetrie</span><span id="gen-stat-era-badge">Stone</span></div>
@@ -1873,6 +2121,51 @@ export class EdenGenesisController {
               <div class="genesis-diag-factors" id="gen-diag-factors"></div>
               <div class="genesis-diag-stalls" id="gen-diag-stalls"></div>
               <button type="button" class="genesis-btn genesis-heal-btn" id="gen-btn-healing-pulse" title="Versnel herstel van kraters en vorm kratermeren">💧 Kraters → Meren</button>
+            </div>
+
+            <div class="genesis-section genesis-geo-card" id="gen-geo-card">
+              <div class="genesis-section-title">
+                <span>Geopolitiek &amp; Handelsroutes</span>
+                <span class="genesis-geo-badge" id="gen-geo-arms-label">Wapenwedloop 0%</span>
+              </div>
+              <div class="genesis-geo-counts">
+                <div class="genesis-stat"><span class="genesis-stat-label">Allianties</span><span class="genesis-stat-value is-accent" id="gen-geo-alliances">0</span></div>
+                <div class="genesis-stat"><span class="genesis-stat-label">Oorlogen</span><span class="genesis-stat-value" id="gen-geo-wars">0</span></div>
+                <div class="genesis-stat"><span class="genesis-stat-label">Handel</span><span class="genesis-stat-value" id="gen-geo-trade">0</span></div>
+                <div class="genesis-stat"><span class="genesis-stat-label">Vloten</span><span class="genesis-stat-value is-accent" id="gen-geo-fleets">0</span></div>
+              </div>
+              <div class="genesis-arms-meter" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="gen-geo-arms-meter">
+                <span class="genesis-arms-fill" id="gen-geo-arms-fill" style="width:0%"></span>
+              </div>
+              <div class="genesis-geo-factions" id="gen-geo-factions">
+                <div class="genesis-empty">Geopolitiek-engine wordt geladen…</div>
+              </div>
+            </div>
+
+            <div class="genesis-section genesis-filters-card" id="gen-filters-card">
+              <div class="genesis-section-title">
+                <span>Great Filters &amp; Verdediging</span>
+                <button type="button" class="genesis-btn is-compact genesis-filters-toggle is-active" id="gen-btn-filters-toggle" aria-pressed="true">Filters AAN</button>
+              </div>
+              <div class="genesis-filter-alert is-hidden" id="gen-filter-alert" role="alert"></div>
+              <div class="genesis-defense-wrap">
+                <div class="genesis-kardashev-head">
+                  <span>Planetaire Verdedigingsschild</span>
+                  <span class="genesis-defense-val" id="gen-defense-val">0%</span>
+                </div>
+                <div class="genesis-defense-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="gen-defense-bar">
+                  <span class="genesis-defense-fill" id="gen-defense-fill" style="width:0%"></span>
+                </div>
+              </div>
+              <button type="button" class="genesis-btn genesis-defense-btn" id="gen-btn-defense-activate">🛡 Activeer Verdediging</button>
+              <div class="genesis-filter-pills">
+                ${GREAT_FILTER_PILLS.map((fp) => `
+                  <button type="button" class="genesis-btn is-compact genesis-filter-pill" data-gen-filter-trigger="${fp.id}">
+                    <span aria-hidden="true">${fp.icon}</span>
+                    <span>${escapeHtml(fp.label)}</span>
+                  </button>
+                `).join('')}
+              </div>
             </div>
 
             <div class="genesis-section genesis-director-section" id="gen-director-strip">
@@ -1945,7 +2238,56 @@ export class EdenGenesisController {
             </div>
           </section>
 
-          <!-- TAB 4: WERELDEN -->
+          <!-- TAB 5: KOSMOS -->
+          <section class="genesis-tabpanel is-hidden" role="tabpanel" data-gen-tabpanel="kosmos">
+            <div class="genesis-section genesis-cosmos-banner">
+              <div class="genesis-section-title">
+                <span>Kardashev &amp; Integriteit</span>
+                <span class="genesis-cosmos-penalty is-hidden" id="gen-cosmos-penalty">-0.00</span>
+              </div>
+              <div class="genesis-kardashev-wrap">
+                <div class="genesis-kardashev-head">
+                  <span>Zonnestelsel Rating</span>
+                  <span class="genesis-kardashev-val" id="gen-cosmos-kardashev-val">0.00 / 2.00</span>
+                </div>
+                <div class="genesis-kardashev-bar" role="progressbar" aria-valuemin="0" aria-valuemax="200" aria-valuenow="0" id="gen-cosmos-kardashev-bar">
+                  <span class="genesis-kardashev-fill" id="gen-cosmos-kardashev-fill" style="width:0%"></span>
+                </div>
+              </div>
+              <div class="genesis-stats-grid genesis-cosmos-integrity-grid">
+                <div class="genesis-stat"><span class="genesis-stat-label">Megasteden</span><span class="genesis-stat-value is-accent" id="gen-cos-megacities">0/0</span></div>
+                <div class="genesis-stat"><span class="genesis-stat-label">Orbitale Ring</span><span class="genesis-stat-value" id="gen-cos-ring">0/0</span></div>
+                <div class="genesis-stat"><span class="genesis-stat-label">Dyson-Swarm</span><span class="genesis-stat-value" id="gen-cos-dyson">0/0</span></div>
+                <div class="genesis-stat"><span class="genesis-stat-label">Kolonies</span><span class="genesis-stat-value" id="gen-cos-colonies">0/0</span></div>
+                <div class="genesis-stat"><span class="genesis-stat-label">Vloten</span><span class="genesis-stat-value is-accent" id="gen-cos-fleets">0</span></div>
+                <div class="genesis-stat"><span class="genesis-stat-label">Gesloopte Voxels</span><span class="genesis-stat-value" id="gen-cos-carved">0</span></div>
+              </div>
+            </div>
+
+            <div class="genesis-section">
+              <div class="genesis-section-title">
+                <span>6 Hemellichamen &amp; Megastructuren</span>
+                <span class="genesis-cosmos-active-tag" id="gen-cosmos-active-body">Eden · 1.0g</span>
+              </div>
+              <div class="genesis-cosmos-bodies" id="gen-cosmos-bodies">
+                ${COSMOS_BODY_CARDS.map((b) => `
+                  <div class="genesis-cosmos-body-card ${b.id === 'eden' ? 'is-active' : ''}" data-gen-cosmos-card="${b.id}">
+                    <div class="genesis-body-head">
+                      <span class="genesis-body-name"><span aria-hidden="true">${b.icon}</span> ${escapeHtml(b.name)}</span>
+                      <span class="genesis-body-grav">${formatGravityLabel(b.gravity)}</span>
+                    </div>
+                    <div class="genesis-body-actions">
+                      <button type="button" class="genesis-btn is-compact" data-gen-cosmos-focus="${b.id}">🎯 Focus</button>
+                      <button type="button" class="genesis-btn is-compact is-active" data-gen-cosmos-dive="${b.id}">✦ Duik FPS</button>
+                    </div>
+                  </div>
+                `).join('')}
+              </div>
+              <button type="button" class="genesis-btn genesis-restore-btn" id="gen-btn-cosmos-restore">↺ Herstel Kosmos</button>
+            </div>
+          </section>
+
+          <!-- TAB 6: WERELDEN -->
           <section class="genesis-tabpanel is-hidden" role="tabpanel" data-gen-tabpanel="werelden">
             <div class="genesis-section">
               <div class="genesis-section-title"><span>5 Genesis Scenario's</span></div>
@@ -2034,9 +2376,63 @@ export class EdenGenesisController {
         births: root.querySelector('#gen-st-births'),
         deaths: root.querySelector('#gen-st-deaths'),
       },
+      evo: {
+        eraLabel: root.querySelector('#gen-evo-era-label'),
+        statusBadge: root.querySelector('#gen-evo-status-badge'),
+        kardashevVal: root.querySelector('#gen-evo-kardashev-val'),
+        kardashevBar: root.querySelector('#gen-evo-kardashev-bar'),
+        kardashevFill: root.querySelector('#gen-evo-kardashev-fill'),
+        pop: root.querySelector('#gen-evo-pop'),
+        energy: root.querySelector('#gen-evo-energy'),
+        nextEraBtn: root.querySelector('#gen-btn-evo-next-era'),
+        speciesName: root.querySelector('#gen-dna-species-name'),
+        mutateBtn: root.querySelector('#gen-btn-evo-mutate'),
+        speciesCount: root.querySelector('#gen-evo-species-count'),
+        phyloList: root.querySelector('#gen-phylo-list'),
+        dnaSliders: {},
+        dnaVals: {},
+      },
+      geo: {
+        armsLabel: root.querySelector('#gen-geo-arms-label'),
+        armsMeter: root.querySelector('#gen-geo-arms-meter'),
+        armsFill: root.querySelector('#gen-geo-arms-fill'),
+        alliances: root.querySelector('#gen-geo-alliances'),
+        wars: root.querySelector('#gen-geo-wars'),
+        trade: root.querySelector('#gen-geo-trade'),
+        fleets: root.querySelector('#gen-geo-fleets'),
+        factions: root.querySelector('#gen-geo-factions'),
+      },
+      filters: {
+        toggleBtn: root.querySelector('#gen-btn-filters-toggle'),
+        alertBox: root.querySelector('#gen-filter-alert'),
+        defenseVal: root.querySelector('#gen-defense-val'),
+        defenseBar: root.querySelector('#gen-defense-bar'),
+        defenseFill: root.querySelector('#gen-defense-fill'),
+        defenseBtn: root.querySelector('#gen-btn-defense-activate'),
+      },
+      cosmos: {
+        penalty: root.querySelector('#gen-cosmos-penalty'),
+        kardashevVal: root.querySelector('#gen-cosmos-kardashev-val'),
+        kardashevBar: root.querySelector('#gen-cosmos-kardashev-bar'),
+        kardashevFill: root.querySelector('#gen-cosmos-kardashev-fill'),
+        megacities: root.querySelector('#gen-cos-megacities'),
+        ring: root.querySelector('#gen-cos-ring'),
+        dyson: root.querySelector('#gen-cos-dyson'),
+        colonies: root.querySelector('#gen-cos-colonies'),
+        fleets: root.querySelector('#gen-cos-fleets'),
+        carved: root.querySelector('#gen-cos-carved'),
+        activeBody: root.querySelector('#gen-cosmos-active-body'),
+        bodiesWrap: root.querySelector('#gen-cosmos-bodies'),
+        restoreBtn: root.querySelector('#gen-btn-cosmos-restore'),
+      },
       sliders: {},
       vals: {},
     };
+
+    for (const g of EVO_GENES) {
+      this._refs.evo.dnaSliders[g.key] = root.querySelector(`#gen-dna-sl-${g.key}`);
+      this._refs.evo.dnaVals[g.key] = root.querySelector(`#gen-dna-val-${g.key}`);
+    }
 
     for (const key of ['speed', 'hour', 'water', 'relief', 'temp', 'moist', 'clouds', 'atmosphere', 'rings', 'eclipse', 'biolum', 'nightLights', 'biodiversity']) {
       this._refs.sliders[key] = root.querySelector(`#gen-sl-${key}`);
@@ -2241,8 +2637,119 @@ export class EdenGenesisController {
     root.querySelector('#gen-btn-refresh-tribes')?.addEventListener('click', () => {
       this._renderTelemetry();
       this._renderDiagnostics();
+      this._renderGeopolitics();
+      this._renderGreatFilters();
       this._renderTribes();
     }, { signal });
+
+    // Evolution tab controls
+    root.querySelectorAll('[data-gen-evo-preset]').forEach((btn) => {
+      btn.addEventListener('click', () => this._handleEvoPreset(btn.dataset.genEvoPreset), { signal });
+    });
+    root.querySelectorAll('[data-gen-evo-scale]').forEach((btn) => {
+      btn.addEventListener('click', () => this._handleEvoScale(Number(btn.dataset.genEvoScale)), { signal });
+    });
+    this._refs.evo?.nextEraBtn?.addEventListener('click', () => this._handleEvoNextEra(), { signal });
+    this._refs.evo?.mutateBtn?.addEventListener('click', () => this._handleEvoMutate(), { signal });
+    for (const g of EVO_GENES) {
+      const el = this._refs.evo?.dnaSliders?.[g.key];
+      if (!el) continue;
+      el.addEventListener('input', () => {
+        const val = clamp(Math.round(Number(el.value) || 0), 0, 100);
+        if (this._refs.evo?.dnaVals?.[g.key]) {
+          this._refs.evo.dnaVals[g.key].textContent = String(val);
+        }
+        const evo = this.getEvolution();
+        if (evo && typeof evo.setGene === 'function') {
+          const sel = evo.getSelectedSpecies?.();
+          const st = evo.getState?.() ?? {};
+          const sid = sel?.id ?? st.selectedSpeciesId ?? st.selectedId ?? null;
+          if (sid !== null && sid !== undefined) {
+            evo.setGene(sid, g.key, val / 100);
+          }
+        }
+      }, { signal });
+    }
+    this._refs.evo?.phyloList?.addEventListener('click', (e) => {
+      const btn = e.target.closest?.('[data-gen-evo-species]');
+      if (!btn) return;
+      const sid = btn.dataset.genEvoSpecies;
+      const evo = this.getEvolution();
+      if (!evo || typeof evo.selectSpecies !== 'function') return;
+      evo.selectSpecies(sid);
+      this._renderEvolution();
+      this._syncHud();
+    }, { signal });
+
+    // Great Filters & Planetary Defense controls
+    this._refs.filters?.toggleBtn?.addEventListener('click', () => {
+      const geo = this.getGeopolitics();
+      if (!geo || typeof geo.setFiltersEnabled !== 'function') {
+        this._toast('Great Filters-engine is nog niet gekoppeld', 'warn', 1900);
+        return;
+      }
+      const cur = typeof geo.areFiltersEnabled === 'function' ? geo.areFiltersEnabled() : !!geo.getState?.()?.filtersEnabled;
+      const next = !!geo.setFiltersEnabled(!cur);
+      this._renderGreatFilters();
+      this.logChronicle(next ? '⚠' : '🕊', `Great Filters ${next ? 'ingeschakeld' : 'uitgeschakeld'}`, 'civ');
+      this._toast(next ? '⚠ Great Filters ingeschakeld' : '🕊 Great Filters uitgeschakeld', next ? 'warn' : 'ok', 1800);
+      this._syncHud();
+    }, { signal });
+    this._refs.filters?.defenseBtn?.addEventListener('click', () => {
+      const geo = this.getGeopolitics();
+      if (!geo || typeof geo.activatePlanetaryDefense !== 'function') {
+        this._toast('🛡 Planetaire Verdediging is nog niet gekoppeld', 'warn', 1900);
+        return;
+      }
+      const res = geo.activatePlanetaryDefense() ?? {};
+      const shieldPct = Math.round(clamp(Number(res.shield ?? geo.getState?.()?.shield ?? 0), 0, 100));
+      if (res.resolved) {
+        this.logChronicle('🛡', `Crisis geneutraliseerd! Schild ${shieldPct}%`, 'fix');
+        this._toast(`🛡 Crisis afgewend! Schild ${shieldPct}%`, 'ok', 2200);
+      } else {
+        this.logChronicle('🛡', `Planetaire Verdediging geactiveerd (schild ${shieldPct}%)`, 'fix');
+        this._toast(`🛡 Schild verhoogd naar ${shieldPct}%`, 'ok', 1800);
+      }
+      this._renderGreatFilters();
+      this._renderGeopolitics();
+      this._renderEvolution();
+      this._syncHud();
+    }, { signal });
+    root.querySelectorAll('[data-gen-filter-trigger]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const fid = btn.dataset.genFilterTrigger;
+        const geo = this.getGeopolitics();
+        if (!geo || typeof geo.triggerFilter !== 'function') {
+          this._toast('Great Filters-engine is nog niet gekoppeld', 'warn', 1900);
+          return;
+        }
+        const crisis = geo.triggerFilter(fid);
+        if (crisis) {
+          const icon = crisis.icon || '⚠';
+          const name = crisis.name || fid;
+          this.logChronicle(icon, `Great Filter actief: ${name}`, 'apocalypse');
+          this._toast(`${icon} Great Filter: ${name}!`, 'warn', 2400);
+        }
+        this._renderGreatFilters();
+        this._renderGeopolitics();
+        this._renderEvolution();
+        this._syncHud();
+      }, { signal });
+    });
+
+    // Cosmos body focus / dive / restore controls
+    this._refs.cosmos?.bodiesWrap?.addEventListener('click', (e) => {
+      const focusBtn = e.target.closest?.('[data-gen-cosmos-focus]');
+      if (focusBtn) {
+        this._handleCosmosFocus(focusBtn.dataset.genCosmosFocus);
+        return;
+      }
+      const diveBtn = e.target.closest?.('[data-gen-cosmos-dive]');
+      if (diveBtn) {
+        this._handleCosmosDive(diveBtn.dataset.genCosmosDive);
+      }
+    }, { signal });
+    this._refs.cosmos?.restoreBtn?.addEventListener('click', () => this._handleCosmosRestore(), { signal });
 
     // Delegated clicks for tribes, scenarios, slots
     this._refs.tribesList?.addEventListener('click', (e) => {
@@ -2290,8 +2797,14 @@ export class EdenGenesisController {
         if (this._tab === 'beschaving') {
           this._renderTelemetry();
           this._renderDiagnostics();
+          this._renderGeopolitics();
+          this._renderGreatFilters();
           this._renderTribes();
           this._syncDirectorUi();
+        } else if (this._tab === 'evolutie') {
+          this._renderEvolution();
+        } else if (this._tab === 'kosmos') {
+          this._renderCosmos();
         } else if (this._tab === 'architect') {
           this._syncLiveReadouts();
           this._renderDiagnostics();
@@ -2629,6 +3142,11 @@ export class EdenGenesisController {
       }
       const chronCount = Array.isArray(snap.chronicle) ? snap.chronicle.length : 0;
       const chronSuffix = chronCount > 0 ? ` · ${chronCount} kroniek` : '';
+      const hasExpSummary = snap.evoEraIndex !== null && snap.evoEraIndex !== undefined;
+      const kardVal = Number.isFinite(Number(snap.evoKardashev)) ? Number(snap.evoKardashev).toFixed(2) : null;
+      const expSuffix = hasExpSummary
+        ? ` · Era ${snap.evoEraIndex}${kardVal !== null ? ` (K ${kardVal})` : ''}`
+        : (kardVal !== null ? ` · K ${kardVal}` : '');
       return `
         <div class="genesis-slot-card is-filled">
           <div class="genesis-slot-meta">
@@ -2636,7 +3154,7 @@ export class EdenGenesisController {
             <span class="genesis-slot-sub">${escapeHtml(formatTimestamp(snap.timestamp))}</span>
           </div>
           <div class="genesis-slot-sub">
-            Seed ${snap.seed} · ${snap.tribeCount ?? 0} stammen · ${escapeHtml(snap.eraName ?? 'Stone')} · ${Math.round((snap.epoch ?? 0) * 100)}%${chronSuffix}
+            Seed ${snap.seed} · ${snap.tribeCount ?? 0} stammen · ${escapeHtml(snap.eraName ?? 'Stone')} · ${Math.round((snap.epoch ?? 0) * 100)}%${expSuffix}${chronSuffix}
           </div>
           <div class="genesis-slot-actions">
             <button type="button" class="genesis-btn is-compact is-active" data-gen-slot-action="load" data-slot-idx="${idx}">Laad</button>
@@ -2646,6 +3164,435 @@ export class EdenGenesisController {
         </div>
       `;
     }).join('');
+  }
+
+  // ---------- Evolution, Geopolitics, Great Filters & Cosmos ----------
+
+  _extractSpeciesList(evo) {
+    if (!evo) return [];
+    try {
+      const flat = evo.getSpeciesList?.();
+      if (Array.isArray(flat) && flat.length > 0) return flat;
+    } catch {
+      // Fall through to phylogenetic tree
+    }
+    try {
+      const tree = evo.getPhylogeneticTree?.();
+      if (!tree) return [];
+      const out = [];
+      const visit = (node, fallbackGen = 0, fallbackParent = null) => {
+        if (!node || typeof node !== 'object') return;
+        const entry = {
+          ...node,
+          generation: node.generation ?? fallbackGen,
+          parentName: node.parentName ?? fallbackParent,
+        };
+        if (entry.id !== undefined) out.push(entry);
+        const kids = node.children;
+        if (Array.isArray(kids)) {
+          for (const child of kids) visit(child, (entry.generation ?? 0) + 1, entry.name ?? null);
+        }
+      };
+      if (Array.isArray(tree)) {
+        for (const n of tree) visit(n, 0, null);
+      } else if (Array.isArray(tree.nodes)) {
+        return tree.nodes;
+      } else {
+        visit(tree, 0, null);
+      }
+      return out;
+    } catch {
+      return [];
+    }
+  }
+
+  _renderEvolution() {
+    const refs = this._refs?.evo;
+    if (!refs) return;
+    const evo = this.getEvolution();
+    if (!evo) {
+      if (refs.statusBadge) refs.statusBadge.textContent = 'OFFLINE';
+      if (refs.phyloList) {
+        refs.phyloList.innerHTML = '<div class="genesis-empty">Evolutie-engine nog niet gekoppeld (wacht op <code>__edenGenesisExp.evolution</code>).</div>';
+      }
+      return;
+    }
+
+    const st = evo.getState?.() ?? {};
+    const eraObj = evo.getActiveEra?.() ?? null;
+    const eraIdx = clamp(Math.floor(Number(st.eraIndex ?? eraObj?.index ?? 0) || 0), 0, 9);
+    const eraName = String(eraObj?.name ?? st.eraName ?? 'Oersoep (Eencellig)');
+    const eraIcon = String(eraObj?.icon ?? EVO_STAGE_ICONS[eraObj?.stage ?? 0] ?? '🦠');
+    const kard = clamp(Number(st.kardashev ?? 0) || 0, 0, 2);
+    const kardPct = clamp((kard / 2) * 100, 0, 100);
+    const popVal = st.population ?? st.macroPopulation ?? 0;
+    const energyVal = st.energyWatts ?? st.energy ?? 0;
+    const scaleVal = Number(evo.getTimeScale?.() ?? st.timeScale ?? 1) || 1;
+    const activePreset = st.presetId ?? st.startPreset ?? null;
+
+    if (refs.eraLabel) refs.eraLabel.textContent = `${eraIcon} Era ${eraIdx} / 9 · ${eraName}`;
+    if (refs.statusBadge) refs.statusBadge.textContent = `${scaleVal}×`;
+    if (refs.kardashevVal) refs.kardashevVal.textContent = `${kard.toFixed(2)} / 2.00`;
+    if (refs.kardashevBar) refs.kardashevBar.setAttribute('aria-valuenow', String(Math.round(kard * 100)));
+    if (refs.kardashevFill) refs.kardashevFill.style.width = `${kardPct.toFixed(1)}%`;
+    if (refs.pop) refs.pop.textContent = formatMacroPopLocal(popVal);
+    if (refs.energy) refs.energy.textContent = formatEnergyWattsLocal(energyVal);
+
+    if (this._root) {
+      this._root.querySelectorAll('[data-gen-evo-preset]').forEach((btn) => {
+        const match = activePreset ? btn.dataset.genEvoPreset === activePreset : (
+          (eraIdx === 0 && btn.dataset.genEvoPreset === 'oersoep')
+          || (eraIdx === 3 && btn.dataset.genEvoPreset === 'stam')
+          || (eraIdx === 7 && btn.dataset.genEvoPreset === 'kardashev1')
+        );
+        btn.classList.toggle('is-active', match);
+        btn.setAttribute('aria-pressed', match ? 'true' : 'false');
+      });
+      this._root.querySelectorAll('[data-gen-evo-scale]').forEach((btn) => {
+        const match = Math.abs(Number(btn.dataset.genEvoScale) - scaleVal) < 0.01;
+        btn.classList.toggle('is-active', match);
+        btn.setAttribute('aria-pressed', match ? 'true' : 'false');
+      });
+    }
+
+    const species = this._extractSpeciesList(evo);
+    const selected = evo.getSelectedSpecies?.() ?? species.find((sp) => String(sp.id) === String(st.selectedSpeciesId ?? st.selectedId)) ?? species[0] ?? null;
+    const selectedId = selected?.id ?? null;
+
+    if (refs.speciesName) {
+      refs.speciesName.textContent = selected ? `${EVO_STAGE_ICONS[selected.stage ?? 0] ?? '🧬'} ${selected.name || selected.id}` : 'Geen soort';
+    }
+
+    // Only update DNA slider DOM values if user isn't actively dragging that slider
+    const genes = selected?.genes ?? selected?.dna ?? {};
+    const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+    for (const g of EVO_GENES) {
+      const raw = Number(genes[g.key]);
+      const pct = Number.isFinite(raw) ? clamp(Math.round(raw <= 1.001 ? raw * 100 : raw), 0, 100) : 50;
+      const sl = refs.dnaSliders?.[g.key];
+      const valEl = refs.dnaVals?.[g.key];
+      if (sl && activeEl !== sl) sl.value = String(pct);
+      if (valEl && activeEl !== sl) valEl.textContent = String(pct);
+    }
+
+    if (refs.speciesCount) {
+      refs.speciesCount.textContent = species.length === 1 ? '1 soort' : `${species.length} soorten`;
+    }
+
+    if (refs.phyloList) {
+      if (!species.length) {
+        refs.phyloList.innerHTML = '<div class="genesis-empty">Nog geen soorten in de stamboom.</div>';
+      } else {
+        const byId = new Map();
+        for (const sp of species) byId.set(String(sp.id), sp);
+        refs.phyloList.innerHTML = species.map((sp) => {
+          const isSel = selectedId !== null && String(sp.id) === String(selectedId);
+          const stage = Number(sp.stage ?? 0);
+          const icon = sp.icon || EVO_STAGE_ICONS[stage] || '🧬';
+          const gen = Math.max(0, Math.floor(Number(sp.generation ?? 0) || 0));
+          const parentObj = sp.parentId !== null && sp.parentId !== undefined ? byId.get(String(sp.parentId)) : null;
+          const parentLabel = parentObj?.name || sp.parentName || (gen === 0 ? 'Oer-stam' : 'Tak');
+          const spGenes = sp.genes ?? sp.dna ?? {};
+          const badge = `G:${Math.round(clamp(Number(spGenes.size ?? 0.5) <= 1.001 ? Number(spGenes.size ?? 0.5) * 100 : Number(spGenes.size ?? 50), 0, 100))} S:${Math.round(clamp(Number(spGenes.speed ?? 0.5) <= 1.001 ? Number(spGenes.speed ?? 0.5) * 100 : Number(spGenes.speed ?? 50), 0, 100))} I:${Math.round(clamp(Number(spGenes.intelligence ?? 0.5) <= 1.001 ? Number(spGenes.intelligence ?? 0.5) * 100 : Number(spGenes.intelligence ?? 50), 0, 100))}`;
+          const popTxt = sp.population !== undefined ? formatMacroPopLocal(sp.population) : '—';
+          return `
+            <button type="button" class="genesis-phylo-node ${isSel ? 'is-active' : ''}" data-gen-evo-species="${escapeHtml(sp.id)}" style="--phylo-depth:${Math.min(4, gen)}" aria-pressed="${isSel ? 'true' : 'false'}">
+              <span class="gpn-head">
+                <span class="gpn-name"><span aria-hidden="true">${escapeHtml(icon)}</span> ${escapeHtml(sp.name || sp.id)}</span>
+                <span class="gpn-pop">${escapeHtml(popTxt)}</span>
+              </span>
+              <span class="gpn-meta">
+                <span class="gpn-parent">Gen ${gen} · ← ${escapeHtml(parentLabel)}</span>
+                <span class="gpn-dna">${escapeHtml(badge)}</span>
+              </span>
+            </button>
+          `;
+        }).join('');
+      }
+    }
+  }
+
+  _handleEvoPreset(presetId) {
+    const evo = this.getEvolution();
+    if (!evo || typeof evo.startPreset !== 'function') {
+      this._toast('Evolutie-engine is nog niet gekoppeld', 'warn', 1900);
+      return;
+    }
+    evo.startPreset(presetId);
+    const meta = EVO_PRESETS.find((p) => p.id === presetId);
+    const label = meta?.label ?? presetId;
+    this.logChronicle(meta?.icon || '🧬', `Evolutie preset gestart: ${label}`, 'civ');
+    this._toast(`${meta?.icon || '🧬'} Preset: ${label}`, 'ok', 1900);
+    this.refreshExponentialPanels();
+    this._syncHud();
+  }
+
+  _handleEvoScale(scale) {
+    const evo = this.getEvolution();
+    if (!evo || typeof evo.setTimeScale !== 'function') {
+      this._toast('Evolutie-engine is nog niet gekoppeld', 'warn', 1900);
+      return;
+    }
+    const clamped = clamp(Number(scale) || 1, 1, 1000);
+    evo.setTimeScale(clamped);
+    this._renderEvolution();
+    this._toast(`⏱ Evolutie tijdschaal: ${clamped}×`, 'info', 1500);
+    this._syncHud();
+  }
+
+  _handleEvoNextEra() {
+    const evo = this.getEvolution();
+    if (!evo || typeof evo.advanceEra !== 'function') {
+      this._toast('Evolutie-engine is nog niet gekoppeld', 'warn', 1900);
+      return;
+    }
+    const res = evo.advanceEra();
+    const era = evo.getActiveEra?.() ?? res ?? {};
+    const st = evo.getState?.() ?? {};
+    const idx = st.eraIndex ?? era.index ?? 0;
+    const name = era.name ?? st.eraName ?? `Era ${idx}`;
+    this.logChronicle(era.icon || '⏭', `Nieuw tijdperk bereikt: Era ${idx}/9 · ${name}`, 'civ');
+    this._toast(`${era.icon || '⏭'} Era ${idx}/9: ${name}`, 'ok', 2100);
+    this.refreshExponentialPanels();
+    this._syncHud();
+  }
+
+  _handleEvoMutate() {
+    const evo = this.getEvolution();
+    if (!evo || typeof evo.mutateSpecies !== 'function') {
+      this._toast('Evolutie-engine is nog niet gekoppeld', 'warn', 1900);
+      return;
+    }
+    const st = evo.getState?.() ?? {};
+    const sel = evo.getSelectedSpecies?.() ?? null;
+    const sid = sel?.id ?? st.selectedSpeciesId ?? st.selectedId ?? null;
+    const overrides = {};
+    for (const g of EVO_GENES) {
+      const el = this._refs?.evo?.dnaSliders?.[g.key];
+      if (el) overrides[g.key] = clamp(Number(el.value) || 50, 0, 100) / 100;
+    }
+    const res = evo.mutateSpecies(sid, overrides, null);
+    const childName = res?.child?.name || 'Nieuwe soort';
+    const summary = res?.mutationSummary ? ` (${res.mutationSummary})` : '';
+    this.logChronicle('🧬', `Soort gemuteerd → ${childName}${summary}`, 'civ');
+    this._toast(`🧬 Nieuwe mutatie: ${childName}`, 'ok', 2100);
+    this.refreshExponentialPanels();
+    this._syncHud();
+  }
+
+  _renderGeopolitics() {
+    const refs = this._refs?.geo;
+    if (!refs) return;
+    const geo = this.getGeopolitics();
+    if (!geo) {
+      if (refs.factions) {
+        refs.factions.innerHTML = '<div class="genesis-empty">Geopolitiek-engine nog niet gekoppeld.</div>';
+      }
+      return;
+    }
+    const st = geo.getState?.() ?? {};
+    const routes = Array.isArray(st.routes) ? st.routes : (geo.getActiveRoutes?.() ?? []);
+    const fleetCount = Number.isFinite(Number(st.fleetCount))
+      ? Number(st.fleetCount)
+      : routes.filter((r) => r?.kind === 'fleet').length;
+    const armsRace = clamp(Math.round(Number(st.armsRace ?? 0) || 0), 0, 100);
+
+    if (refs.alliances) refs.alliances.textContent = String(st.allianceCount ?? 0);
+    if (refs.wars) refs.wars.textContent = String(st.warCount ?? 0);
+    if (refs.trade) refs.trade.textContent = String(st.tradeCount ?? 0);
+    if (refs.fleets) refs.fleets.textContent = String(fleetCount);
+    if (refs.armsLabel) refs.armsLabel.textContent = `Wapenwedloop ${armsRace}%`;
+    if (refs.armsMeter) refs.armsMeter.setAttribute('aria-valuenow', String(armsRace));
+    if (refs.armsFill) {
+      refs.armsFill.style.width = `${armsRace}%`;
+      refs.armsFill.classList.toggle('is-warn', armsRace >= 45 && armsRace < 75);
+      refs.armsFill.classList.toggle('is-crit', armsRace >= 75);
+    }
+
+    const factions = Array.isArray(st.factions) ? st.factions : [];
+    const diplomacy = Array.isArray(st.diplomacy) ? st.diplomacy : [];
+    const stanceRank = { war: 3, tension: 2, allied: 1, neutral: 0 };
+    if (refs.factions) {
+      if (!factions.length) {
+        refs.factions.innerHTML = '<div class="genesis-empty">Geen facties actief.</div>';
+      } else {
+        refs.factions.innerHTML = factions.map((f) => {
+          const ideoId = String(f.ideology ?? f.ideologyId ?? 'harmonie');
+          const ideo = IDEOLOGY_FALLBACKS[ideoId] || { name: ideoId, icon: '✦', color: '#38d9c0' };
+          let stance = f.stance || f.diplomacy || null;
+          if (!stance && diplomacy.length) {
+            let best = null;
+            for (const rel of diplomacy) {
+              if (rel.a !== f.id && rel.b !== f.id) continue;
+              if (!best || (stanceRank[rel.stance] ?? 0) > (stanceRank[best] ?? 0)) {
+                best = rel.stance;
+              }
+            }
+            if (best && best !== 'neutral') stance = best;
+          }
+          const stanceLabel = stance === 'war' ? 'Oorlog' : stance === 'allied' ? 'Bond' : stance === 'tension' ? 'Spanning' : null;
+          const ideoCol = f.ideologyColor || ideo.color;
+          return `
+            <div class="genesis-geo-faction-row">
+              <span class="ggf-name">${escapeHtml(f.name || f.id)}</span>
+              <span class="ggf-badges">
+                ${stanceLabel ? `<span class="ggf-stance is-${escapeHtml(stance)}">${escapeHtml(stanceLabel)}</span>` : ''}
+                <span class="ggf-ideology" style="--ideo-col:${escapeHtml(ideoCol)}">${escapeHtml(f.ideologyIcon || ideo.icon)} ${escapeHtml(f.ideologyName || ideo.name)}</span>
+              </span>
+            </div>
+          `;
+        }).join('');
+      }
+    }
+  }
+
+  _renderGreatFilters() {
+    const refs = this._refs?.filters;
+    if (!refs) return;
+    const geo = this.getGeopolitics();
+    if (!geo) {
+      if (refs.toggleBtn) {
+        refs.toggleBtn.textContent = 'Filters —';
+        refs.toggleBtn.classList.remove('is-active');
+      }
+      return;
+    }
+    const st = geo.getState?.() ?? {};
+    const enabled = typeof geo.areFiltersEnabled === 'function' ? geo.areFiltersEnabled() : !!st.filtersEnabled;
+    const shield = clamp(Math.round(Number(st.shield ?? 0) || 0), 0, 100);
+    const crisis = st.activeCrisis ?? null;
+
+    if (refs.toggleBtn) {
+      refs.toggleBtn.textContent = enabled ? 'Filters AAN' : 'Filters UIT';
+      refs.toggleBtn.classList.toggle('is-active', enabled);
+      refs.toggleBtn.setAttribute('aria-pressed', enabled ? 'true' : 'false');
+    }
+    if (refs.defenseVal) refs.defenseVal.textContent = `${shield}%`;
+    if (refs.defenseBar) refs.defenseBar.setAttribute('aria-valuenow', String(shield));
+    if (refs.defenseFill) refs.defenseFill.style.width = `${shield}%`;
+
+    if (refs.alertBox) {
+      if (!crisis) {
+        refs.alertBox.classList.add('is-hidden');
+        refs.alertBox.innerHTML = '';
+      } else {
+        const prog = clamp(Math.round(Number(crisis.progress ?? 0) || 0), 0, 100);
+        const defProg = clamp(Math.round(Number(crisis.defenseProgress ?? 0) || 0), 0, 100);
+        const rawSev = crisis.severity;
+        const sevText = typeof rawSev === 'number'
+          ? (rawSev >= 0.75 ? 'KRITIEK' : rawSev >= 0.45 ? 'HOOG' : 'MATIG')
+          : String(rawSev || 'hoog').toUpperCase();
+        refs.alertBox.classList.remove('is-hidden');
+        refs.alertBox.innerHTML = `
+          <div class="gfa-head">
+            <span>${escapeHtml(crisis.icon || '⚠')} <strong>${escapeHtml(crisis.name || crisis.id)}</strong></span>
+            <span class="gfa-sev">${escapeHtml(sevText)}</span>
+          </div>
+          <div class="gfa-meta">Crisis ${prog}% · Verdediging ${defProg}%</div>
+        `;
+      }
+    }
+  }
+
+  _renderCosmos() {
+    const refs = this._refs?.cosmos;
+    if (!refs) return;
+    const cosmos = this.getCosmos();
+    const evo = this.getEvolution();
+    const evoSt = evo?.getState?.() ?? {};
+    const st = cosmos?.getState?.() ?? null;
+
+    const kard = clamp(Number(evoSt.kardashev ?? 0) || 0, 0, 2);
+    const penalty = Math.max(0, Number(st?.kardashevPenalty ?? 0) || 0);
+    const effectiveK = clamp(kard - penalty, 0, 2);
+    const kardPct = clamp((effectiveK / 2) * 100, 0, 100);
+
+    if (refs.kardashevVal) refs.kardashevVal.textContent = `${effectiveK.toFixed(2)} / 2.00`;
+    if (refs.kardashevBar) refs.kardashevBar.setAttribute('aria-valuenow', String(Math.round(effectiveK * 100)));
+    if (refs.kardashevFill) refs.kardashevFill.style.width = `${kardPct.toFixed(1)}%`;
+    if (refs.penalty) {
+      if (penalty > 0.005) {
+        refs.penalty.textContent = `-${penalty.toFixed(2)} schade`;
+        refs.penalty.classList.remove('is-hidden');
+      } else {
+        refs.penalty.classList.add('is-hidden');
+      }
+    }
+
+    if (refs.megacities) refs.megacities.textContent = st ? `${st.megacitiesIntact ?? 0}/${st.megacitiesTotal ?? 0}` : '0/0';
+    if (refs.ring) refs.ring.textContent = st ? `${st.ringIntact ?? 0}/${st.ringTotal ?? 0}` : '0/0';
+    if (refs.dyson) refs.dyson.textContent = st ? `${st.dysonIntact ?? 0}/${st.dysonTotal ?? 0}` : '0/0';
+    if (refs.colonies) refs.colonies.textContent = st ? `${st.coloniesIntact ?? 0}/${st.coloniesTotal ?? 0}` : '0/0';
+    if (refs.fleets) refs.fleets.textContent = st ? String(st.fleetsActive ?? 0) : '0';
+    if (refs.carved) refs.carved.textContent = st ? String(st.totalBlocksCarved ?? 0) : '0';
+
+    const activeId = st?.activeBodyId ?? 'eden';
+    const activeMeta = COSMOS_BODY_CARDS.find((b) => b.id === activeId) ?? COSMOS_BODY_CARDS[0];
+    const activeGrav = st?.activeGravity ?? activeMeta.gravity;
+    if (refs.activeBody) {
+      refs.activeBody.textContent = `${activeMeta.name.replace(/^Planeet\s+|^Voxel-Maan\s+/i, '')} · ${formatGravityLabel(activeGrav)}`;
+    }
+    if (refs.bodiesWrap) {
+      refs.bodiesWrap.querySelectorAll('[data-gen-cosmos-card]').forEach((card) => {
+        card.classList.toggle('is-active', card.dataset.genCosmosCard === activeId);
+      });
+    }
+  }
+
+  _handleCosmosFocus(bodyId) {
+    const meta = COSMOS_BODY_CARDS.find((b) => b.id === bodyId) ?? { id: bodyId, name: bodyId, icon: '🪐' };
+    const cosmos = this.getCosmos();
+    if (!cosmos || typeof cosmos.focusBody !== 'function') {
+      this._toast('Kosmos-engine is nog niet gekoppeld', 'warn', 1900);
+      return false;
+    }
+    cosmos.focusBody(bodyId, this._renderer);
+    this.logChronicle('🎯', `Kosmos focus: ${meta.name}`, 'info');
+    this._toast(`🎯 Focus: ${meta.name}`, 'info', 1800);
+    this._renderCosmos();
+    this._syncHud();
+    return true;
+  }
+
+  _handleCosmosDive(bodyId) {
+    const meta = COSMOS_BODY_CARDS.find((b) => b.id === bodyId) ?? { id: bodyId, name: bodyId, gravity: 1.0 };
+    const cosmos = this.getCosmos();
+    if (!cosmos || typeof cosmos.diveToBody !== 'function') {
+      if (bodyId === 'eden') {
+        this._enterFpsDefault();
+        return true;
+      }
+      this._toast('Kosmos-engine is nog niet gekoppeld', 'warn', 1900);
+      return false;
+    }
+    const res = cosmos.diveToBody(bodyId, this._renderer) ?? {};
+    this.setInFpsDive(true);
+    const grav = res.gravity ?? meta.gravity ?? 1.0;
+    this._onEnterFps?.({ bodyId, gravity: grav, cosmosDive: true, result: res });
+    this.logChronicle('✦', `FPS Duik naar ${meta.name} (${formatGravityLabel(grav)})`, 'info');
+    this._toast(`✦ FPS Duik: ${meta.name} (${formatGravityLabel(grav)})`, 'ok', 2000);
+    this._renderCosmos();
+    this._syncHud();
+    return true;
+  }
+
+  _handleCosmosRestore() {
+    const cosmos = this.getCosmos();
+    if (!cosmos) {
+      this._toast('Kosmos-engine is nog niet gekoppeld', 'warn', 1900);
+      return false;
+    }
+    if (typeof cosmos.restoreCosmos === 'function') cosmos.restoreCosmos();
+    else if (typeof cosmos.restoreAll === 'function') cosmos.restoreAll();
+    else {
+      this._toast('Herstel-functie niet beschikbaar', 'warn', 1800);
+      return false;
+    }
+    this.logChronicle('↺', 'Kosmos volledig hersteld (alle megastructuren & voxels)', 'fix');
+    this._toast('↺ Kosmos hersteld!', 'ok', 2000);
+    this.refreshExponentialPanels();
+    this._syncHud();
+    return true;
   }
 
   // ---------- Civilization Actions ----------
@@ -3107,6 +4054,24 @@ export class EdenGenesisController {
         }
         if (this._refs.volcanoChk) this._refs.volcanoChk.checked = true;
         this.logChronicle('🌋', 'Apocalypse: Lava Fissure geopend', 'apocalypse');
+        break;
+      }
+
+      case 'dna_mutate': {
+        const evo = this.getEvolution();
+        if (!evo || typeof evo.mutateSpecies !== 'function') {
+          this._toast('🧬 Evolutie-engine is nog niet gekoppeld', 'warn', 2000);
+          break;
+        }
+        const evoState = evo.getState?.() ?? {};
+        const selected = evo.getSelectedSpecies?.() ?? null;
+        const selectedId = selected?.id ?? evoState.selectedSpeciesId ?? evoState.selectedId ?? null;
+        const res = evo.mutateSpecies(selectedId, {}, hit.localDir ?? hit.worldDir);
+        const childName = res?.child?.name || selected?.name || 'Soort';
+        const summary = res?.mutationSummary ? ` (${res.mutationSummary})` : '';
+        this.logChronicle('🧬', `DNA-Mutator: ${childName} gemuteerd${summary}`, 'power');
+        this._toast(`🧬 DNA-Mutatie: ${childName}${summary}`, 'ok', 2200);
+        this.refreshExponentialPanels();
         break;
       }
 

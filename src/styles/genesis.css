@@ -212,20 +212,21 @@ body.eden-genesis-mode:not(.fps-explorer-mode) #fps-hotbar {
   background: var(--gen-accent-soft);
 }
 
-/* Tabs */
+/* Tabs (compact 3x2 grid for 6 Genesis tabs) */
 .genesis-tabs {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 4px;
-  padding: 8px 10px;
+  padding: 7px 10px;
   border-bottom: 1px solid var(--gen-border);
   background: rgba(4, 7, 12, 0.42);
   flex-shrink: 0;
 }
 
 .genesis-tab {
-  min-height: 32px;
-  padding: 0 4px;
+  min-width: 0;
+  min-height: 29px;
+  padding: 0 5px;
   border-radius: 8px;
   border: 1px solid transparent;
   background: transparent;
@@ -802,9 +803,9 @@ body.eden-genesis-mode:not(.fps-explorer-mode) #fps-hotbar {
   z-index: 645;
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
   max-width: calc(100vw - 24px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
-  padding: 6px;
+  padding: 5px;
   border-radius: 999px;
   border: 1px solid var(--gen-border-mid);
   background: var(--gen-bg-strong);
@@ -823,14 +824,14 @@ body.eden-genesis-mode:not(.fps-explorer-mode) #fps-hotbar {
 .genesis-power-chip {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   min-height: 36px;
-  padding: 0 11px;
+  padding: 0 8px;
   border-radius: 999px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--gen-muted);
-  font: 600 11px/1 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font: 600 10.5px/1 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   white-space: nowrap;
   cursor: pointer;
   flex-shrink: 0;
@@ -1023,9 +1024,9 @@ body.eden-genesis-mode:not(.fps-explorer-mode) #fps-hotbar {
 /* Landscape Phone (e.g. 844x390): keep Genesis panel as a sleek right-side drawer so planet stays visible */
 @media (max-height: 520px) and (orientation: landscape) {
   .genesis-panel {
-    top: max(92px, calc(env(safe-area-inset-top, 0px) + 88px));
+    top: max(102px, calc(env(safe-area-inset-top, 0px) + 100px));
     right: max(10px, env(safe-area-inset-right, 0px));
-    bottom: max(58px, calc(env(safe-area-inset-bottom, 0px) + 54px));
+    bottom: max(60px, calc(env(safe-area-inset-bottom, 0px) + 56px));
     left: auto;
     width: min(320px, 44vw);
     max-width: calc(100vw - 20px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
@@ -1061,7 +1062,7 @@ body.eden-genesis-mode:not(.fps-explorer-mode) #fps-hotbar {
   }
 
   .genesis-power-chip {
-    min-height: 36px;
+    min-height: 44px;
     padding: 0 10px;
   }
 }
@@ -1994,3 +1995,610 @@ body.eden-genesis-mode:not(.fps-explorer-mode) #fps-hotbar {
     grid-template-columns: 1fr;
   }
 }
+
+/* ---------- Exponential Genesis: Evolutie, Geopolitiek, Great Filters & Kosmos ---------- */
+
+/* Shared Kardashev 0.00 -> 2.00 progress bar */
+.genesis-kardashev-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.genesis-kardashev-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 10px;
+  color: var(--gen-muted);
+}
+
+.genesis-kardashev-val,
+.genesis-defense-val {
+  font: 700 10.5px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: #34f5c5;
+}
+
+.genesis-kardashev-bar,
+.genesis-defense-bar,
+.genesis-arms-meter {
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(148, 184, 214, 0.14);
+  overflow: hidden;
+  border: 1px solid rgba(148, 184, 214, 0.12);
+}
+
+.genesis-kardashev-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #0ea5e9, #34f5c5 38%, #a78bfa 72%, #fbbf24);
+  box-shadow: 0 0 12px rgba(52, 245, 197, 0.38);
+  transition: width 260ms ease;
+}
+
+/* Evolutie Tab */
+.genesis-evo-banner {
+  border-color: rgba(52, 245, 197, 0.32);
+  background: linear-gradient(180deg, rgba(52, 245, 197, 0.08), rgba(6, 12, 20, 0.56));
+}
+
+.genesis-evo-era-title {
+  color: #e6fff9;
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  text-transform: none;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.genesis-evo-badge,
+.genesis-chrono-tag,
+.genesis-cosmos-active-tag {
+  padding: 2px 6px;
+  border-radius: 999px;
+  border: 1px solid rgba(52, 245, 197, 0.38);
+  background: rgba(52, 245, 197, 0.13);
+  color: #99f6e4;
+  font: 700 8.5px/1.15 ui-monospace, SFMono-Regular, Menlo, monospace;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.genesis-evo-macro-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+}
+
+.genesis-evo-presets {
+  gap: 5px;
+}
+
+.genesis-evo-preset-btn {
+  min-width: 0;
+  padding: 0 5px;
+  font-size: 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.genesis-evo-scale-row {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 5px;
+}
+
+.genesis-evo-scale-btn {
+  width: 100%;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.genesis-evo-next-btn {
+  width: 100%;
+  min-height: 36px;
+  border-color: rgba(52, 245, 197, 0.48);
+  background: linear-gradient(135deg, rgba(14, 165, 233, 0.2), rgba(52, 245, 197, 0.16));
+  color: #ecfeff;
+  font-weight: 700;
+}
+
+.genesis-evo-next-btn:hover {
+  border-color: #34f5c5;
+  background: linear-gradient(135deg, rgba(14, 165, 233, 0.32), rgba(52, 245, 197, 0.26));
+}
+
+/* 6-Gene DNA-Matrix */
+.genesis-dna-section {
+  border-color: rgba(52, 245, 197, 0.28);
+  background: linear-gradient(180deg, rgba(16, 185, 129, 0.06), rgba(4, 10, 16, 0.52));
+}
+
+.genesis-dna-species-tag {
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(52, 245, 197, 0.32);
+  background: rgba(52, 245, 197, 0.1);
+  color: #a7f3d0;
+  font-size: 9.5px;
+  text-transform: none;
+  letter-spacing: 0.01em;
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.genesis-dna-sliders {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.genesis-dna-val {
+  color: #34f5c5;
+}
+
+.genesis-dna-range::-webkit-slider-thumb {
+  background: #34f5c5;
+  box-shadow: 0 0 8px rgba(52, 245, 197, 0.5);
+}
+
+.genesis-dna-range::-moz-range-thumb {
+  background: #34f5c5;
+  box-shadow: 0 0 8px rgba(52, 245, 197, 0.5);
+}
+
+.genesis-evo-mutate-btn {
+  width: 100%;
+  min-height: 36px;
+  border-color: rgba(52, 245, 197, 0.58);
+  background: linear-gradient(135deg, rgba(52, 245, 197, 0.24), rgba(16, 185, 129, 0.18));
+  color: #ecfdf5;
+  font-weight: 700;
+}
+
+.genesis-evo-mutate-btn:hover {
+  border-color: #34f5c5;
+  background: linear-gradient(135deg, rgba(52, 245, 197, 0.36), rgba(16, 185, 129, 0.28));
+}
+
+/* Interactive Phylogenetic Tree */
+.genesis-phylo-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 220px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(52, 245, 197, 0.28) transparent;
+}
+
+.genesis-phylo-node {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+  padding: 7px 9px;
+  padding-left: calc(9px + var(--phylo-depth, 0) * 8px);
+  border-radius: 8px;
+  border: 1px solid var(--gen-border);
+  border-left: 3px solid rgba(52, 245, 197, 0.35);
+  background: rgba(4, 9, 15, 0.58);
+  color: var(--gen-text);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.genesis-phylo-node:hover {
+  border-color: rgba(52, 245, 197, 0.55);
+  background: rgba(52, 245, 197, 0.08);
+}
+
+.genesis-phylo-node.is-active {
+  border-color: #34f5c5;
+  background: rgba(52, 245, 197, 0.14);
+  box-shadow: inset 0 0 0 1px rgba(52, 245, 197, 0.22);
+}
+
+.genesis-phylo-node:focus-visible,
+.genesis-evo-preset-btn:focus-visible,
+.genesis-evo-scale-btn:focus-visible,
+.genesis-evo-next-btn:focus-visible,
+.genesis-evo-mutate-btn:focus-visible,
+.genesis-filters-toggle:focus-visible,
+.genesis-defense-btn:focus-visible,
+.genesis-filter-pill:focus-visible {
+  outline: 2px solid #34f5c5;
+  outline-offset: 2px;
+}
+
+.gpn-head,
+.gpn-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.gpn-name {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--gen-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gpn-pop {
+  font: 700 10px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: #34f5c5;
+  flex-shrink: 0;
+}
+
+.gpn-parent {
+  font-size: 9.5px;
+  color: var(--gen-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gpn-dna {
+  padding: 1px 5px;
+  border-radius: 5px;
+  border: 1px solid rgba(148, 184, 214, 0.2);
+  background: rgba(255, 255, 255, 0.04);
+  font: 600 8.5px/1.25 ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: #bae6fd;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* Geopolitiek & Handelsroutes Card (Beschaving Tab) */
+.genesis-geo-card {
+  border-color: rgba(56, 189, 248, 0.3);
+  background: linear-gradient(180deg, rgba(14, 165, 233, 0.07), rgba(5, 10, 18, 0.54));
+}
+
+.genesis-geo-badge {
+  padding: 2px 6px;
+  border-radius: 999px;
+  border: 1px solid rgba(242, 169, 59, 0.38);
+  background: rgba(242, 169, 59, 0.14);
+  color: #fde68a;
+  font: 700 9px/1.1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  text-transform: none;
+  white-space: nowrap;
+}
+
+.genesis-geo-counts {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 5px;
+}
+
+.genesis-geo-counts .genesis-stat {
+  padding: 6px 5px;
+  text-align: center;
+}
+
+.genesis-geo-counts .genesis-stat-label {
+  font-size: 8.5px;
+}
+
+.genesis-geo-counts .genesis-stat-value {
+  font-size: 12px;
+}
+
+.genesis-arms-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #38d9c0, #38bdf8);
+  transition: width 260ms ease, background 200ms ease;
+}
+
+.genesis-arms-fill.is-warn {
+  background: linear-gradient(90deg, #d97706, #fbbf24);
+}
+
+.genesis-arms-fill.is-crit {
+  background: linear-gradient(90deg, #dc2626, #f87171);
+}
+
+.genesis-geo-factions {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.genesis-geo-faction-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  border: 1px solid rgba(148, 184, 214, 0.14);
+  background: rgba(4, 7, 12, 0.48);
+  min-width: 0;
+}
+
+.ggf-name {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--gen-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ggf-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.ggf-ideology {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--ideo-col, #38d9c0) 48%, transparent);
+  background: color-mix(in srgb, var(--ideo-col, #38d9c0) 14%, transparent);
+  color: var(--gen-text);
+  font: 700 8.5px/1.15 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  white-space: nowrap;
+}
+
+.ggf-stance {
+  padding: 2px 5px;
+  border-radius: 999px;
+  font: 700 8px/1.1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.ggf-stance.is-allied {
+  background: rgba(56, 217, 192, 0.16);
+  color: #99f6e4;
+  border: 1px solid rgba(56, 217, 192, 0.36);
+}
+
+.ggf-stance.is-tension {
+  background: rgba(242, 169, 59, 0.16);
+  color: #fde68a;
+  border: 1px solid rgba(242, 169, 59, 0.4);
+}
+
+.ggf-stance.is-war {
+  background: rgba(248, 113, 113, 0.2);
+  color: #fecaca;
+  border: 1px solid rgba(248, 113, 113, 0.46);
+}
+
+/* Great Filters & Planetaire Verdediging Card (Beschaving Tab) */
+.genesis-filters-card {
+  border-color: rgba(248, 113, 113, 0.3);
+  background: linear-gradient(180deg, rgba(248, 113, 113, 0.06), rgba(8, 10, 18, 0.56));
+}
+
+.genesis-filters-toggle {
+  text-transform: none;
+  letter-spacing: 0.02em;
+}
+
+.genesis-filter-alert {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  border: 1px solid rgba(248, 113, 113, 0.56);
+  background: linear-gradient(135deg, rgba(185, 28, 28, 0.32), rgba(120, 22, 22, 0.26));
+  color: #fee2e2;
+  animation: genesisCrisisPulse 2.2s ease-in-out infinite;
+}
+
+.genesis-filter-alert.is-hidden {
+  display: none;
+}
+
+@keyframes genesisCrisisPulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(248, 113, 113, 0.18); }
+  50% { box-shadow: 0 0 14px 1px rgba(248, 113, 113, 0.32); }
+}
+
+.gfa-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+}
+
+.gfa-sev {
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid rgba(254, 202, 202, 0.45);
+  background: rgba(220, 38, 38, 0.34);
+  font: 700 8.5px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.gfa-meta {
+  font: 600 9.5px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: #fecaca;
+}
+
+.genesis-defense-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.genesis-defense-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #0ea5e9, #34f5c5);
+  box-shadow: 0 0 10px rgba(56, 189, 248, 0.35);
+  transition: width 240ms ease;
+}
+
+.genesis-defense-btn {
+  width: 100%;
+  min-height: 36px;
+  border-color: rgba(56, 189, 248, 0.48);
+  background: linear-gradient(135deg, rgba(14, 165, 233, 0.24), rgba(52, 245, 197, 0.16));
+  color: #e0f2fe;
+  font-weight: 700;
+}
+
+.genesis-defense-btn:hover {
+  border-color: #38bdf8;
+  background: linear-gradient(135deg, rgba(14, 165, 233, 0.36), rgba(52, 245, 197, 0.24));
+}
+
+.genesis-filter-pills {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 5px;
+}
+
+.genesis-filter-pill {
+  width: 100%;
+  border-color: rgba(248, 113, 113, 0.3);
+  background: rgba(248, 113, 113, 0.08);
+  color: #fecaca;
+}
+
+.genesis-filter-pill:hover {
+  border-color: var(--gen-danger);
+  background: rgba(248, 113, 113, 0.18);
+  color: #ffffff;
+}
+
+/* Kosmos Tab */
+.genesis-cosmos-banner {
+  border-color: rgba(167, 139, 250, 0.34);
+  background: linear-gradient(180deg, rgba(99, 102, 241, 0.1), rgba(6, 10, 18, 0.56));
+}
+
+.genesis-cosmos-penalty {
+  padding: 2px 6px;
+  border-radius: 999px;
+  border: 1px solid rgba(248, 113, 113, 0.48);
+  background: rgba(248, 113, 113, 0.18);
+  color: #fecaca;
+  font: 700 8.5px/1.15 ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.genesis-cosmos-penalty.is-hidden {
+  display: none;
+}
+
+.genesis-cosmos-integrity-grid .genesis-stat-label {
+  font-size: 8.5px;
+}
+
+.genesis-cosmos-bodies {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.genesis-cosmos-body-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 9px;
+  border-radius: 9px;
+  border: 1px solid var(--gen-border);
+  background: rgba(4, 8, 14, 0.56);
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.genesis-cosmos-body-card.is-active {
+  border-color: var(--gen-accent);
+  background: rgba(56, 217, 192, 0.09);
+  box-shadow: inset 0 0 0 1px rgba(56, 217, 192, 0.22);
+}
+
+.genesis-body-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.genesis-body-name {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--gen-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.genesis-body-grav {
+  padding: 2px 6px;
+  border-radius: 999px;
+  border: 1px solid rgba(167, 139, 250, 0.36);
+  background: rgba(167, 139, 250, 0.14);
+  color: #ddd6fe;
+  font: 700 9px/1.15 ui-monospace, SFMono-Regular, Menlo, monospace;
+  flex-shrink: 0;
+}
+
+.genesis-body-actions {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 5px;
+}
+
+/* Mobile >=44px touch targets for all new 6-tab controls */
+@media (max-width: 860px) {
+  .genesis-tab {
+    min-height: 44px;
+    font-size: 10.5px;
+  }
+
+  .genesis-evo-preset-btn,
+  .genesis-evo-scale-btn,
+  .genesis-evo-next-btn,
+  .genesis-evo-mutate-btn,
+  .genesis-phylo-node,
+  .genesis-filters-toggle,
+  .genesis-defense-btn,
+  .genesis-filter-pill,
+  .genesis-body-actions .genesis-btn,
+  #gen-btn-cosmos-restore {
+    min-height: 44px;
+  }
+
+  .genesis-geo-counts {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+/* Landscape Phone: compact 3x2 tabs without crowding planet */
+@media (max-height: 520px) and (orientation: landscape) {
+  .genesis-tabs {
+    padding: 5px 8px;
+    gap: 3px;
+  }
+
+  .genesis-tab {
+    min-height: 44px;
+    font-size: 10.5px;
+  }
+}
+
