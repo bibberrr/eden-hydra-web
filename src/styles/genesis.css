@@ -976,7 +976,8 @@ body.eden-genesis-mode:not(.fps-explorer-mode) #fps-hotbar {
   .genesis-whisper-input,
   .genesis-whisper-send,
   .genesis-fix-btn,
-  .genesis-heal-btn {
+  .genesis-heal-btn,
+  .genesis-director-btn {
     min-height: 44px;
   }
 
@@ -1806,4 +1807,190 @@ body.eden-genesis-mode:not(.fps-explorer-mode) #fps-hotbar {
 .genesis-chronicle-item.is-tier-myth .gc-text {
   color: rgba(216, 204, 248, 0.84);
   font-style: italic;
+}
+
+/* Phase 3: Director & Simulatie Strip (Beschaving Tab) */
+.genesis-director-section {
+  border-color: rgba(99, 102, 241, 0.34);
+  background: linear-gradient(180deg, rgba(99, 102, 241, 0.08), rgba(6, 10, 18, 0.52));
+}
+
+.genesis-director-badge {
+  padding: 2px 6px;
+  border-radius: 999px;
+  border: 1px solid rgba(129, 140, 248, 0.42);
+  background: rgba(99, 102, 241, 0.16);
+  color: #c7d2fe;
+  font: 700 8.5px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  letter-spacing: 0.1em;
+}
+
+.genesis-director-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+}
+
+.genesis-director-btn {
+  width: 100%;
+  min-height: 34px;
+  padding: 0 6px;
+  font-size: 10px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.genesis-director-btn:focus-visible {
+  outline: 2px solid var(--gen-accent);
+  outline-offset: 2px;
+}
+
+#gen-btn-rival-god.is-active {
+  border-color: rgba(248, 113, 113, 0.65);
+  background: rgba(220, 38, 38, 0.22);
+  color: #fecaca;
+}
+
+#gen-btn-observer-cam.is-active {
+  border-color: rgba(56, 217, 192, 0.72);
+  background: rgba(56, 217, 192, 0.22);
+  color: #ccfbf1;
+}
+
+.genesis-sweep-result {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  border: 1px dashed rgba(129, 140, 248, 0.3);
+  background: rgba(4, 7, 12, 0.56);
+  font-size: 10px;
+  line-height: 1.3;
+  color: var(--gen-muted);
+}
+
+.gsr-hash {
+  padding: 1px 6px;
+  border-radius: 5px;
+  border: 1px solid rgba(56, 217, 192, 0.38);
+  background: rgba(56, 217, 192, 0.14);
+  color: var(--gen-accent);
+  font: 700 10px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.gsr-meta {
+  color: var(--gen-text);
+  font-size: 9.5px;
+}
+
+.gsr-muted {
+  color: var(--gen-muted);
+  font-size: 9.5px;
+}
+
+/* Phase 3: Archetype People Badges & Procedural Language Rows on Tribe Cards */
+.genesis-archetype-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.genesis-archetype-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--arch-voxel, rgba(148, 184, 214, 0.35));
+  background: rgba(15, 23, 42, 0.72);
+  font: 700 9.5px/1.2 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  color: var(--gen-text);
+}
+
+.genesis-archetype-badge .gab-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  background: var(--arch-voxel, var(--gen-accent));
+  box-shadow: 0 0 6px var(--arch-voxel, var(--gen-accent));
+  flex-shrink: 0;
+}
+
+.genesis-archetype-badge.is-steenbouwers {
+  border-color: rgba(245, 158, 11, 0.52);
+  background: rgba(51, 65, 85, 0.45);
+  color: #fde68a;
+}
+
+.genesis-archetype-badge.is-zonnewandelaars {
+  border-color: rgba(234, 179, 8, 0.56);
+  background: rgba(120, 82, 12, 0.34);
+  color: #fef3c7;
+}
+
+.genesis-archetype-badge.is-koraalwevers {
+  border-color: rgba(6, 182, 212, 0.58);
+  background: rgba(49, 46, 129, 0.44);
+  color: #a5f3fc;
+}
+
+.genesis-archetype-badge.is-vuurmeesters {
+  border-color: rgba(220, 38, 38, 0.62);
+  background: rgba(31, 35, 44, 0.78);
+  color: #fca5a5;
+}
+
+.genesis-archetype-title {
+  font-size: 9px;
+  color: var(--gen-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.genesis-lang-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  border: 1px solid rgba(56, 217, 192, 0.16);
+  background: rgba(5, 12, 18, 0.48);
+}
+
+.genesis-lang-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.genesis-lang-name {
+  font-size: 10px;
+  font-weight: 700;
+  color: #99f6e4;
+}
+
+.genesis-lang-capital {
+  font: 600 9.5px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--gen-muted);
+  white-space: nowrap;
+}
+
+.genesis-lang-greeting {
+  font-size: 9.5px;
+  font-style: italic;
+  color: rgba(224, 242, 254, 0.8);
+}
+
+@media (max-width: 860px) {
+  .genesis-director-grid {
+    grid-template-columns: 1fr;
+  }
 }

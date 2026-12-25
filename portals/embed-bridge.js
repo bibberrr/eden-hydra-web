@@ -1783,6 +1783,22 @@ const l = {
       xrHasSpellHandler: !!s?.getState?.()?.spellHandlerAttached,
     };
   },
+  carveSubvoxel(opts) {
+    return t?.voxelPortals?.carveSubvoxel
+      ? t.voxelPortals.carveSubvoxel(opts)
+      : { ok: !1, reason: "not-ready" };
+  },
+  collapseMass() {
+    return t?.voxelPortals?.collapseMass
+      ? t.voxelPortals.collapseMass()
+      : { moved: 0, beforeCount: 0, afterCount: 0 };
+  },
+  getPhase3DebugInfo() {
+    return {
+      voxel: t?.voxelPortals?.getPhase3DebugInfo?.() ?? null,
+      destruction: _destroy?.getDebugInfo?.() ?? null,
+    };
+  },
   setArsenalMode(bool) {
     const on = !!bool;
     if (!on) stopArsenalHold();

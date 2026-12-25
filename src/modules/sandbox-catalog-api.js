@@ -1,0 +1,1112 @@
+// EDEN // HYDRA — Exact 42-Tool MCP-Compatible Sandbox API & Rival-God AI Agent (Phase 3 Moonshot)
+// Inspired by clean-room MCP/agent automation concepts (ethanwiegert/agent-inception MIT).
+
+import { VOXEL_RIG_CATALOG } from './voxel-rigs.js';
+
+function createMulberry32(seed) {
+  let a = (seed >>> 0) || 1;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function getSafeWindow(deps) {
+  if (deps && deps.windowRef !== undefined) return deps.windowRef;
+  return typeof globalThis !== 'undefined' && globalThis.window ? globalThis.window : null;
+}
+
+function safeCloneSummary(value) {
+  if (value === null || value === undefined) return null;
+  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') return value;
+  if (Array.isArray(value)) return `array(${value.length})`;
+  if (typeof value === 'object') {
+    const keys = Object.keys(value);
+    return `{${keys.slice(0, 6).join(',')}${keys.length > 6 ? ',…' : ''}}`;
+  }
+  return String(value);
+}
+
+// Declarative MCP-compatible catalog — EXACTLY 42 tools across 7 categories.
+const TOOL_DEFS = [
+  // ── 1. Voxel Core (6) ──────────────────────────────────────────────
+  {
+    name: 'voxel.setMode',
+    category: 'voxel',
+    description: 'Set Planet Eden voxelization strength/mode (0 = smooth, 1 = full voxelized).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        mode: { type: 'string', description: 'Optional mode label (e.g. "voxel", "hybrid", "smooth").' },
+        strength: { type: 'number', minimum: 0, maximum: 1, description: 'Voxelization strength [0..1].' },
+      },
+      required: [],
+    },
+    handler(ctx, args) {
+      const fn = ctx.setVoxelMode;
+      const planet = ctx.planet;
+      const targetStrength = Number.isFinite(args?.strength)
+        ? Math.max(0, Math.min(1, Number(args.strength)))
+        : (args?.mode === 'smooth' ? 0 : args?.mode === 'hybrid' ? 0.5 : 1);
+      if (typeof fn === 'function') {
+        const res = fn(args?.mode ?? (targetStrength > 0.01 ? 'voxel' : 'smooth'), targetStrength);
+        return { ok: true, mode: args?.mode ?? (targetStrength > 0.01 ? 'voxel' : 'smooth'), strength: targetStrength, result: res };
+      }
+      if (planet && typeof planet.setVoxelStrength === 'function') {
+        planet.setVoxelStrength(targetStrength);
+        return { ok: true, mode: targetStrength > 0.01 ? 'voxel' : 'smooth', strength: targetStrength };
+      }
+      if (ctx.voxelCore && typeof ctx.voxelCore.setMode === 'function') {
+        const res = ctx.voxelCore.setMode(args?.mode ?? targetStrength);
+        return { ok: true, mode: args?.mode ?? targetStrength, strength: targetStrength, result: res };
+      }
+      return { ok: false, error: 'Voxel mode controller unavailable' };
+    },
+  },
+  {
+    name: 'voxel.getMode',
+    category: 'voxel',
+    description: 'Query current Planet Eden voxelization mode and strength.',
+    inputSchema: { type: 'object', properties: {}, required: [] },
+    handler(ctx) {
+      if (typeof ctx.getVoxelMode === 'function') {
+        const res = ctx.getVoxelMode();
+        return { ok: true, mode: res?.mode ?? res, strength: res?.strength ?? null };
+      }
+      if (ctx.planet && typeof ctx.planet.getVoxelStrength === 'function') {
+        const strength = ctx.planet.getVoxelStrength();
+        return { ok: true, mode: strength > 0.01 ? 'voxel' : 'smooth', strength };
+      }
+      if (ctx.voxelCore && typeof ctx.voxelCore.getMode === 'function') {
+        const res = ctx.voxelCore.getMode();
+        return { ok: true, mode: res };
+      }
+      return { ok: false, error: 'Voxel mode controller unavailable' };
+    },
+  },
+  {
+    name: 'voxel.carveSubvoxel',
+    category: 'voxel',
+    description: 'Carve a 1/8-block (2×2×2) micro-voxel octant inside a target voxel cell.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        x: { type: 'number' },
+        y: { type: 'number' },
+        z: { type: 'number' },
+        sx: { type: 'number', minimum: 0, maximum: 1 },
+        sy: { type: 'number', minimum: 0, maximum: 1 },
+        sz: { type: 'number', minimum: 0, maximum: 1 },
+      },
+      required: ['x', 'y', 'z'],
+    },
+    handler(ctx, args) {
+      const target = ctx.voxelCore?.carveSubvoxel
+        ? ctx.voxelCore
+        : (ctx.portals?.carveSubvoxel ? ctx.portals : null);
+      if (!target) return { ok: false, error: 'Sub-voxel carving subsystem unavailable' };
+      const res = target.carveSubvoxel(
+        Number(args.x) | 0,
+        Number(args.y) | 0,
+        Number(args.z) | 0,
+        Number(args.sx ?? 0) | 0,
+        Number(args.sy ?? 0) | 0,
+        Number(args.sz ?? 0) | 0,
+      );
+      return { ok: true, result: res };
+    },
+  },
+  {
+    name: 'voxel.collapseMass',
+    category: 'voxel',
+    description: 'Run mass-conserving collapse on unsupported non-air voxels.',
+    inputSchema: { type: 'object', properties: {}, required: [] },
+    handler(ctx) {
+      if (ctx.voxelCore && typeof ctx.voxelCore.collapseMass === 'function') {
+        const res = ctx.voxelCore.collapseMass();
+        return { ok: true, result: res };
+      }
+      if (ctx.portals && typeof ctx.portals.collapseMass === 'function') {
+        const res = ctx.portals.collapseMass();
+        return { ok: true, result: res };
+      }
+      return { ok: false, error: 'Mass-conserving collapse subsystem unavailable' };
+    },
+  },
+  {
+    name: 'voxel.getStats',
+    category: 'voxel',
+    description: 'Return greedy meshing, sub-voxel, and LOD stats for the voxel core.',
+    inputSchema: { type: 'object', properties: {}, required: [] },
+    handler(ctx) {
+      if (ctx.voxelCore && typeof ctx.voxelCore.getStats === 'function') {
+        return { ok: true, stats: ctx.voxelCore.getStats() };
+      }
+      if (ctx.portals && typeof ctx.portals.getPhase3DebugInfo === 'function') {
+        return { ok: true, stats: ctx.portals.getPhase3DebugInfo() };
+      }
+      return { ok: false, error: 'Voxel stats subsystem unavailable' };
+    },
+  },
+  {
+    name: 'voxel.listEntities',
+    category: 'voxel',
+    description: 'List all registered greedy-meshed voxel entity kinds.',
+    inputSchema: { type: 'object', properties: {}, required: [] },
+    handler(ctx) {
+      if (ctx.voxelCore && Array.isArray(ctx.voxelCore.entityKinds)) {
+        return { ok: true, entities: ctx.voxelCore.entityKinds.slice() };
+      }
+      if (ctx.voxelCore && typeof ctx.voxelCore.listEntities === 'function') {
+        return { ok: true, entities: ctx.voxelCore.listEntities() };
+      }
+      return { ok: false, error: 'Voxel entity catalog unavailable' };
+    },
+  },
+
+  // ── 2. Mechanical Rigs (7) ─────────────────────────────────────────
+  {
+    name: 'rig.listCatalog',
+    category: 'rig',
+    description: 'List all voxelized mechanical rig blueprints and their joint definitions.',
+    inputSchema: { type: 'object', properties: {}, required: [] },
+    handler(ctx) {
+      const catalog = Object.values(VOXEL_RIG_CATALOG).map((entry) => ({
+        id: entry.id,
+        name: entry.name,
+        description: entry.description,
+        speed: entry.speed,
+        hoverHeight: entry.hoverHeight,
+        jointTypes: entry.jointTypes.slice(),
+        jointsCount: entry.joints.length,
+      }));
+      return { ok: true, catalog, activeCount: ctx.rigManager?.listActive?.().length ?? 0 };
+    },
+  },
+  {
+    name: 'rig.spawn',
+    category: 'rig',
+    description: 'Spawn an articulated voxel rig aligned to Planet Eden sphere surface.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        kind: { type: 'string', enum: ['voxel-rover', 'voxel-skiff', 'voxel-turret'] },
+        worldPos: { type: 'object', properties: { x: { type: 'number' }, y: { type: 'number' }, z: { type: 'number' } } },
+        normal: { type: 'object', properties: { x: { type: 'number' }, y: { type: 'number' }, z: { type: 'number' } } },
+      },
+      required: [],
+    },
+    handler(ctx, args) {
+      if (!ctx.rigManager || typeof ctx.rigManager.spawnRig !== 'function') {
+        return { ok: false, error: 'VoxelRigManager unavailable' };
+      }
+      const rig = ctx.rigManager.spawnRig(args?.kind ?? 'voxel-rover', args?.worldPos ?? null, args?.normal ?? null);
+      if (!rig) return { ok: false, error: 'Failed to spawn rig (max cap reached or manager disposed)' };
+      return { ok: true, rig };
+    },
+  },
+  {
+    name: 'rig.listActive',
+    category: 'rig',
+    description: 'List all currently spawned voxel rigs on Planet Eden.',
+    inputSchema: { type: 'object', properties: {}, required: [] },
+    handler(ctx) {
+      if (!ctx.rigManager || typeof ctx.rigManager.listActive !== 'function') {
+        return { ok: false, error: 'VoxelRigManager unavailable' };
+      }
+      const rigs = ctx.rigManager.listActive();
+      return { ok: true, count: rigs.length, rigs };
+    },
+  },
+  {
+    name: 'rig.enter',
+    category: 'rig',
+    description: 'Enter and take manual driving control of an active voxel rig.',
+    inputSchema: {
+      type: 'object',
+      properties: { id: { type: 'string' } },
+      required: [],
+    },
+    handler(ctx, args) {
+      if (!ctx.rigManager || typeof ctx.rigManager.enterRig !== 'function') {
+        return { ok: false, error: 'VoxelRigManager unavailable' };
+      }
+      const entered = ctx.rigManager.enterRig(args?.id ?? null);
+      if (!entered) return { ok: false, error: 'Rig not found or no active rigs to enter' };
+      return { ok: true, activeRig: ctx.rigManager.getActiveRig?.() ?? null };
+    },
+  },
+  {
+    name: 'rig.exit',
+    category: 'rig',
+    description: 'Exit the currently driven voxel rig.',
+    inputSchema: { type: 'object', properties: {}, required: [] },
+    handler(ctx) {
+      if (!ctx.rigManager || typeof ctx.rigManager.exitRig !== 'function') {
+        return { ok: false, error: 'VoxelRigManager unavailable' };
+      }
+      const exited = ctx.rigManager.exitRig();
+      return { ok: true, exited };
+    },
+  },
+  {
+    name: 'rig.fireTurret',
+    category: 'rig',
+    description: 'Fire the turret muzzle emitter on a specified or active voxel rig.',
+    inputSchema: {
+      type: 'object',
+      properties: { id: { type: 'string' } },
+      required: [],
+    },
+    handler(ctx, args) {
+      if (!ctx.rigManager || typeof ctx.rigManager.fireTurret !== 'function') {
+        return { ok: false, error: 'VoxelRigManager unavailable' };
+      }
+      return ctx.rigManager.fireTurret(args?.id ?? null);
+    },
+  },
+  {
+    name: 'rig.clearAll',
+    category: 'rig',
+    description: 'Remove all active voxel rigs from Planet Eden.',
+    inputSchema: { type: 'object', properties: {}, required: [] },
+    handler(ctx) {
+      if (!ctx.rigManager || typeof ctx.rigManager.clearAll !== 'function') {
+        return { ok: false, error: 'VoxelRigManager unavailable' };
+      }
+      const prev = ctx.rigManager.listActive?.().length ?? 0;
+      ctx.rigManager.clearAll();
+      return { ok: true, cleared: prev };
+    },
+  },
+
+  // ── 3. Civilization & Language (7) ─────────────────────────────────
+  {
+    name: 'civ.listTribes',
+    category: 'civ',
+    description: 'List active tribes with archetype profiles and stats.',
+    inputSchema: { type: 'object', properties: {}, required: [] },
+    handler(ctx) {
+      const tribes = ctx.genesis?.getState?.()?.tribes ?? ctx.planet?.getTribes?.() ?? null;
+      if (!tribes && !ctx.civEngine?.getAllProfiles) {
+        return { ok: false, error: 'Civilization/tribe subsystem unavailable' };
+      }
+      const list = Array.isArray(tribes) ? tribes : [];
+      const profiles = ctx.civEngine?.getAllProfiles ? ctx.civEngine.getAllProfiles(list) : list;
+      return { ok: true, count: profiles.length, tribes: profiles };
+    },
+  },
+  {
+    name: 'civ.getLanguage',
+    category: 'civ',
+    description: 'Generate or retrieve the deterministic procedural language for a tribe.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        tribeId: { type: ['number', 'string'] },
+        seed: { type: 'number' },
+      },
+      required: ['tribeId'],
+    },
+    handler(ctx, args) {
+      const eng = ctx.civEngine;
+      if (!eng) return { ok: false, error: 'EmergentCivilizationEngine unavailable' };
+      if (typeof eng.getTribeProfile === 'function') {
+        const profile = eng.getTribeProfile(args.tribeId, args.seed);
+        return { ok: true, language: profile?.language ?? profile };
+      }
+      if (typeof eng.generateLanguage === 'function') {
+        return { ok: true, language: eng.generateLanguage(args.tribeId, args.seed) };
+      }
+      return { ok: false, error: 'Language generator unavailable' };
+    },
+  },
+  {
+    name: 'civ.blendLanguages',
+    category: 'civ',
+    description: 'Blend two tribe languages into a hybrid creole dialect with loanwords.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        idA: { type: ['number', 'string'] },
+        idB: { type: ['number', 'string'] },
+        seed: { type: 'number' },
+        weight: { type: 'number', minimum: 0, maximum: 1 },
+      },
+      required: ['idA', 'idB'],
+    },
+    handler(ctx, args) {
+      const eng = ctx.civEngine;
+      if (!eng || typeof eng.blendTribes !== 'function') {
+        return { ok: false, error: 'Language blending subsystem unavailable' };
+      }
+      const hybrid = eng.blendTribes(args.idA, args.idB, args.seed, args.weight ?? 0.5);
+      return { ok: true, hybrid };
+    },
+  },
+  {
+    name: 'civ.whisper',
+    category: 'civ',
+    description: 'Send a divine or rival-god whisper to Planet Eden civilizations.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        text: { type: 'string' },
+        kind: { type: 'string' },
+      },
+      required: [],
+    },
+    handler(ctx, args) {
+      if (!ctx.genesis || typeof ctx.genesis.sendGodWhisper !== 'function') {
+        return { ok: false, error: 'Genesis whisper subsystem unavailable' };
+      }
+      const res = ctx.genesis.sendGodWhisper(args?.text ?? args?.kind ?? 'peace');
+      return { ok: true, message: args?.text ?? args?.kind ?? 'peace', result: res };
+    },
+  },
+  {
+    name: 'civ.runDeterminismSweep',
+    category: 'civ',
+    description: 'Execute a seeded multi-era determinism sweep returning a stable FNV-1a hex hash.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        seed: { type: 'number' },
+        eras: { type: 'number', minimum: 1, maximum: 200 },
+      },
+      required: [],
+    },
+    handler(ctx, args) {
+      const eras = Math.max(1, Math.min(200, Math.floor(Number(args?.eras) || 45)));
+      if (ctx.genesis && typeof ctx.genesis.runSweep === 'function') {
+        return { ok: true, sweep: ctx.genesis.runSweep(eras, args?.seed) };
+      }
+      if (ctx.civEngine && typeof ctx.civEngine.runDeterminismSweep === 'function') {
+        return { ok: true, sweep: ctx.civEngine.runDeterminismSweep(args?.seed ?? 42071, eras) };
+      }
+      return { ok: false, error: 'Determinism sweep subsystem unavailable' };
+    },
+  },
+  {
+    name: 'civ.getChronicle',
+    category: 'civ',
+    description: 'Retrieve the Genesis Chronicle with witness-decay oral history clarity.',
+    inputSchema: { type: 'object', properties: {}, required: [] },
+    handler(ctx) {
+      if (!ctx.genesis || typeof ctx.genesis.getChronicle !== 'function') {
+        return { ok: false, error: 'Genesis Chronicle unavailable' };
+      }
+      const entries = ctx.genesis.getChronicle();
+      return { ok: true, count: Array.isArray(entries) ? entries.length : 0, entries };
+    },
+  },
+  {
+    name: 'civ.getDynasties',
+    category: 'civ',
+    description: 'Retrieve ruling dynasties for all active tribes.',
+    inputSchema: { type: 'object', properties: {}, required: [] },
+    handler(ctx) {
+      if (!ctx.genesis || typeof ctx.genesis.getDynasties !== 'function') {
+        return { ok: false, error: 'Genesis Dynasties unavailable' };
+      }
+      return { ok: true, dynasties: ctx.genesis.getDynasties() };
+    },
+  },
+
+  // ── 4. World & Genesis (6) ─────────────────────────────────────────
+  {
+    name: 'world.getDiagnostics',
+    category: 'world',
+    description: 'Compute live Planet Eden ecosystem, biome, and civilization diagnostics.',
+    inputSchema: { type: 'object', properties: {}, required: [] },
+    handler(ctx) {
+      if (!ctx.genesis) return { ok: false, error: 'Genesis controller unavailable' };
+      const diag = ctx.genesis.getDiagnostics?.() ?? ctx.genesis.computeDiagnostics?.();
+      if (!diag) return { ok: false, error: 'Diagnostics method unavailable' };
+      return { ok: true, diagnostics: diag };
+    },
+  },
+  {
+    name: 'world.setClimate',
+    category: 'world',
+    description: 'Adjust global planet temperature and moisture offsets.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        temp: { type: 'number', minimum: -1, maximum: 1 },
+        moist: { type: 'number', minimum: -1, maximum: 1 },
+      },
+      required: ['temp', 'moist'],
+    },
+    handler(ctx, args) {
+      if (!ctx.planet || typeof ctx.planet.setClimate !== 'function') {
+        return { ok: false, error: 'Planet climate controller unavailable' };
+      }
+      ctx.planet.setClimate(Number(args.temp) || 0, Number(args.moist) || 0);
+      return { ok: true, temp: Number(args.temp) || 0, moist: Number(args.moist) || 0 };
+    },
+  },
+  {
+    name: 'world.setWeather',
+    category: 'world',
+    description: 'Set Planet Eden weather state (clear, cloudy, rain, storm, fog).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        weather: { type: 'string', enum: ['clear', 'cloudy', 'rain', 'storm', 'fog'] },
+      },
+      required: ['weather'],
+    },
+    handler(ctx, args) {
+      if (!ctx.planet || typeof ctx.planet.setWeather !== 'function') {
+        return { ok: false, error: 'Planet weather controller unavailable' };
+      }
+      const weather = String(args.weather || 'clear');
+      ctx.planet.setWeather(weather);
+      return { ok: true, weather };
+    },
+  },
+  {
+    name: 'world.setHour',
+    category: 'world',
+    description: 'Set solar hour of day on Planet Eden [0..24].',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        hour: { type: 'number', minimum: 0, maximum: 24 },
+      },
+      required: ['hour'],
+    },
+    handler(ctx, args) {
+      if (!ctx.planet || typeof ctx.planet.setHour !== 'function') {
+        return { ok: false, error: 'Planet solar clock unavailable' };
+      }
+      const hour = ((Number(args.hour) || 0) % 24 + 24) % 24;
+      ctx.planet.setHour(hour);
+      return { ok: true, hour };
+    },
+  },
+  {
+    name: 'world.healCraters',
+    category: 'world',
+    description: 'Accelerate crater-to-lake land recovery across Planet Eden.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        amount: { type: 'number', minimum: 0.05, maximum: 1.0 },
+      },
+      required: [],
+    },
+    handler(ctx, args) {
+      const amt = Number.isFinite(args?.amount) ? Number(args.amount) : 0.55;
+      if (ctx.genesis && typeof ctx.genesis.triggerHealingPulse === 'function') {
+        return { ok: true, result: ctx.genesis.triggerHealingPulse(amt) };
+      }
+      if (ctx.planetDestruction && typeof ctx.planetDestruction.accelerateHealing === 'function') {
+        const res = ctx.planetDestruction.accelerateHealing(amt);
+        return { ok: true, result: res };
+      }
+      return { ok: false, error: 'Crater healing subsystem unavailable' };
+    },
+  },
+  {
+    name: 'world.restore',
+    category: 'world',
+    description: 'Restore Planet Eden craters, fractures, fires, and active apocalypse effects.',
+    inputSchema: { type: 'object', properties: {}, required: [] },
+    handler(ctx) {
+      if (!ctx.planetDestruction || typeof ctx.planetDestruction.restoreWorld !== 'function') {
+        return { ok: false, error: 'PlanetDestruction subsystem unavailable' };
+      }
+      const restored = ctx.planetDestruction.restoreWorld();
+      return { ok: true, restored };
+    },
+  },
+
+  // ── 5. Arsenal & Apocalypse (7) ────────────────────────────────────
+  {
+    name: 'arsenal.setLoadout',
+    category: 'arsenal',
+    description: 'Switch the FPS arsenal loadout mode (classic / extreme).',
+    inputSchema: {
+      type: 'object',
+      properties: { mode: { type: 'string' } },
+      required: ['mode'],
+    },
+    handler(ctx, args) {
+      if (!ctx.arsenal || typeof ctx.arsenal.setLoadout !== 'function') {
+        return { ok: false, error: 'Arsenal subsystem unavailable' };
+      }
+      ctx.arsenal.setLoadout(args.mode);
+      return { ok: true, mode: args.mode };
+    },
+  },
+  {
+    name: 'arsenal.selectWeapon',
+    category: 'arsenal',
+    description: 'Select an active weapon index in the FPS arsenal.',
+    inputSchema: {
+      type: 'object',
+      properties: { index: { type: 'number', minimum: 0 } },
+      required: ['index'],
+    },
+    handler(ctx, args) {
+      if (!ctx.arsenal || typeof ctx.arsenal.selectWeapon !== 'function') {
+        return { ok: false, error: 'Arsenal subsystem unavailable' };
+      }
+      ctx.arsenal.selectWeapon(Number(args.index) | 0);
+      return { ok: true, index: Number(args.index) | 0 };
+    },
+  },
+  {
+    name: 'arsenal.fire',
+    category: 'arsenal',
+    description: 'Fire a weapon from the Planet Destruction arsenal.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        weaponId: { type: 'string' },
+        opts: { type: 'object' },
+      },
+      required: [],
+    },
+    handler(ctx, args) {
+      if (!ctx.planetDestruction || typeof ctx.planetDestruction.fireWeapon !== 'function') {
+        return { ok: false, error: 'PlanetDestruction firing subsystem unavailable' };
+      }
+      const weaponId = args?.weaponId ?? ctx.arsenal?.getWeapon?.()?.id ?? 'rocket';
+      const res = ctx.planetDestruction.fireWeapon(weaponId, args?.opts ?? {});
+      return { ok: true, weaponId, result: res };
+    },
+  },
+  {
+    name: 'arsenal.crackCore',
+    category: 'arsenal',
+    description: 'Trigger planetary core cracking apocalypse event.',
+    inputSchema: { type: 'object', properties: {}, required: [] },
+    handler(ctx) {
+      if (!ctx.planetDestruction || typeof ctx.planetDestruction.crackPlanetCore !== 'function') {
+        return { ok: false, error: 'PlanetDestruction subsystem unavailable' };
+      }
+      const res = ctx.planetDestruction.crackPlanetCore();
+      return { ok: true, result: res };
+    },
+  },
+  {
+    name: 'arsenal.meteorSwarm',
+    category: 'arsenal',
+    description: 'Launch a meteor swarm toward Planet Eden.',
+    inputSchema: {
+      type: 'object',
+      properties: { count: { type: 'number', minimum: 1, maximum: 24 } },
+      required: [],
+    },
+    handler(ctx, args) {
+      if (!ctx.planetDestruction || typeof ctx.planetDestruction.meteorSwarm !== 'function') {
+        return { ok: false, error: 'PlanetDestruction subsystem unavailable' };
+      }
+      const count = Math.max(1, Math.min(24, Math.floor(Number(args?.count) || 7)));
+      const res = ctx.planetDestruction.meteorSwarm(count);
+      return { ok: true, count, result: res };
+    },
+  },
+  {
+    name: 'arsenal.orbitalNuke',
+    category: 'arsenal',
+    description: 'Detonate an orbital nuke at a world position on Planet Eden.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        worldPos: { type: 'object', properties: { x: { type: 'number' }, y: { type: 'number' }, z: { type: 'number' } } },
+        normal: { type: 'object', properties: { x: { type: 'number' }, y: { type: 'number' }, z: { type: 'number' } } },
+      },
+      required: [],
+    },
+    handler(ctx, args) {
+      if (!ctx.planetDestruction || typeof ctx.planetDestruction.orbitalNukeAt !== 'function') {
+        return { ok: false, error: 'PlanetDestruction subsystem unavailable' };
+      }
+      const pos = args?.worldPos ?? { x: 0, y: 50, z: 0 };
+      const res = ctx.planetDestruction.orbitalNukeAt(pos, args?.normal ?? null);
+      return { ok: true, worldPos: pos, result: res };
+    },
+  },
+  {
+    name: 'arsenal.setTimeFrozen',
+    category: 'arsenal',
+    description: 'Freeze or unfreeze projectiles, blasts, meteors, and VFX mid-air.',
+    inputSchema: {
+      type: 'object',
+      properties: { frozen: { type: 'boolean' } },
+      required: ['frozen'],
+    },
+    handler(ctx, args) {
+      if (!ctx.planetDestruction || typeof ctx.planetDestruction.setTimeFrozen !== 'function') {
+        return { ok: false, error: 'Time-Stop subsystem unavailable' };
+      }
+      const frozen = Boolean(args.frozen);
+      ctx.planetDestruction.setTimeFrozen(frozen);
+      return { ok: true, frozen };
+    },
+  },
+
+  // ── 6. Camera, Visor & Logic (5) ───────────────────────────────────
+  {
+    name: 'cam.setObserverDirector',
+    category: 'cam',
+    description: 'Enable or disable the self-directing Observer Cinema Camera.',
+    inputSchema: {
+      type: 'object',
+      properties: { enabled: { type: 'boolean' } },
+      required: ['enabled'],
+    },
+    handler(ctx, args) {
+      const enabled = Boolean(args.enabled);
+      if (ctx.observerCamera && typeof ctx.observerCamera.setEnabled === 'function') {
+        ctx.observerCamera.setEnabled(enabled);
+        return { ok: true, enabled };
+      }
+      if (ctx.genesis && typeof ctx.genesis.toggleObserverCamera === 'function') {
+        const current = Boolean(ctx.genesis.getEmergentCiv?.()?.observerCamera?.isEnabled?.());
+        if (current !== enabled) ctx.genesis.toggleObserverCamera();
+        return { ok: true, enabled };
+      }
+      return { ok: false, error: 'ObserverCameraDirector unavailable' };
+    },
+  },
+  {
+    name: 'cam.getTelemetry',
+    category: 'cam',
+    description: 'Read current camera position, target, and active rig/observer telemetry.',
+    inputSchema: { type: 'object', properties: {}, required: [] },
+    handler(ctx) {
+      if (typeof ctx.getTelemetry === 'function') {
+        return { ok: true, telemetry: ctx.getTelemetry() };
+      }
+      if (ctx.camera && ctx.camera.position) {
+        return {
+          ok: true,
+          telemetry: {
+            position: [ctx.camera.position.x, ctx.camera.position.y, ctx.camera.position.z],
+            observerEnabled: Boolean(ctx.observerCamera?.isEnabled?.()),
+            observerTarget: ctx.observerCamera?.getCurrentTarget?.() ?? null,
+            drivingRig: ctx.rigManager?.getActiveRig?.() ?? null,
+          },
+        };
+      }
+      return { ok: false, error: 'Camera telemetry unavailable' };
+    },
+  },
+  {
+    name: 'visor.setMode',
+    category: 'cam',
+    description: 'Switch the post-pipeline visor shader (off, nvg, thermal, sonar, heatmap).',
+    inputSchema: {
+      type: 'object',
+      properties: { mode: { type: 'string', enum: ['off', 'nvg', 'thermal', 'sonar', 'heatmap'] } },
+      required: ['mode'],
+    },
+    handler(ctx, args) {
+      if (!ctx.visualEffects || typeof ctx.visualEffects.setVisor !== 'function') {
+        return { ok: false, error: 'VisualEffects visor subsystem unavailable' };
+      }
+      const mode = String(args.mode || 'off');
+      ctx.visualEffects.setVisor(mode);
+      return { ok: true, mode };
+    },
+  },
+  {
+    name: 'logic.toggleBay',
+    category: 'cam',
+    description: 'Open, close, or toggle the Patchable Logic-to-Hydra Bay.',
+    inputSchema: {
+      type: 'object',
+      properties: { open: { type: 'boolean' } },
+      required: [],
+    },
+    handler(ctx, args) {
+      if (!ctx.logicBay) return { ok: false, error: 'LogicHydraBay unavailable' };
+      if (args?.open === true && typeof ctx.logicBay.open === 'function') ctx.logicBay.open();
+      else if (args?.open === false && typeof ctx.logicBay.close === 'function') ctx.logicBay.close();
+      else if (typeof ctx.logicBay.toggle === 'function') ctx.logicBay.toggle();
+      else return { ok: false, error: 'LogicHydraBay toggle method unavailable' };
+      return { ok: true, open: Boolean(ctx.logicBay.isOpen?.()) };
+    },
+  },
+  {
+    name: 'logic.loadPreset',
+    category: 'cam',
+    description: 'Load a preset circuit patch into the Logic-to-Hydra Bay.',
+    inputSchema: {
+      type: 'object',
+      properties: { presetId: { type: 'string' } },
+      required: ['presetId'],
+    },
+    handler(ctx, args) {
+      if (!ctx.logicBay || typeof ctx.logicBay.loadPreset !== 'function') {
+        return { ok: false, error: 'LogicHydraBay unavailable' };
+      }
+      const res = ctx.logicBay.loadPreset(args.presetId);
+      return { ok: true, presetId: args.presetId, result: res };
+    },
+  },
+
+  // ── 7. AI Portals & Blueprints (4) ─────────────────────────────────
+  {
+    name: 'portals.populateTargets',
+    category: 'portals',
+    description: 'Populate voxelized breakable targets inside the active AI Portal.',
+    inputSchema: {
+      type: 'object',
+      properties: { count: { type: 'number', minimum: 1, maximum: 64 } },
+      required: [],
+    },
+    handler(ctx, args) {
+      if (!ctx.portals || typeof ctx.portals.populateTargets !== 'function') {
+        return { ok: false, error: 'AI Portals bridge unavailable' };
+      }
+      const count = Math.max(1, Math.min(64, Math.floor(Number(args?.count) || 20)));
+      const spawned = ctx.portals.populateTargets(count);
+      return { ok: true, count: spawned };
+    },
+  },
+  {
+    name: 'portals.exportBlueprint',
+    category: 'portals',
+    description: 'Export the active AI Portal voxel structure as a shareable blueprint code.',
+    inputSchema: { type: 'object', properties: {}, required: [] },
+    handler(ctx) {
+      if (!ctx.portals || typeof ctx.portals.exportBlueprintCode !== 'function') {
+        return { ok: false, error: 'AI Portals blueprint export unavailable' };
+      }
+      const code = ctx.portals.exportBlueprintCode();
+      if (!code) return { ok: false, error: 'No blueprint code available' };
+      return { ok: true, code };
+    },
+  },
+  {
+    name: 'portals.importBlueprint',
+    category: 'portals',
+    description: 'Import a voxel blueprint code into the active AI Portal.',
+    inputSchema: {
+      type: 'object',
+      properties: { code: { type: 'string' } },
+      required: ['code'],
+    },
+    handler(ctx, args) {
+      if (!ctx.portals || typeof ctx.portals.importBlueprintCode !== 'function') {
+        return { ok: false, error: 'AI Portals blueprint import unavailable' };
+      }
+      const res = ctx.portals.importBlueprintCode(String(args.code || ''));
+      return { ok: true, result: res };
+    },
+  },
+  {
+    name: 'portals.triggerSpell',
+    category: 'portals',
+    description: 'Trigger a hand-gesture spell inside the active AI Portal (open_palm, pinch, fist, point, victory).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', enum: ['open_palm', 'pinch', 'fist', 'point', 'victory'] },
+        opts: { type: 'object' },
+      },
+      required: ['name'],
+    },
+    handler(ctx, args) {
+      if (!ctx.portals || typeof ctx.portals.triggerSpellGesture !== 'function') {
+        return { ok: false, error: 'AI Portals spell bridge unavailable' };
+      }
+      const res = ctx.portals.triggerSpellGesture(String(args.name), args?.opts);
+      return { ok: true, name: String(args.name), result: res };
+    },
+  },
+];
+
+const TOOL_MAP = new Map(TOOL_DEFS.map((t) => [t.name, t]));
+
+export class EdenSandboxApi {
+  /**
+   * @param {object} [deps]
+   */
+  constructor(deps = {}) {
+    this._deps = { ...deps };
+    this._historyLimit = Math.max(8, Math.min(512, Math.floor(Number(deps.historyLimit) || 128)));
+    this._history = [];
+    this._seq = 1;
+  }
+
+  attachDeps(deps = {}) {
+    Object.assign(this._deps, deps);
+    return this;
+  }
+
+  _resolveContext() {
+    const win = getSafeWindow(this._deps);
+    const phase3 = win?.__edenPhase3 ?? null;
+    const phase2 = win?.__edenPhase2 ?? null;
+    const settingsRt = win?.__edenSettings?.runtime ?? null;
+    const destroyWin = win?.__edenDestroy ?? null;
+    const genesis = this._deps.genesis ?? win?.__edenGenesis ?? settingsRt?.genesis ?? null;
+    const pipeline = settingsRt?.pipeline ?? null;
+
+    return {
+      voxelCore: this._deps.voxelCore ?? phase3?.voxelCore ?? null,
+      rigManager: this._deps.rigManager ?? phase3?.rigManager ?? null,
+      civEngine: this._deps.civEngine ?? phase3?.civEngine ?? genesis?.getEmergentCiv?.() ?? null,
+      genesis,
+      planet: this._deps.planet ?? pipeline?.planet ?? null,
+      planetDestruction: this._deps.planetDestruction ?? destroyWin?.planetDestruction ?? pipeline?.planetDestruction ?? null,
+      arsenal: this._deps.arsenal ?? destroyWin?.arsenal ?? null,
+      visualEffects: this._deps.visualEffects ?? pipeline?.planet?.renderer?.visualEffects ?? pipeline?.planet?.renderer?.vfx ?? pipeline ?? null,
+      observerCamera: this._deps.observerCamera ?? phase3?.observerCamera ?? genesis?.getEmergentCiv?.()?.observerCamera ?? null,
+      logicBay: this._deps.logicBay ?? phase2?.logicBay ?? null,
+      portals: this._deps.portals ?? win?.__edenPortals ?? null,
+      camera: this._deps.camera ?? pipeline?.camera ?? null,
+      getTelemetry: this._deps.getTelemetry ?? null,
+      setVoxelMode: this._deps.setVoxelMode ?? null,
+      getVoxelMode: this._deps.getVoxelMode ?? null,
+    };
+  }
+
+  listTools() {
+    return TOOL_DEFS.map((t) => ({
+      name: t.name,
+      category: t.category,
+      description: t.description,
+      inputSchema: t.inputSchema,
+    }));
+  }
+
+  getToolSchema(name) {
+    if (name !== undefined && name !== null && name !== '') {
+      const def = TOOL_MAP.get(name);
+      if (!def) return null;
+      return {
+        name: def.name,
+        category: def.category,
+        description: def.description,
+        inputSchema: def.inputSchema,
+      };
+    }
+    const all = {};
+    for (const def of TOOL_DEFS) {
+      all[def.name] = {
+        name: def.name,
+        category: def.category,
+        description: def.description,
+        inputSchema: def.inputSchema,
+      };
+    }
+    return all;
+  }
+
+  invoke(name, args = {}) {
+    const def = TOOL_MAP.get(name);
+    let response;
+
+    if (!def) {
+      response = { ok: false, tool: name, error: `Unknown tool: ${name}` };
+    } else {
+      try {
+        const ctx = this._resolveContext();
+        const raw = def.handler(ctx, args ?? {});
+        if (raw && typeof raw === 'object') {
+          response = { ok: raw.ok !== false, tool: name, ...raw };
+        } else {
+          response = { ok: true, tool: name, result: raw };
+        }
+      } catch (err) {
+        response = { ok: false, tool: name, error: err?.message || String(err) };
+      }
+    }
+
+    this._history.push({
+      seq: this._seq++,
+      tool: name,
+      ok: Boolean(response.ok),
+      timestamp: Date.now(),
+      args: args && typeof args === 'object' ? { ...args } : {},
+      summary: response.ok ? safeCloneSummary(response.result ?? response.error ?? 'ok') : (response.error || 'error'),
+    });
+    if (this._history.length > this._historyLimit) {
+      this._history.splice(0, this._history.length - this._historyLimit);
+    }
+
+    return response;
+  }
+
+  getHistory() {
+    return this._history.slice();
+  }
+
+  clearHistory() {
+    this._history.length = 0;
+  }
+}
+
+const RIVAL_RIG_KINDS = ['voxel-rover', 'voxel-skiff', 'voxel-turret'];
+const RIVAL_WEATHERS = ['clear', 'cloudy', 'rain', 'storm', 'fog'];
+const RIVAL_WHISPERS = [
+  'The Rival Architect claims the high plateau!',
+  'Build faster, mortals — the iron sky is watching.',
+  'A new storm rises beyond the voxel horizon.',
+  'May your stone towers withstand the coming gale.',
+  'Look upward: another hand reshapes Eden.',
+];
+
+export class RivalGodAgent {
+  /**
+   * @param {object} options
+   * @param {EdenSandboxApi} options.api
+   * @param {number} [options.intervalSec=6]
+   * @param {number} [options.seed=9001]
+   * @param {object|null} [options.genesis]
+   * @param {number} [options.maxLog=64]
+   * @param {boolean} [options.enabled=false]
+   */
+  constructor(options = {}) {
+    this._api = options.api ?? null;
+    this._intervalSec = Math.max(1, Number(options.intervalSec) || 6);
+    this._seed = (Number(options.seed) || 9001) >>> 0;
+    this._rand = createMulberry32(this._seed);
+    this._genesis = options.genesis ?? null;
+    this._maxLog = Math.max(8, Math.min(256, Math.floor(Number(options.maxLog) || 64)));
+    this._enabled = Boolean(options.enabled);
+    this._timer = 0;
+    this._elapsed = 0;
+    this._actionSeq = 1;
+    this._actionLog = [];
+  }
+
+  setEnabled(on) {
+    this._enabled = Boolean(on);
+    if (this._enabled) this._timer = 0;
+    return this._enabled;
+  }
+
+  isEnabled() {
+    return this._enabled;
+  }
+
+  toggle() {
+    return this.setEnabled(!this._enabled);
+  }
+
+  resetTimer() {
+    this._timer = 0;
+  }
+
+  _pickAction() {
+    const roll = this._rand();
+    if (roll < 0.28) {
+      const kind = RIVAL_RIG_KINDS[Math.floor(this._rand() * RIVAL_RIG_KINDS.length)];
+      return {
+        action: 'spawn_rig',
+        icon: '🤖',
+        label: `Rival God deployed a ${kind}`,
+        tool: 'rig.spawn',
+        args: { kind },
+      };
+    }
+    if (roll < 0.50) {
+      const text = RIVAL_WHISPERS[Math.floor(this._rand() * RIVAL_WHISPERS.length)];
+      return {
+        action: 'whisper',
+        icon: '👁️',
+        label: `Rival God whispered: "${text}"`,
+        tool: 'civ.whisper',
+        args: { text, kind: 'rival' },
+      };
+    }
+    if (roll < 0.68) {
+      const weather = RIVAL_WEATHERS[Math.floor(this._rand() * RIVAL_WEATHERS.length)];
+      return {
+        action: 'shift_weather',
+        icon: '⛈️',
+        label: `Rival God shifted weather to ${weather}`,
+        tool: 'world.setWeather',
+        args: { weather },
+      };
+    }
+    if (roll < 0.84) {
+      const count = 2 + Math.floor(this._rand() * 3);
+      return {
+        action: 'meteor_pulse',
+        icon: '☄️',
+        label: `Rival God summoned ${count} meteors`,
+        tool: 'arsenal.meteorSwarm',
+        args: { count },
+      };
+    }
+    const amount = 0.35 + Math.round(this._rand() * 30) / 100;
+    return {
+      action: 'heal_craters',
+      icon: '💧',
+      label: `Rival God mended craters (+${Math.round(amount * 100)}%)`,
+      tool: 'world.healCraters',
+      args: { amount },
+    };
+  }
+
+  _executeNextAction() {
+    const plan = this._pickAction();
+    const res = this._api && typeof this._api.invoke === 'function'
+      ? this._api.invoke(plan.tool, plan.args)
+      : { ok: false, error: 'EdenSandboxApi unavailable' };
+
+    const entry = {
+      seq: this._actionSeq++,
+      timestamp: Date.now(),
+      elapsed: this._elapsed,
+      action: plan.action,
+      tool: plan.tool,
+      args: plan.args,
+      ok: Boolean(res?.ok),
+      label: plan.label,
+      error: res?.ok ? null : (res?.error ?? 'failed'),
+    };
+
+    this._actionLog.push(entry);
+    if (this._actionLog.length > this._maxLog) {
+      this._actionLog.splice(0, this._actionLog.length - this._maxLog);
+    }
+
+    const genesis = this._genesis
+      ?? (typeof this._api?._resolveContext === 'function' ? this._api._resolveContext().genesis : null);
+    if (genesis && typeof genesis.logChronicle === 'function') {
+      try {
+        genesis.logChronicle(plan.icon, plan.label, res?.ok ? 'warn' : 'info');
+      } catch {
+        // Non-fatal chronicle hook guard.
+      }
+    }
+
+    return entry;
+  }
+
+  triggerNow() {
+    return this._executeNextAction();
+  }
+
+  update(dt = 0.016) {
+    if (!this._enabled) return null;
+    const step = Math.max(0, Number(dt) || 0);
+    if (step <= 0) return null;
+    this._elapsed += step;
+    this._timer += step;
+    if (this._timer < this._intervalSec) return null;
+    this._timer -= this._intervalSec;
+    return this._executeNextAction();
+  }
+
+  getActionLog() {
+    return this._actionLog.slice();
+  }
+
+  clearActionLog() {
+    this._actionLog.length = 0;
+  }
+}

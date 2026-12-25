@@ -173,6 +173,81 @@ function detectAdapterName(renderer) {
   return '';
 }
 
+let lastGpuCapabilities = {
+  backend: 'initializing',
+  webgpu: false,
+  computeSupported: false,
+  indirectSupported: false,
+  maxStorageBufferBindingSize: 0,
+  maxTextureDimension2D: 0,
+};
+
+function probeGpuCapabilities(renderer, usedWebGpu) {
+  const backendName = usedWebGpu ? 'WebGPU' : 'WebGL2';
+  const caps = {
+    backend: backendName,
+    webgpu: Boolean(usedWebGpu),
+    computeSupported: false,
+    indirectSupported: false,
+    maxStorageBufferBindingSize: 0,
+    maxTextureDimension2D: 0,
+  };
+  try {
+    const backend = renderer && renderer.backend;
+    if (usedWebGpu && backend) {
+      const device = backend.device || null;
+      const adapter = backend.adapter || null;
+      const limits = (device && device.limits) || (adapter && adapter.limits) || null;
+      caps.computeSupported = Boolean(device && typeof device.createComputePipeline === 'function');
+      caps.indirectSupported = Boolean(
+        caps.computeSupported &&
+          ((device && typeof device.queue?.writeBuffer === 'function') ||
+            (adapter && adapter.features && adapter.features.has?.('indirect-first-instance'))),
+      );
+      if (limits) {
+        caps.maxStorageBufferBindingSize = Number(limits.maxStorageBufferBindingSize) || 0;
+        caps.maxTextureDimension2D = Number(limits.maxTextureDimension2D) || 0;
+      }
+    } else if (backend && backend.gl) {
+      const gl = backend.gl;
+      try {
+        caps.maxTextureDimension2D = Number(gl.getParameter(gl.MAX_TEXTURE_SIZE)) || 0;
+      } catch {}
+    } else if (renderer && typeof renderer.getContext === 'function') {
+      const gl = renderer.getContext();
+      if (gl && typeof gl.getParameter === 'function') {
+        try {
+          caps.maxTextureDimension2D = Number(gl.getParameter(gl.MAX_TEXTURE_SIZE)) || 0;
+        } catch {}
+      }
+    }
+  } catch {}
+  return caps;
+}
+
+/**
+ * Safely query active GPU capabilities (zero errors on WebGL2 fallback or SSR).
+ * @param {object|null} [renderer]
+ * @returns {{ backend: string, webgpu: boolean, computeSupported: boolean, indirectSupported: boolean, maxStorageBufferBindingSize: number, maxTextureDimension2D: number }}
+ */
+export function getGpuCapabilities(renderer = null) {
+  if (renderer && typeof renderer === 'object') {
+    const usedWebGpu = Boolean(renderer.backend && renderer.backend.isWebGPUBackend);
+    return probeGpuCapabilities(renderer, usedWebGpu);
+  }
+  if (typeof window === 'undefined' && lastGpuCapabilities.backend === 'initializing') {
+    return {
+      backend: 'ssr',
+      webgpu: false,
+      computeSupported: false,
+      indirectSupported: false,
+      maxStorageBufferBindingSize: 0,
+      maxTextureDimension2D: 0,
+    };
+  }
+  return { ...lastGpuCapabilities };
+}
+
 /**
  * Create and initialize the Three.js r187 WebGPURenderer for Planet Eden.
  * Automatically falls back to WebGL 2 backend when `?webgl=1` is passed,
@@ -234,6 +309,7 @@ export async function createEdenWebGPURenderer(opts = {}) {
   renderer.toneMapping = THREE.NoToneMapping;
 
   const adapterName = usedWebGpu ? detectAdapterName(renderer) : '';
+  lastGpuCapabilities = probeGpuCapabilities(renderer, usedWebGpu);
   lastBackendInfo = {
     backend: usedWebGpu ? 'WebGPU' : 'WebGL2',
     isWebGPU: usedWebGpu,

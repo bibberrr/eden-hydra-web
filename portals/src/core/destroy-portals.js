@@ -455,10 +455,11 @@ class PortalsDestroySynth {
   }
 }
 
-// ---------- Low-Poly Articulated Target Builder (Creatures & Tribe Warriors) ----------
+// ---------- Voxelized Articulated Target Builder (100% Voxel Cube Blocks) ----------
 function buildTargetRig(kind, shared) {
   const root = new THREE.Group();
   root.userData.isDestroyTarget = true;
+  root.userData.isVoxelized = true;
   root.userData.noCollide = true;
 
   const isWarrior = kind === "warrior";
@@ -470,72 +471,105 @@ function buildTargetRig(kind, shared) {
     : new THREE.Color().setHSL(Math.random(), 0.85, 0.62);
 
   const bodyMat = new THREE.MeshStandardMaterial({ color: bodyColor, roughness: 0.72, metalness: 0.08 });
-  const accentMat = new THREE.MeshStandardMaterial({ color: accentColor, roughness: 0.45, metalness: 0.2, emissive: isWarrior ? 0x000000 : accentColor, emissiveIntensity: isWarrior ? 0 : 0.35 });
+  const accentMat = new THREE.MeshStandardMaterial({
+    color: accentColor,
+    roughness: 0.45,
+    metalness: 0.2,
+    emissive: isWarrior ? 0x000000 : accentColor,
+    emissiveIntensity: isWarrior ? 0 : 0.35,
+  });
 
-  // Torso
-  const torso = new THREE.Mesh(isWarrior ? shared.warriorTorso : shared.creatureTorso, bodyMat);
-  torso.position.y = isWarrior ? 1.05 : 0.62;
-  torso.castShadow = true;
-  root.add(torso);
+  let voxelBlockCount = 0;
+  const addCube = (parent, geo, mat, x, y, z, castShadow = false) => {
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(x, y, z);
+    if (castShadow) m.castShadow = true;
+    parent.add(m);
+    voxelBlockCount++;
+    return m;
+  };
 
-  // Head + tribal mask / creature crest
+  // Voxel Torso (layered cube chest + belt/dorsal ridge + pauldrons/plates)
+  if (isWarrior) {
+    addCube(root, shared.warriorTorso, bodyMat, 0, 1.06, 0, true);
+    addCube(root, shared.warriorBeltGeo, accentMat, 0, 0.74, 0, false);
+    addCube(root, shared.warriorChestGeo, accentMat, 0, 1.2, 0.16, false);
+    addCube(root, shared.shoulderGeo, accentMat, -0.4, 1.38, 0, false);
+    addCube(root, shared.shoulderGeo, accentMat, 0.4, 1.38, 0, false);
+  } else {
+    addCube(root, shared.creatureTorso, bodyMat, 0, 0.62, 0, true);
+    addCube(root, shared.creaturePlateGeo, accentMat, 0, 0.88, 0.12, false);
+    addCube(root, shared.creaturePlateGeo, accentMat, 0, 0.86, -0.2, false);
+  }
+
+  // Voxel Head + glowing cube eyes + stepped voxel mask/crest or horns
   const headGroup = new THREE.Group();
-  headGroup.position.set(0, isWarrior ? 1.62 : 0.88, isWarrior ? 0 : 0.42);
-  const head = new THREE.Mesh(shared.headGeo, bodyMat);
-  headGroup.add(head);
-
-  const eyeL = new THREE.Mesh(shared.eyeGeo, shared.eyeMat);
-  const eyeR = new THREE.Mesh(shared.eyeGeo, shared.eyeMat);
-  eyeL.position.set(-0.1, 0.05, 0.22);
-  eyeR.position.set(0.1, 0.05, 0.22);
-  headGroup.add(eyeL, eyeR);
+  headGroup.position.set(0, isWarrior ? 1.66 : 0.9, isWarrior ? 0 : 0.44);
+  addCube(headGroup, shared.headGeo, bodyMat, 0, 0, 0, true);
+  addCube(headGroup, shared.eyeGeo, shared.eyeMat, -0.1, 0.04, 0.22, false);
+  addCube(headGroup, shared.eyeGeo, shared.eyeMat, 0.1, 0.04, 0.22, false);
 
   if (isWarrior) {
-    const mask = new THREE.Mesh(shared.maskGeo, accentMat);
-    mask.position.set(0, 0.24, 0.02);
-    headGroup.add(mask);
+    // Stepped voxel tribal mask & crest
+    addCube(headGroup, shared.maskBaseGeo, accentMat, 0, 0.25, 0.02, false);
+    addCube(headGroup, shared.maskMidGeo, accentMat, 0, 0.37, 0.01, false);
+    addCube(headGroup, shared.maskTipGeo, accentMat, 0, 0.49, 0.0, false);
+    addCube(headGroup, shared.browGeo, accentMat, 0, 0.13, 0.21, false);
   } else {
-    const hornL = new THREE.Mesh(shared.hornGeo, accentMat);
-    const hornR = new THREE.Mesh(shared.hornGeo, accentMat);
-    hornL.position.set(-0.16, 0.22, -0.04);
-    hornR.position.set(0.16, 0.22, -0.04);
-    hornL.rotation.z = 0.35;
-    hornR.rotation.z = -0.35;
-    headGroup.add(hornL, hornR);
+    // Stepped voxel twin horns + snout cube
+    addCube(headGroup, shared.snoutGeo, bodyMat, 0, -0.06, 0.26, false);
+    addCube(headGroup, shared.hornBaseGeo, accentMat, -0.16, 0.26, -0.02, false);
+    addCube(headGroup, shared.hornTipGeo, accentMat, -0.21, 0.38, -0.05, false);
+    addCube(headGroup, shared.hornBaseGeo, accentMat, 0.16, 0.26, -0.02, false);
+    addCube(headGroup, shared.hornTipGeo, accentMat, 0.21, 0.38, -0.05, false);
   }
   root.add(headGroup);
 
-  // Limbs
-  const legL = new THREE.Mesh(shared.limbGeo, bodyMat);
-  const legR = new THREE.Mesh(shared.limbGeo, bodyMat);
-  const armL = new THREE.Mesh(shared.limbGeo, bodyMat);
-  const armR = new THREE.Mesh(shared.limbGeo, bodyMat);
+  // Articulated Voxel Limbs (Groups so limb + foot/hand/spear swing together cleanly)
+  const makeLimb = (px, py, pz, withFoot, isRightWarriorArm = false) => {
+    const g = new THREE.Group();
+    g.position.set(px, py, pz);
+    addCube(g, shared.limbGeo, bodyMat, 0, 0, 0, true);
+    if (withFoot) {
+      addCube(g, shared.footGeo, accentMat, 0, -0.34, 0.06, false);
+    } else {
+      addCube(g, shared.handGeo, bodyMat, 0, -0.32, 0, false);
+    }
+    if (isRightWarriorArm) {
+      // 100% voxelized stepped spear (shaft cubes + crossguard + tip cube)
+      addCube(g, shared.spearShaftGeo, accentMat, 0, 0.16, 0.18, false);
+      addCube(g, shared.spearGuardGeo, bodyMat, 0, 0.56, 0.24, false);
+      addCube(g, shared.spearTipGeo, shared.eyeMat, 0, 0.72, 0.26, false);
+    }
+    root.add(g);
+    return g;
+  };
 
+  let legL, legR, armL, armR;
   if (isWarrior) {
-    legL.position.set(-0.18, 0.42, 0);
-    legR.position.set(0.18, 0.42, 0);
-    armL.position.set(-0.42, 1.05, 0);
-    armR.position.set(0.42, 1.05, 0);
-    const spear = new THREE.Mesh(shared.spearGeo, accentMat);
-    spear.position.set(0, 0.28, 0.16);
-    spear.rotation.x = Math.PI * 0.22;
-    armR.add(spear);
+    legL = makeLimb(-0.18, 0.42, 0, true, false);
+    legR = makeLimb(0.18, 0.42, 0, true, false);
+    armL = makeLimb(-0.42, 1.04, 0, false, false);
+    armR = makeLimb(0.42, 1.04, 0, false, true);
   } else {
-    legL.position.set(-0.24, 0.3, 0.28);
-    legR.position.set(0.24, 0.3, 0.28);
-    armL.position.set(-0.24, 0.3, -0.28);
-    armR.position.set(0.24, 0.3, -0.28);
+    legL = makeLimb(-0.24, 0.3, 0.28, true, false);
+    legR = makeLimb(0.24, 0.3, 0.28, true, false);
+    armL = makeLimb(-0.24, 0.3, -0.28, true, false);
+    armR = makeLimb(0.24, 0.3, -0.28, true, false);
   }
-  root.add(legL, legR, armL, armR);
 
-  // Tail for creatures
+  // Stepped Voxel Tail for creatures
   let tail = null;
   if (!isWarrior) {
-    tail = new THREE.Mesh(shared.tailGeo, accentMat);
-    tail.position.set(0, 0.62, -0.58);
-    tail.rotation.x = -Math.PI * 0.35;
+    tail = new THREE.Group();
+    tail.position.set(0, 0.62, -0.46);
+    addCube(tail, shared.tailBaseGeo, accentMat, 0, 0.04, -0.14, false);
+    addCube(tail, shared.tailMidGeo, accentMat, 0, 0.12, -0.32, false);
+    addCube(tail, shared.tailTipGeo, bodyMat, 0, 0.2, -0.48, false);
     root.add(tail);
   }
+
+  root.userData.voxelBlockCount = voxelBlockCount;
 
   return {
     root,
@@ -549,6 +583,7 @@ function buildTargetRig(kind, shared) {
     armL,
     armR,
     tail,
+    voxelBlockCount,
     hp: isWarrior ? 110 : 80,
     maxHp: isWarrior ? 110 : 80,
     alive: true,
@@ -630,18 +665,33 @@ export function createPortalsDestructionSystem({
   vfxGroup.userData.noCollide = true;
   fxRoot.add(vfxGroup);
 
-  // Shared geometries/materials
+  // Shared geometries/materials (100% BoxGeometry voxel blocks for spawned targets)
   const shared = {
-    warriorTorso: new THREE.BoxGeometry(0.62, 0.82, 0.36),
+    warriorTorso: new THREE.BoxGeometry(0.62, 0.72, 0.36),
+    warriorBeltGeo: new THREE.BoxGeometry(0.66, 0.14, 0.4),
+    warriorChestGeo: new THREE.BoxGeometry(0.42, 0.28, 0.1),
+    shoulderGeo: new THREE.BoxGeometry(0.24, 0.2, 0.34),
     creatureTorso: new THREE.BoxGeometry(0.56, 0.48, 0.88),
+    creaturePlateGeo: new THREE.BoxGeometry(0.32, 0.14, 0.2),
     headGeo: new THREE.BoxGeometry(0.42, 0.42, 0.42),
+    snoutGeo: new THREE.BoxGeometry(0.24, 0.18, 0.16),
     eyeGeo: new THREE.BoxGeometry(0.08, 0.08, 0.08),
     eyeMat: new THREE.MeshBasicMaterial({ color: 0xffeb7a }),
-    maskGeo: new THREE.ConeGeometry(0.28, 0.45, 5),
-    hornGeo: new THREE.ConeGeometry(0.07, 0.32, 5),
-    limbGeo: new THREE.BoxGeometry(0.18, 0.68, 0.18),
-    spearGeo: new THREE.CylinderGeometry(0.03, 0.04, 1.4, 5),
-    tailGeo: new THREE.ConeGeometry(0.14, 0.52, 5),
+    browGeo: new THREE.BoxGeometry(0.36, 0.08, 0.08),
+    maskBaseGeo: new THREE.BoxGeometry(0.44, 0.14, 0.32),
+    maskMidGeo: new THREE.BoxGeometry(0.3, 0.14, 0.2),
+    maskTipGeo: new THREE.BoxGeometry(0.14, 0.14, 0.14),
+    hornBaseGeo: new THREE.BoxGeometry(0.12, 0.16, 0.12),
+    hornTipGeo: new THREE.BoxGeometry(0.09, 0.14, 0.09),
+    limbGeo: new THREE.BoxGeometry(0.18, 0.56, 0.18),
+    footGeo: new THREE.BoxGeometry(0.2, 0.14, 0.28),
+    handGeo: new THREE.BoxGeometry(0.16, 0.14, 0.16),
+    spearShaftGeo: new THREE.BoxGeometry(0.07, 1.04, 0.07),
+    spearGuardGeo: new THREE.BoxGeometry(0.2, 0.07, 0.12),
+    spearTipGeo: new THREE.BoxGeometry(0.1, 0.24, 0.1),
+    tailBaseGeo: new THREE.BoxGeometry(0.22, 0.2, 0.24),
+    tailMidGeo: new THREE.BoxGeometry(0.16, 0.16, 0.2),
+    tailTipGeo: new THREE.BoxGeometry(0.12, 0.12, 0.16),
     gibGeo: new THREE.DodecahedronGeometry(0.14, 0),
     shardGeo: new THREE.OctahedronGeometry(0.22, 0),
     sphereGeo: new THREE.SphereGeometry(1, 14, 10),
@@ -2717,6 +2767,10 @@ export function createPortalsDestructionSystem({
     for (let i = 0; i < effects.length; i++) {
       if (effects[i].kind === "shockwaveShell") shockwaveShellCount++;
     }
+    let targetBlockTotal = 0;
+    for (let i = 0; i < targets.length; i++) {
+      targetBlockTotal += targets[i].voxelBlockCount || 0;
+    }
     return {
       blastQueueDepth: blastQueue.length,
       blastQueueCap: BLAST_QUEUE_CAP,
@@ -2730,6 +2784,9 @@ export function createPortalsDestructionSystem({
       timeFrozen,
       lastSpellGesture,
       spellCastCount,
+      voxelizedTargets: true,
+      targetsCount: targets.length,
+      targetBlockTotal,
     };
   }
 

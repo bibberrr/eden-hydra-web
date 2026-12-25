@@ -1741,6 +1741,578 @@ export function findFloatingVoxelIslands(grid, sx, sy, sz, maxDetached = 384) {
   return islands;
 }
 
+// ---------- Phase 3: Binary Greedy Meshing + LOD + 1/8-Block Sub-Voxels + Mass-Conserving Collapse ----------
+// Clean-room implementation inspired by MotorVoxel (Apache-2.0) and block-survival (MIT).
+
+const _GM_FACES = [
+  // [axisD, axisU, axisV, side, nx, ny, nz, flipU, flipV]
+  // Outward CCW basis verified: uAxis × vAxis === normal
+  [0, 2, 1,  1,  1,  0,  0, true,  false], // +X: u=-Z, v=+Y
+  [0, 2, 1, -1, -1,  0,  0, false, false], // -X: u=+Z, v=+Y
+  [1, 0, 2,  1,  0,  1,  0, false, true ], // +Y: u=+X, v=-Z
+  [1, 0, 2, -1,  0, -1,  0, false, false], // -Y: u=+X, v=+Z
+  [2, 0, 1,  1,  0,  0,  1, false, false], // +Z: u=+X, v=+Y
+  [2, 0, 1, -1,  0,  0, -1, true,  false], // -Z: u=-X, v=+Y
+];
+
+function _isTranslucentMat(m) {
+  return m === 4 || m === 6 || m === 7 || m === 10;
+}
+
+/**
+ * Bitmask face-culled 2D greedy rectangle mesher across all 6 faces with
+ * baked 4-neighbor Voxel AO (with anisotropy diagonal flip) and optional
+ * BFS emissive `lightGrid` illumination.
+ */
+export function greedyMeshBinary(grid, sx, sy, sz, opts = {}) {
+  const dx = sx | 0;
+  const dy = sy | 0;
+  const dz = sz | 0;
+  if (!grid || dx <= 0 || dy <= 0 || dz <= 0 || grid.length < dx * dy * dz) {
+    return {
+      positions: new Float32Array(0),
+      normals: new Float32Array(0),
+      colors: new Float32Array(0),
+      uvs: new Float32Array(0),
+      indices: new Uint32Array(0),
+      quadCount: 0,
+      naiveQuadCount: 0,
+      reductionRatio: 0,
+    };
+  }
+
+  const vs = Number.isFinite(opts.voxelSize) && opts.voxelSize > 0 ? opts.voxelSize : 1.0;
+  const ox = Number.isFinite(opts.originX) ? opts.originX : 0;
+  const oy = Number.isFinite(opts.originY) ? opts.originY : 0;
+  const oz = Number.isFinite(opts.originZ) ? opts.originZ : 0;
+  const wantTrans = !!opts.wantTranslucent;
+  const biomeSoilRgb = Array.isArray(opts.biomeSoilRgb) ? opts.biomeSoilRgb : null;
+  const lightGrid = opts.lightGrid && opts.lightGrid.length >= dx * dy * dz ? opts.lightGrid : null;
+
+  const dims = [dx, dy, dz];
+  const strideZ = dx;
+  const strideY = dx * dz;
+  const at = (x, y, z) =>
+    x >= 0 && y >= 0 && z >= 0 && x < dx && y < dy && z < dz
+      ? grid[y * strideY + z * strideZ + x]
+      : 0;
+  const lightAt = (x, y, z) => {
+    if (!lightGrid) return 0;
+    if (x < 0 || y < 0 || z < 0 || x >= dx || y >= dy || z >= dz) return 0;
+    return lightGrid[y * strideY + z * strideZ + x] & 0x0f;
+  };
+  const aoLevelOf = (s1, s2, c) => (s1 && s2 ? 0 : 3 - (s1 ? 1 : 0) - (s2 ? 1 : 0) - (c ? 1 : 0));
+  const aoScalarOf = (lvl) => (lvl === 0 ? 0.36 : lvl === 1 ? 0.58 : lvl === 2 ? 0.8 : 1.0);
+
+  const pos = [];
+  const norm = [];
+  const col = [];
+  const uvs = [];
+  const idx = [];
+  let naiveQuadCount = 0;
+  let quadCount = 0;
+  let vc = 0;
+
+  const coord = [0, 0, 0];
+  const uVec = [0, 0, 0];
+  const vVec = [0, 0, 0];
+
+  // Reusable per-slice 2D masks (max area across all 3 axes)
+  const maxSliceArea = Math.max(dx * dy, dy * dz, dx * dz);
+  const maskMat = new Uint8Array(maxSliceArea);
+  const maskAo = new Uint8Array(maxSliceArea);
+  const maskLight = new Uint16Array(maxSliceArea);
+
+  // Reusable bitmask column buffers (1 bit per voxel along active axis)
+  const maxAxisLen = Math.max(dx, dy, dz);
+  const maxWords = (maxAxisLen + 31) >>> 5;
+  const occSolidWords = new Uint32Array(maxWords);
+  const occAnyWords = new Uint32Array(maxWords);
+
+  for (let fi = 0; fi < 6; fi++) {
+    const face = _GM_FACES[fi];
+    const dAxis = face[0];
+    const uAxis = face[1];
+    const vAxis = face[2];
+    const side = face[3];
+    const nx = face[4];
+    const ny = face[5];
+    const nz = face[6];
+    const flipU = face[7];
+    const flipV = face[8];
+
+    const dLen = dims[dAxis];
+    const uLen = dims[uAxis];
+    const vLen = dims[vAxis];
+    const wordCount = (dLen + 31) >>> 5;
+
+    uVec[0] = 0; uVec[1] = 0; uVec[2] = 0;
+    vVec[0] = 0; vVec[1] = 0; vVec[2] = 0;
+    uVec[uAxis] = flipU ? -1 : 1;
+    vVec[vAxis] = flipV ? -1 : 1;
+
+    // Precompute bitmask face visibility per slice using column bit operations
+    const sliceVisible = new Uint8Array(dLen * uLen * vLen);
+    for (let v = 0; v < vLen; v++) {
+      const rv = flipV ? vLen - 1 - v : v;
+      for (let u = 0; u < uLen; u++) {
+        const ru = flipU ? uLen - 1 - u : u;
+        coord[uAxis] = ru;
+        coord[vAxis] = rv;
+        for (let w = 0; w < wordCount; w++) {
+          occSolidWords[w] = 0;
+          occAnyWords[w] = 0;
+        }
+        for (let d = 0; d < dLen; d++) {
+          coord[dAxis] = d;
+          const m = grid[coord[1] * strideY + coord[2] * strideZ + coord[0]];
+          if (m !== 0) {
+            const wi = d >>> 5;
+            const bi = 1 << (d & 31);
+            occAnyWords[wi] |= bi;
+            if (!_isTranslucentMat(m)) occSolidWords[wi] |= bi;
+          }
+        }
+        const uvOff = v * uLen + u;
+        for (let w = 0; w < wordCount; w++) {
+          const anyW = occAnyWords[w];
+          if (anyW === 0) continue;
+          const solidW = occSolidWords[w];
+          const srcW = wantTrans ? (anyW & ~solidW) : solidW;
+          if (srcW === 0) continue;
+
+          // Neighbor occupancy bitmask shifted along normal direction
+          let nbrW;
+          if (side > 0) {
+            const nextAny = w + 1 < wordCount ? occAnyWords[w + 1] : 0;
+            const nextSolid = w + 1 < wordCount ? occSolidWords[w + 1] : 0;
+            const nextRef = wantTrans ? nextAny : nextSolid;
+            const curRef = wantTrans ? anyW : solidW;
+            nbrW = (curRef >>> 1) | ((nextRef & 1) << 31);
+          } else {
+            const prevAny = w > 0 ? occAnyWords[w - 1] : 0;
+            const prevSolid = w > 0 ? occSolidWords[w - 1] : 0;
+            const prevRef = wantTrans ? prevAny : prevSolid;
+            const curRef = wantTrans ? anyW : solidW;
+            nbrW = (curRef << 1) | (prevRef >>> 31);
+          }
+
+          let visBits = wantTrans ? srcW : (srcW & ~nbrW);
+          while (visBits !== 0) {
+            const bit = visBits & -visBits;
+            const dLocal = 31 - Math.clz32(bit);
+            const d = (w << 5) + dLocal;
+            visBits ^= bit;
+            if (d >= dLen) break;
+            if (wantTrans) {
+              coord[dAxis] = d;
+              const m = grid[coord[1] * strideY + coord[2] * strideZ + coord[0]];
+              const nd = d + side;
+              coord[dAxis] = nd;
+              const nm = nd >= 0 && nd < dLen ? grid[coord[1] * strideY + coord[2] * strideZ + coord[0]] : 0;
+              if (nm !== 0 && (nm === m || !_isTranslucentMat(nm))) continue;
+            }
+            sliceVisible[d * (uLen * vLen) + uvOff] = 1;
+          }
+        }
+      }
+    }
+
+    // Build 2D mask per slice and run greedy rectangle merging
+    const sliceStride = uLen * vLen;
+    for (let d = 0; d < dLen; d++) {
+      const sOff = d * sliceStride;
+      let anyInSlice = false;
+      for (let i = 0; i < sliceStride; i++) {
+        maskMat[i] = 0;
+      }
+
+      for (let v = 0; v < vLen; v++) {
+        const rv = flipV ? vLen - 1 - v : v;
+        for (let u = 0; u < uLen; u++) {
+          const cellIdx = v * uLen + u;
+          if (!sliceVisible[sOff + cellIdx]) continue;
+
+          const ru = flipU ? uLen - 1 - u : u;
+          coord[dAxis] = d;
+          coord[uAxis] = ru;
+          coord[vAxis] = rv;
+          const x = coord[0];
+          const y = coord[1];
+          const z = coord[2];
+          const m = grid[y * strideY + z * strideZ + x];
+          if (!m) continue;
+
+          const bx = x + nx;
+          const by = y + ny;
+          const bz = z + nz;
+
+          let aoPack = 0xff; // [3, 3, 3, 3]
+          if (!wantTrans) {
+            const occ = (du, dv) =>
+              isAoOccluder(at(
+                bx + uVec[0] * du + vVec[0] * dv,
+                by + uVec[1] * du + vVec[1] * dv,
+                bz + uVec[2] * du + vVec[2] * dv,
+              ));
+            const ao0 = aoLevelOf(occ(-1, 0), occ(0, -1), occ(-1, -1));
+            const ao1 = aoLevelOf(occ(1, 0), occ(0, -1), occ(1, -1));
+            const ao2 = aoLevelOf(occ(1, 0), occ(0, 1), occ(1, 1));
+            const ao3 = aoLevelOf(occ(-1, 0), occ(0, 1), occ(-1, 1));
+            aoPack = ao0 | (ao1 << 2) | (ao2 << 4) | (ao3 << 6);
+          }
+
+          let lPack = 0;
+          if (lightGrid) {
+            const lv = (du, dv) => {
+              let sum = 0;
+              let cnt = 0;
+              let peak = 0;
+              for (let ov = 0; ov <= 1; ov++) {
+                const sv = dv === -1 ? -1 + ov : ov;
+                for (let ou = 0; ou <= 1; ou++) {
+                  const su = du === -1 ? -1 + ou : ou;
+                  const l = lightAt(
+                    bx + uVec[0] * su + vVec[0] * sv,
+                    by + uVec[1] * su + vVec[1] * sv,
+                    bz + uVec[2] * su + vVec[2] * sv,
+                  );
+                  if (l > 0) {
+                    sum += l;
+                    if (l > peak) peak = l;
+                    cnt++;
+                  }
+                }
+              }
+              return cnt === 0 ? 0 : Math.min(15, Math.round((sum / cnt) * 0.45 + peak * 0.55));
+            };
+            lPack = lv(-1, -1) | (lv(1, -1) << 4) | (lv(1, 1) << 8) | (lv(-1, 1) << 12);
+          }
+
+          maskMat[cellIdx] = m;
+          maskAo[cellIdx] = aoPack;
+          maskLight[cellIdx] = lPack;
+          naiveQuadCount++;
+          anyInSlice = true;
+        }
+      }
+
+      if (!anyInSlice) continue;
+
+      for (let v = 0; v < vLen; v++) {
+        for (let u = 0; u < uLen; ) {
+          const startIdx = v * uLen + u;
+          const m = maskMat[startIdx];
+          if (m === 0) {
+            u++;
+            continue;
+          }
+          const aoP = maskAo[startIdx];
+          const lP = maskLight[startIdx];
+
+          let w = 1;
+          while (
+            u + w < uLen &&
+            maskMat[startIdx + w] === m &&
+            maskAo[startIdx + w] === aoP &&
+            maskLight[startIdx + w] === lP
+          ) {
+            w++;
+          }
+
+          let h = 1;
+          let done = false;
+          while (v + h < vLen) {
+            const rowOff = (v + h) * uLen + u;
+            for (let k = 0; k < w; k++) {
+              const ci = rowOff + k;
+              if (maskMat[ci] !== m || maskAo[ci] !== aoP || maskLight[ci] !== lP) {
+                done = true;
+                break;
+              }
+            }
+            if (done) break;
+            h++;
+          }
+
+          // Clear merged rectangle
+          for (let rv = 0; rv < h; rv++) {
+            const rowOff = (v + rv) * uLen + u;
+            for (let ru = 0; ru < w; ru++) {
+              maskMat[rowOff + ru] = 0;
+            }
+          }
+
+          // Corner 0 world grid coordinate matching verified outward CCW face basis
+          const base = [0, 0, 0];
+          base[dAxis] = d + (side > 0 ? 1 : 0);
+          base[uAxis] = flipU ? uLen - u : u;
+          base[vAxis] = flipV ? vLen - v : v;
+
+          const p0x = ox + base[0] * vs;
+          const p0y = oy + base[1] * vs;
+          const p0z = oz + base[2] * vs;
+
+          const ux = uVec[0] * w * vs;
+          const uy = uVec[1] * w * vs;
+          const uz = uVec[2] * w * vs;
+
+          const vx = vVec[0] * h * vs;
+          const vy = vVec[1] * h * vs;
+          const vz = vVec[2] * h * vs;
+
+          pos.push(
+            p0x, p0y, p0z,
+            p0x + ux, p0y + uy, p0z + uz,
+            p0x + ux + vx, p0y + uy + vy, p0z + uz + vz,
+            p0x + vx, p0y + vy, p0z + vz,
+          );
+          for (let k = 0; k < 4; k++) norm.push(nx, ny, nz);
+          uvs.push(0, 0, w, 0, w, h, 0, h);
+
+          const ao0 = aoScalarOf(aoP & 3);
+          const ao1 = aoScalarOf((aoP >> 2) & 3);
+          const ao2 = aoScalarOf((aoP >> 4) & 3);
+          const ao3 = aoScalarOf((aoP >> 6) & 3);
+          const aoArr = [ao0, ao1, ao2, ao3];
+
+          const def = VOXEL_MATS[m] || VOXEL_MATS[1];
+          const rgb = m === 2 && biomeSoilRgb ? biomeSoilRgb : def.rgb;
+          for (let k = 0; k < 4; k++) {
+            const ao = aoArr[k];
+            const shade = def.emit > 0.5 ? 0.55 + 0.45 * ao : ao;
+            let r = rgb[0] * shade;
+            let g = rgb[1] * shade;
+            let b = rgb[2] * shade;
+            if (lightGrid && def.emit <= 0.5) {
+              const lv = ((lP >> (k * 4)) & 0x0f) / 15.0;
+              if (lv > 0) {
+                r = Math.min(1.0, r + lv * 0.32);
+                g = Math.min(1.0, g + lv * 0.21);
+                b = Math.min(1.0, b + lv * 0.12);
+              }
+            }
+            col.push(r, g, b);
+          }
+
+          // Anisotropy-free AO diagonal flip
+          if (ao0 + ao2 < ao1 + ao3) {
+            idx.push(vc + 1, vc + 2, vc + 3, vc + 1, vc + 3, vc);
+          } else {
+            idx.push(vc, vc + 1, vc + 2, vc, vc + 2, vc + 3);
+          }
+          vc += 4;
+          quadCount++;
+          u += w;
+        }
+      }
+    }
+  }
+
+  return {
+    positions: new Float32Array(pos),
+    normals: new Float32Array(norm),
+    colors: new Float32Array(col),
+    uvs: new Float32Array(uvs),
+    indices: new Uint32Array(idx),
+    quadCount,
+    naiveQuadCount,
+    reductionRatio: naiveQuadCount > 0 ? (naiveQuadCount - quadCount) / naiveQuadCount : 0,
+  };
+}
+
+/**
+ * Downsamples a voxel grid by integer `factor` (e.g. 2 or 4 for LOD rings)
+ * choosing the majority non-air material inside each cell block.
+ */
+export function downsampleVoxelGrid(grid, sx, sy, sz, factor = 2) {
+  const dx = sx | 0;
+  const dy = sy | 0;
+  const dz = sz | 0;
+  const f = Math.max(1, factor | 0);
+  const ox = Math.max(1, Math.ceil(dx / f));
+  const oy = Math.max(1, Math.ceil(dy / f));
+  const oz = Math.max(1, Math.ceil(dz / f));
+  const out = new Uint8Array(ox * oy * oz);
+  if (!grid || dx <= 0 || dy <= 0 || dz <= 0 || grid.length < dx * dy * dz) {
+    return { data: out, sx: ox, sy: oy, sz: oz, factor: f, nonAirCount: 0 };
+  }
+
+  const strideZ = dx;
+  const strideY = dx * dz;
+  const outStrideZ = ox;
+  const outStrideY = ox * oz;
+  const counts = new Uint16Array(256);
+  const touched = [];
+  let nonAirCount = 0;
+
+  for (let by = 0; by < oy; by++) {
+    const y0 = by * f;
+    const y1 = Math.min(dy, y0 + f);
+    for (let bz = 0; bz < oz; bz++) {
+      const z0 = bz * f;
+      const z1 = Math.min(dz, z0 + f);
+      for (let bx = 0; bx < ox; bx++) {
+        const x0 = bx * f;
+        const x1 = Math.min(dx, x0 + f);
+        touched.length = 0;
+
+        for (let y = y0; y < y1; y++) {
+          const yOff = y * strideY;
+          for (let z = z0; z < z1; z++) {
+            const zOff = yOff + z * strideZ;
+            for (let x = x0; x < x1; x++) {
+              const m = grid[zOff + x];
+              if (m === 0) continue;
+              if (counts[m] === 0) touched.push(m);
+              counts[m]++;
+            }
+          }
+        }
+
+        let bestMat = 0;
+        let bestCnt = 0;
+        for (let i = 0; i < touched.length; i++) {
+          const m = touched[i];
+          const c = counts[m];
+          if (c > bestCnt || (c === bestCnt && m < bestMat)) {
+            bestCnt = c;
+            bestMat = m;
+          }
+          counts[m] = 0;
+        }
+        out[by * outStrideY + bz * outStrideZ + bx] = bestMat;
+        if (bestMat !== 0) nonAirCount++;
+      }
+    }
+  }
+
+  return { data: out, sx: ox, sy: oy, sz: oz, factor: f, nonAirCount };
+}
+
+/**
+ * 1/8-block (2×2×2) sub-voxel carving mask stored as a single uint8 bitmask per voxel cell.
+ * Untouched cells have mask 0xFF (all 8 sub-voxels solid). `count()` returns total carved sub-voxels.
+ */
+export class SubVoxelGrid {
+  constructor(sx = 32, sy = 32, sz = 32) {
+    this.sx = Math.max(1, sx | 0);
+    this.sy = Math.max(1, sy | 0);
+    this.sz = Math.max(1, sz | 0);
+    this.strideZ = this.sx;
+    this.strideY = this.sx * this.sz;
+    this.masks = new Uint8Array(this.sx * this.sy * this.sz);
+    this.masks.fill(0xff);
+    this._carvedCount = 0;
+  }
+
+  _inBounds(x, y, z) {
+    return x >= 0 && y >= 0 && z >= 0 && x < this.sx && y < this.sy && z < this.sz;
+  }
+
+  _idx(x, y, z) {
+    return y * this.strideY + z * this.strideZ + x;
+  }
+
+  _bit(subX, subY, subZ) {
+    if (subY === undefined && subZ === undefined) {
+      return 1 << (subX & 7);
+    }
+    return 1 << (((subY & 1) << 2) | ((subZ & 1) << 1) | (subX & 1));
+  }
+
+  carve(x, y, z, subX = 0, subY = undefined, subZ = undefined) {
+    const ix = x | 0;
+    const iy = y | 0;
+    const iz = z | 0;
+    if (!this._inBounds(ix, iy, iz)) return 0;
+    const idx = this._idx(ix, iy, iz);
+    const bit = this._bit(subX | 0, subY, subZ);
+    const prev = this.masks[idx];
+    const next = prev & (~bit & 0xff);
+    if (next !== prev) {
+      this.masks[idx] = next;
+      this._carvedCount++;
+    }
+    return next;
+  }
+
+  restore(x, y, z, subX = 0, subY = undefined, subZ = undefined) {
+    const ix = x | 0;
+    const iy = y | 0;
+    const iz = z | 0;
+    if (!this._inBounds(ix, iy, iz)) return 0;
+    const idx = this._idx(ix, iy, iz);
+    const bit = this._bit(subX | 0, subY, subZ);
+    const prev = this.masks[idx];
+    const next = (prev | bit) & 0xff;
+    if (next !== prev) {
+      this.masks[idx] = next;
+      this._carvedCount = Math.max(0, this._carvedCount - 1);
+    }
+    return next;
+  }
+
+  getMask(x, y, z) {
+    const ix = x | 0;
+    const iy = y | 0;
+    const iz = z | 0;
+    if (!this._inBounds(ix, iy, iz)) return 0;
+    return this.masks[this._idx(ix, iy, iz)];
+  }
+
+  count() {
+    return this._carvedCount;
+  }
+
+  clear() {
+    this.masks.fill(0xff);
+    this._carvedCount = 0;
+  }
+}
+
+/**
+ * Settles unsupported non-air voxels downward along Y in each column with
+ * exact mass conservation (`beforeCount === afterCount`) and material preservation.
+ */
+export function massConservingCollapse(grid, sx, sy, sz) {
+  const dx = sx | 0;
+  const dy = sy | 0;
+  const dz = sz | 0;
+  if (!grid || dx <= 0 || dy <= 0 || dz <= 0 || grid.length < dx * dy * dz) {
+    return { moved: 0, beforeCount: 0, afterCount: 0 };
+  }
+
+  const strideZ = dx;
+  const strideY = dx * dz;
+  let beforeCount = 0;
+  let afterCount = 0;
+  let moved = 0;
+
+  for (let z = 0; z < dz; z++) {
+    const zOff = z * strideZ;
+    for (let x = 0; x < dx; x++) {
+      let writeY = 0;
+      for (let y = 0; y < dy; y++) {
+        const idx = y * strideY + zOff + x;
+        const m = grid[idx];
+        if (m !== 0) {
+          beforeCount++;
+          if (y !== writeY) {
+            grid[writeY * strideY + zOff + x] = m;
+            grid[idx] = 0;
+            moved++;
+          }
+          writeY++;
+          afterCount++;
+        }
+      }
+    }
+  }
+
+  return { moved, beforeCount, afterCount };
+}
+
 export function markovGenerateJsFallback(sx, sy, sz, seed = 1337, style = 0, steps = 320) {
   const out = new Uint8Array(sx * sy * sz);
   const idxOf = (x, y, z) => (y * sz + z) * sx + x;

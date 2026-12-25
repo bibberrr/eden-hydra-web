@@ -2,6 +2,11 @@
 // Exclusively owns planet genesis controls, raycasted sphere powers, scenarios & world slots.
 import * as THREE from 'three/webgpu';
 import { Fs } from '../wasm-eden.js';
+import {
+  EmergentCivilizationEngine,
+  ObserverCameraDirector,
+  runDeterminismSweep,
+} from './emergent-civilization.js';
 
 const STORAGE_KEY = 'eden_genesis_world_slots_v1';
 const SLOT_COUNT = 6;
@@ -297,6 +302,11 @@ export class EdenGenesisController {
     this._lastEraName = null;
     this._lastChronicleYear = null;
     this._oralDecayTick = 0;
+    this._emergentCiv = new EmergentCivilizationEngine();
+    this._observerCam = new ObserverCameraDirector();
+    this._observerTimer = null;
+    this._observerLastMs = 0;
+    this._lastSweep = null;
     this._pointerDown = null;
     this._raycaster = new THREE.Raycaster();
     this._ndc = new THREE.Vector2();
@@ -378,6 +388,46 @@ export class EdenGenesisController {
     }, 550);
   }
 
+  _shouldRunObserverTimer() {
+    if (this._disposed || !this._observerCam?.isEnabled?.() || this._inFpsDive) return false;
+    if (typeof document !== 'undefined' && document.hidden) return false;
+    return true;
+  }
+
+  _stopObserverTimer() {
+    if (this._observerTimer !== null) {
+      if (typeof window !== 'undefined' && typeof window.clearInterval === 'function') {
+        window.clearInterval(this._observerTimer);
+      }
+      this._observerTimer = null;
+    }
+  }
+
+  _syncObserverTimer() {
+    if (!this._shouldRunObserverTimer()) {
+      this._stopObserverTimer();
+      return;
+    }
+    if (this._observerTimer !== null || typeof window === 'undefined' || typeof window.setInterval !== 'function') return;
+    this._observerLastMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    this._observerTimer = window.setInterval(() => {
+      if (!this._shouldRunObserverTimer()) {
+        this._stopObserverTimer();
+        return;
+      }
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      const dt = Math.min(0.2, Math.max(0.016, (now - this._observerLastMs) / 1000));
+      this._observerLastMs = now;
+      const tribes = this._wasm?.getAllTribes?.(false) ?? [];
+      this._observerCam.update(dt, {
+        planet: this._planet,
+        renderer: this._renderer,
+        tribes,
+        rigManager: typeof window !== 'undefined' ? window.__edenPhase3?.rigManager : null,
+      });
+    }, 80);
+  }
+
   // ---------- Public Lifecycle ----------
 
   mount() {
@@ -394,6 +444,7 @@ export class EdenGenesisController {
     this._renderScenarios();
     this._renderSlots();
     this._renderTribes();
+    this._syncDirectorUi();
     this._syncVisibility();
     this._syncTelemetryTimer();
 
@@ -407,6 +458,9 @@ export class EdenGenesisController {
     this._pointerDown = null;
 
     this._stopTelemetryTimer();
+    this._stopObserverTimer();
+    this._observerCam?.dispose?.();
+    this._emergentCiv?.clearCache?.();
 
     if (typeof window !== 'undefined') {
       for (const tid of this._pulseTimers) window.clearTimeout(tid);
@@ -479,6 +533,7 @@ export class EdenGenesisController {
       this._renderChronicle();
       this._renderTribes();
       this._renderSlots();
+      this._syncDirectorUi();
     }
     this._syncVisibility();
     this._syncTelemetryTimer();
@@ -509,6 +564,7 @@ export class EdenGenesisController {
       this._renderDiagnostics();
       this._renderChronicle();
       this._renderTribes();
+      this._syncDirectorUi();
     } else if (tabId === 'werelden') {
       this._renderScenarios();
       this._renderSlots();
@@ -545,8 +601,100 @@ export class EdenGenesisController {
     }
     this._syncVisibility();
     this._syncTelemetryTimer();
+    this._syncObserverTimer();
     this._syncHud();
     return this._inFpsDive;
+  }
+
+  // ---------- Phase 3: Emergent Civilization, Observer Cam & Determinism Sweep ----------
+
+  getEmergentCiv() {
+    return this._emergentCiv;
+  }
+
+  getObserverCamera() {
+    return this._observerCam;
+  }
+
+  runSweep(eras = 45) {
+    const st = this.getState();
+    const seed = Number.isFinite(Number(st.seed)) ? Math.floor(Number(st.seed)) : 42071;
+    const totalEras = Math.max(1, Math.min(500, Math.floor(Number(eras) || 45)));
+    const result = runDeterminismSweep(seed, totalEras);
+    this._lastSweep = result;
+    this._renderSweepResult();
+    this.logChronicle(
+      '🧬',
+      `${result.eras}-Era Sweep #${result.hash} · Piek ${result.peakPopulation} · ${result.survivingTribes} stammen`,
+      'civ',
+    );
+    this._toast(`🧬 Sweep #${result.hash} (piek ${result.peakPopulation}, ${result.survivingTribes} stammen)`, 'ok', 2200);
+    this._syncHud();
+    return result;
+  }
+
+  toggleObserverCamera() {
+    const on = this._observerCam.toggle();
+    this._syncObserverTimer();
+    this._syncDirectorUi();
+    this.logChronicle(
+      '🎥',
+      on ? 'Observer Cam geactiveerd (auto-director)' : 'Observer Cam gepauzeerd',
+      'info',
+    );
+    this._toast(on ? '🎥 Observer Cam actief — sleept automatisch naar hotspots' : '🎥 Observer Cam uitgeschakeld', 'info', 1900);
+    this._syncHud();
+    return on;
+  }
+
+  toggleRivalGod() {
+    const rg = typeof window !== 'undefined' ? window.__edenPhase3?.rivalGod : null;
+    if (!rg || typeof rg.toggle !== 'function') {
+      this._syncDirectorUi();
+      this._toast('🤖 Rival God AI is nog niet gekoppeld', 'warn', 2000);
+      return false;
+    }
+    const next = !!rg.toggle();
+    this._syncDirectorUi();
+    this.logChronicle(
+      '🤖',
+      next ? 'Rival God AI geactiveerd' : 'Rival God AI uitgeschakeld',
+      'civ',
+    );
+    this._toast(next ? '🤖 Rival God AI actief — autonome tegenspeler!' : '🤖 Rival God AI gepauzeerd', next ? 'warn' : 'info', 2000);
+    this._syncHud();
+    return next;
+  }
+
+  _syncDirectorUi() {
+    const obsBtn = this._refs?.observerCamBtn;
+    if (obsBtn) {
+      const obsOn = !!this._observerCam?.isEnabled?.();
+      obsBtn.classList.toggle('is-active', obsOn);
+      obsBtn.setAttribute('aria-pressed', obsOn ? 'true' : 'false');
+    }
+    const rivalBtn = this._refs?.rivalGodBtn;
+    if (rivalBtn) {
+      const rg = typeof window !== 'undefined' ? window.__edenPhase3?.rivalGod : null;
+      const rgOn = !!(typeof rg?.isEnabled === 'function' ? rg.isEnabled() : rg?.enabled);
+      rivalBtn.classList.toggle('is-active', rgOn);
+      rivalBtn.setAttribute('aria-pressed', rgOn ? 'true' : 'false');
+    }
+    this._renderSweepResult();
+  }
+
+  _renderSweepResult() {
+    const host = this._refs?.sweepResult;
+    if (!host) return;
+    const sw = this._lastSweep;
+    if (!sw) {
+      host.innerHTML = '<span class="gsr-muted">Druk op <strong>45-Era Sweep</strong> voor een bit-deterministische hash.</span>';
+      return;
+    }
+    host.innerHTML = `
+      <span class="gsr-hash" title="FNV-1a Determinisme Hash (seed ${escapeHtml(sw.seed)}, ${escapeHtml(sw.eras)} eras)">#${escapeHtml(sw.hash)}</span>
+      <span class="gsr-meta">Piek <strong>${escapeHtml(sw.peakPopulation)}</strong> · <strong>${escapeHtml(sw.survivingTribes)}</strong> stammen · ${escapeHtml(sw.languagesFormed)} talen · ${escapeHtml(sw.warsFought)} oorlogen</span>
+    `;
   }
 
   applyScenario(id) {
@@ -1727,6 +1875,21 @@ export class EdenGenesisController {
               <button type="button" class="genesis-btn genesis-heal-btn" id="gen-btn-healing-pulse" title="Versnel herstel van kraters en vorm kratermeren">💧 Kraters → Meren</button>
             </div>
 
+            <div class="genesis-section genesis-director-section" id="gen-director-strip">
+              <div class="genesis-section-title">
+                <span>Phase 3 Director &amp; Simulatie</span>
+                <span class="genesis-director-badge">MOONSHOT</span>
+              </div>
+              <div class="genesis-director-grid">
+                <button type="button" class="genesis-btn genesis-director-btn" id="gen-btn-observer-cam" aria-pressed="false" title="Automatische camera die live hotspots volgt">🎥 Observer Cam</button>
+                <button type="button" class="genesis-btn genesis-director-btn" id="gen-btn-run-sweep" title="Voer bit-deterministische 45-era simulatie sweep uit">🧬 45-Era Sweep</button>
+                <button type="button" class="genesis-btn genesis-director-btn" id="gen-btn-rival-god" aria-pressed="false" title="Schakel autonome Rival God AI in of uit">🤖 Rival God AI</button>
+              </div>
+              <div class="genesis-sweep-result" id="gen-sweep-result">
+                <span class="gsr-muted">Druk op <strong>45-Era Sweep</strong> voor een bit-deterministische hash.</span>
+              </div>
+            </div>
+
             <div class="genesis-section genesis-whisper-section">
               <div class="genesis-section-title">
                 <span>God Whisper</span>
@@ -1847,6 +2010,10 @@ export class EdenGenesisController {
       diagFactors: root.querySelector('#gen-diag-factors'),
       diagStalls: root.querySelector('#gen-diag-stalls'),
       healingPulseBtn: root.querySelector('#gen-btn-healing-pulse'),
+      observerCamBtn: root.querySelector('#gen-btn-observer-cam'),
+      runSweepBtn: root.querySelector('#gen-btn-run-sweep'),
+      rivalGodBtn: root.querySelector('#gen-btn-rival-god'),
+      sweepResult: root.querySelector('#gen-sweep-result'),
       dynastySummary: root.querySelector('#gen-dynasty-summary'),
       whisperInput: root.querySelector('#gen-whisper-input'),
       whisperSend: root.querySelector('#gen-whisper-send'),
@@ -2038,6 +2205,17 @@ export class EdenGenesisController {
       this.triggerHealingPulse(0.55);
     }, { signal });
 
+    // Phase 3 Director & Simulatie buttons
+    this._refs.observerCamBtn?.addEventListener('click', () => {
+      this.toggleObserverCamera();
+    }, { signal });
+    this._refs.runSweepBtn?.addEventListener('click', () => {
+      this.runSweep(45);
+    }, { signal });
+    this._refs.rivalGodBtn?.addEventListener('click', () => {
+      this.toggleRivalGod();
+    }, { signal });
+
     // God Whisper preset buttons & custom input
     root.querySelectorAll('[data-gen-whisper]').forEach((btn) => {
       btn.addEventListener('click', () => this.sendGodWhisper(btn.dataset.genWhisper), { signal });
@@ -2103,15 +2281,17 @@ export class EdenGenesisController {
       }
     }, { signal });
 
-    // Gate telemetry timer when tab is hidden & clear stale pointer drags on blur/hide
+    // Gate telemetry & observer timers when tab is hidden & clear stale pointer drags on blur/hide
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) this._pointerDown = null;
       this._syncTelemetryTimer();
+      this._syncObserverTimer();
       if (!document.hidden && this._open && !this._inFpsDive) {
         if (this._tab === 'beschaving') {
           this._renderTelemetry();
           this._renderDiagnostics();
           this._renderTribes();
+          this._syncDirectorUi();
         } else if (this._tab === 'architect') {
           this._syncLiveReadouts();
           this._renderDiagnostics();
@@ -2356,10 +2536,14 @@ export class EdenGenesisController {
       return;
     }
 
+    const seed = Number(this._planet?.state?.seed ?? this._planet?.currentSeed ?? 42071);
     host.innerHTML = tribes.map((t) => {
       const hex = rgbToHex(t.color);
       const dyn = this._ensureDynasty(t.id);
       const ethosKey = DYNASTY_ETHOS_KEYS[dyn.ethos] || 'peaceful';
+      const prof = this._emergentCiv.getTribeProfile(t.id, seed);
+      const arch = prof.archetype;
+      const lang = prof.language;
       return `
         <div class="genesis-tribe-card">
           <div class="genesis-tribe-head">
@@ -2368,6 +2552,20 @@ export class EdenGenesisController {
               <span>Stam #${t.id + 1}</span>
             </span>
             <span class="genesis-tribe-members">${t.memberCount ?? 0} leden</span>
+          </div>
+          <div class="genesis-archetype-row">
+            <span class="genesis-archetype-badge is-${escapeHtml(arch.id)}" style="--arch-voxel:${escapeHtml(arch.voxelColor)};--arch-accent:${escapeHtml(arch.accentHex)};" title="${escapeHtml(arch.title)}: ${escapeHtml(arch.motto)}">
+              <span class="gab-dot" aria-hidden="true"></span>
+              <span>${escapeHtml(arch.name)}</span>
+            </span>
+            <span class="genesis-archetype-title">${escapeHtml(arch.title)}</span>
+          </div>
+          <div class="genesis-lang-row">
+            <div class="genesis-lang-head">
+              <span class="genesis-lang-name">🗣 ${escapeHtml(lang.name)}</span>
+              <span class="genesis-lang-capital" title="Hoofdstad">🏛 ${escapeHtml(lang.capital)}</span>
+            </div>
+            <div class="genesis-lang-greeting">“${escapeHtml(lang.greeting)}”</div>
           </div>
           <div class="genesis-dynasty-row">
             <div class="genesis-dynasty-head">
@@ -2658,7 +2856,11 @@ export class EdenGenesisController {
   }
 
   _onPointerDown(e) {
-    if (this._disposed || this._inFpsDive || this._power === 'inspect') return;
+    if (this._disposed || this._inFpsDive) return;
+    if (this._observerCam?.isEnabled?.() && this._isPlanetCanvasTarget(e.target)) {
+      this._observerCam.yieldToUser(6);
+    }
+    if (this._power === 'inspect') return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     if (this._pointerDown && e.pointerId !== this._pointerDown.id) {
       // Multi-touch gesture (pinch/rotate) — never fire a God-Power

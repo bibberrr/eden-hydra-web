@@ -22,6 +22,10 @@ import {
   buildVoxelChunkGeometry,
   computeVoxelLightBfs,
   findFloatingVoxelIslands,
+  greedyMeshBinary,
+  downsampleVoxelGrid,
+  SubVoxelGrid,
+  massConservingCollapse,
   createVoxelSurfaceMaterial,
   getDummyBlackTexture,
   getSharedVoxelKernel,
@@ -282,6 +286,9 @@ export class VoxelPortalsManager {
     this._collapsedVoxelCount = 0;
     this._lastLightMax = 0;
     this._lastCollapseMs = 0;
+    this._lastCollapse = null;
+    this._lastReductionRatio = 0;
+    this._lodSamples = { x2: 0, x4: 0 };
     this._lightBfsScratch = new Int32Array(this.volSize * this.volSize * this.volSize);
     this._shatteredMeshes = [];
     this._hiddenMeshes = this._shatteredMeshes;
@@ -460,6 +467,9 @@ export class VoxelPortalsManager {
     this._collapsedVoxelCount = 0;
     this._lastLightMax = 0;
     this._lastCollapseMs = 0;
+    this._lastCollapse = null;
+    this._lastReductionRatio = 0;
+    this._lodSamples = { x2: 0, x4: 0 };
   }
 
   _disposeVolume(vol) {
@@ -514,6 +524,7 @@ export class VoxelPortalsManager {
       originZ,
       grid: new Uint8Array(N * N * N),
       lightGrid: new Uint8Array(N * N * N),
+      subVoxels: new SubVoxelGrid(N, N, N),
       lightDirty: true,
       lastLightMax: 0,
       caMode: 0,
@@ -2146,6 +2157,143 @@ export class VoxelPortalsManager {
       debrisCount: this.debrisList.length,
       volumeCount: this.volumes.length,
       voxelCount: this._totalVoxels,
+    };
+  }
+
+  // ---------- Phase 3: Binary Greedy Stats, LOD Downsampling, 1/8-Block Sub-Voxels & Mass-Conserving Collapse ----------
+  computeGreedyMeshStats(vol = null) {
+    const targetVol = vol || this.volumes[0] || null;
+    if (!targetVol) {
+      return { quadCount: 0, naiveQuadCount: 0, reductionRatio: 0, lodSamples: { x2: 0, x4: 0 } };
+    }
+    const N = this.volSize;
+    const lightGrid = this._ensureVolumeLight(targetVol);
+    const res = greedyMeshBinary(targetVol.grid, N, N, N, {
+      voxelSize: this.voxelSize,
+      originX: targetVol.originX,
+      originY: targetVol.originY,
+      originZ: targetVol.originZ,
+      lightGrid,
+    });
+    const lod2 = downsampleVoxelGrid(targetVol.grid, N, N, N, 2);
+    const lod4 = downsampleVoxelGrid(targetVol.grid, N, N, N, 4);
+    this._lastReductionRatio = res.reductionRatio;
+    this._lodSamples = { x2: lod2.nonAirCount, x4: lod4.nonAirCount };
+    return {
+      quadCount: res.quadCount,
+      naiveQuadCount: res.naiveQuadCount,
+      reductionRatio: res.reductionRatio,
+      lodSamples: { ...this._lodSamples },
+      mesh: res,
+    };
+  }
+
+  carveSubvoxel(opts = {}) {
+    const N = this.volSize;
+    let vol = this.volumes[0] || null;
+    if (opts.worldPos) {
+      vol = this._findOrCreateVolume(opts.worldPos);
+    } else if (!vol) {
+      const anchor = this.engine?.camera?.position
+        ? this._raycastCombined(24, true).point
+        : new THREE.Vector3(0, 0, 0);
+      vol = this._findOrCreateVolume(anchor);
+    }
+    if (!(vol.subVoxels instanceof SubVoxelGrid)) {
+      vol.subVoxels = new SubVoxelGrid(N, N, N);
+    }
+
+    let gx = opts.gx;
+    let gy = opts.gy;
+    let gz = opts.gz;
+    if (!Number.isFinite(gx) || !Number.isFinite(gy) || !Number.isFinite(gz)) {
+      if (opts.worldPos) {
+        const gPos = this._worldToGrid(vol, opts.worldPos);
+        gx = gPos.gx;
+        gy = gPos.gy;
+        gz = gPos.gz;
+      } else {
+        gx = N >> 1;
+        gy = N >> 1;
+        gz = N >> 1;
+      }
+    }
+    gx = Math.max(0, Math.min(N - 1, gx | 0));
+    gy = Math.max(0, Math.min(N - 1, gy | 0));
+    gz = Math.max(0, Math.min(N - 1, gz | 0));
+
+    const sx = opts.subX ?? 0;
+    const sy = opts.subY;
+    const sz = opts.subZ;
+    const mask = opts.restore
+      ? vol.subVoxels.restore(gx, gy, gz, sx, sy, sz)
+      : vol.subVoxels.carve(gx, gy, gz, sx, sy, sz);
+
+    // If all 8 sub-voxels in the cell are carved away, clear the parent full voxel
+    if (mask === 0) {
+      const idx = (gy * N + gz) * N + gx;
+      if (vol.grid[idx] !== 0) {
+        vol.grid[idx] = 0;
+        this._markDirtyAround(vol, gx, gy, gz);
+        this._flushDirtyVolumes(8);
+        this._recountVoxels();
+      }
+    }
+
+    let totalSub = 0;
+    for (const v of this.volumes) {
+      if (v.subVoxels) totalSub += v.subVoxels.count();
+    }
+    return {
+      ok: true,
+      gx,
+      gy,
+      gz,
+      mask,
+      restored: !!opts.restore,
+      subvoxelCount: totalSub,
+    };
+  }
+
+  collapseMass() {
+    const N = this.volSize;
+    let moved = 0;
+    let beforeCount = 0;
+    let afterCount = 0;
+    for (const vol of this.volumes) {
+      const r = massConservingCollapse(vol.grid, N, N, N);
+      moved += r.moved;
+      beforeCount += r.beforeCount;
+      afterCount += r.afterCount;
+      if (r.moved > 0) {
+        this._markAllSubChunksDirty(vol);
+      }
+    }
+    if (moved > 0) {
+      this._flushDirtyVolumes(16);
+      this._recountVoxels();
+    }
+    if (this.volumes.length > 0) {
+      this.computeGreedyMeshStats(this.volumes[0]);
+    }
+    this._lastCollapse = { moved, beforeCount, afterCount, volumes: this.volumes.length };
+    return { ...this._lastCollapse };
+  }
+
+  getPhase3DebugInfo() {
+    let subvoxelCount = 0;
+    for (const v of this.volumes) {
+      if (v.subVoxels) subvoxelCount += v.subVoxels.count();
+    }
+    if (this.volumes.length > 0 && this._lastReductionRatio === 0 && this._totalVoxels > 0) {
+      this.computeGreedyMeshStats(this.volumes[0]);
+    }
+    return {
+      greedyAvailable: typeof greedyMeshBinary === "function",
+      subvoxelCount,
+      lastCollapse: this._lastCollapse,
+      lastReductionRatio: this._lastReductionRatio,
+      lodSamples: { ...this._lodSamples },
     };
   }
 

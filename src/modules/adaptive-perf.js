@@ -70,6 +70,9 @@ export const PERF_PROFILES = Object.freeze({
     wasmMaxOrganisms: 180,
     cloudLayers: 1,
     targetFps: 30,
+    voxelStrength: 1.0,
+    brickGi: false,
+    lodRings: Object.freeze({ near: 18, mid: 38, far: 72 }),
   }),
   'low-spec': Object.freeze({
     id: 'low-spec',
@@ -91,6 +94,9 @@ export const PERF_PROFILES = Object.freeze({
     wasmMaxOrganisms: 260,
     cloudLayers: 1,
     targetFps: 35,
+    voxelStrength: 1.0,
+    brickGi: false,
+    lodRings: Object.freeze({ near: 26, mid: 56, far: 105 }),
   }),
   balanced: Object.freeze({
     id: 'balanced',
@@ -112,6 +118,9 @@ export const PERF_PROFILES = Object.freeze({
     wasmMaxOrganisms: 400,
     cloudLayers: 2,
     targetFps: 50,
+    voxelStrength: 1.0,
+    brickGi: true,
+    lodRings: Object.freeze({ near: 38, mid: 82, far: 150 }),
   }),
   high: Object.freeze({
     id: 'high',
@@ -133,6 +142,9 @@ export const PERF_PROFILES = Object.freeze({
     wasmMaxOrganisms: 500,
     cloudLayers: 2,
     targetFps: 55,
+    voxelStrength: 1.0,
+    brickGi: true,
+    lodRings: Object.freeze({ near: 52, mid: 112, far: 210 }),
   }),
   ultra: Object.freeze({
     id: 'ultra',
@@ -154,6 +166,9 @@ export const PERF_PROFILES = Object.freeze({
     wasmMaxOrganisms: 500,
     cloudLayers: 2,
     targetFps: 55,
+    voxelStrength: 1.0,
+    brickGi: true,
+    lodRings: Object.freeze({ near: 68, mid: 148, far: 280 }),
   }),
   'quest-3': Object.freeze({
     id: 'quest-3',
@@ -175,6 +190,9 @@ export const PERF_PROFILES = Object.freeze({
     wasmMaxOrganisms: 300,
     cloudLayers: 1,
     targetFps: 72,
+    voxelStrength: 1.0,
+    brickGi: false,
+    lodRings: Object.freeze({ near: 28, mid: 60, far: 118 }),
   }),
 });
 
@@ -515,7 +533,8 @@ export class AdaptivePerfManager {
 
   getActiveConfig() {
     const id = this.getActiveProfileId();
-    return { ...PERF_PROFILES[id] };
+    const base = PERF_PROFILES[id];
+    return { ...base, lodRings: { ...base.lodRings } };
   }
 
   isAutoDynamicRes() {
@@ -776,6 +795,9 @@ export class AdaptivePerfManager {
     pipeline.setFastPath?.(cfg.fastPath);
     pipeline.setCloudLayers?.(cfg.cloudLayers);
     pipeline.setVoxelDdaSteps?.(cfg.voxelDdaSteps);
+    pipeline.setVoxelStrength?.(cfg.voxelStrength);
+    pipeline.setBrickGi?.(cfg.brickGi);
+    pipeline.setLodRings?.(cfg.lodRings);
     pipeline.portals?.setQuality?.(cfg.portalsQuality);
 
     return cfg;

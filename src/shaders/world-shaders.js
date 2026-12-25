@@ -274,6 +274,7 @@ export function createSurfaceInstancedMaterial(baseOpts = {}, uniforms = {}) {
   const vEcoLocalY = varyingProperty('float', 'vEcoLocalY');
   const vEcoWorldNorm = varyingProperty('vec3', 'vEcoWorldNorm');
   const vEcoWorldPos = varyingProperty('vec3', 'vEcoWorldPos');
+  const vEcoFaceNorm = varyingProperty('vec3', 'vEcoFaceNorm');
 
   const matOpts = sanitizeMaterialOpts(baseOpts);
   if (matOpts.vertexColors === undefined) matOpts.vertexColors = true;
@@ -289,6 +290,7 @@ export function createSurfaceInstancedMaterial(baseOpts = {}, uniforms = {}) {
     vEcoCanopy.assign(aCanopy);
     vEcoPhase.assign(aPhase);
     vEcoLocalY.assign(positionLocal.y);
+    vEcoFaceNorm.assign(modelWorldMatrix.mul(vec4(normalLocal, 0.0)).xyz.normalize());
 
     if (hasSway) {
       const windAmp = float(0.55).add(uWind.mul(0.45));
@@ -410,12 +412,32 @@ export function createSurfaceInstancedMaterial(baseOpts = {}, uniforms = {}) {
     const outEmissive = vec3(0.0).toVar();
     const sDir = normalize(uSunDir).toVar();
     const wNorm = normalize(vEcoWorldNorm).toVar();
+    const fNorm = normalize(vEcoFaceNorm).toVar();
     const sunDot = dot(wNorm, sDir).toVar();
     const nightMask = max(float(1.0).sub(smoothstep(float(-0.22), float(0.16), sunDot)), uEclipse.mul(0.82)).toVar();
     const dayMask = smoothstep(float(-0.08), float(0.36), sunDot)
       .mul(float(1.0).sub(uEclipse.mul(0.82)))
       .toVar();
     const eView = normalize(cameraPosition.sub(vEcoWorldPos)).toVar();
+
+    // Crisp greedy-voxel face bevel highlight + subtle 1-bounce ground GI tint (scaled via uFastPath)
+    If(uFastPath.lessThan(0.5), () => {
+      const nv = abs(dot(fNorm, eView));
+      const bevelOmv = clamp(float(1.0).sub(nv), float(0.0), float(1.0));
+      const bevelRim = bevelOmv.mul(bevelOmv).mul(bevelOmv);
+      const faceSun = max(float(0.0), dot(fNorm, sDir));
+      const bevelHi = bevelRim
+        .mul(float(0.18).add(faceSun.mul(0.32)))
+        .mul(float(0.28).add(dayMask.mul(0.72)));
+      outEmissive.addAssign(diffuseColor.rgb.mul(vec3(1.12, 1.08, 0.96)).mul(bevelHi));
+
+      // Subtle 1-bounce ground GI on downward-facing voxel faces (warm sunlit bounce or cool biolum at night)
+      const downFace = clamp(dot(fNorm, wNorm.negate()).mul(0.65).add(0.35), float(0.0), float(1.0));
+      const nearGround = float(1.0).sub(smoothstep(float(0.05), float(0.95), vEcoLocalY));
+      const warmGi = vec3(0.42, 0.36, 0.22).mul(dayMask).mul(0.16);
+      const bioGi = vec3(0.06, 0.36, 0.34).mul(nightMask).mul(uBiolum).mul(0.18);
+      outEmissive.addAssign(diffuseColor.rgb.mul(warmGi.add(bioGi)).mul(downFace).mul(nearGround));
+    });
 
     // Subsurface sunlight translucency through leafy canopies (wrapped backlight + forward scatter)
     If(uFastPath.lessThan(0.5).and(vEcoCanopy.greaterThan(0.28)).and(dayMask.greaterThan(0.01)), () => {
@@ -1202,11 +1224,25 @@ export function createVoxelSurfaceMaterial(translucent = false, hydraTex = null)
     const spec = pow(max(float(0.0001), dot(N, H)), float(28.0));
     const fres = pow(max(float(0.0001), float(1.0).sub(max(float(0.0), dot(N, V)))), float(3.2));
 
-    // Micro-voxel bevel edge crispness along greedy tiled UV
+    // Micro-voxel bevel edge crispness, seam contrast & 2D corner AO along greedy tiled UV
     const f = fract(vUv);
-    const minEdge = min(min(f.x, float(1.0).sub(f.x)), min(f.y, float(1.0).sub(f.y)));
-    const edge = smoothstep(float(0.0), float(0.08), minEdge);
-    const base = vColor.mul(float(0.86).add(edge.mul(0.14))).toVar();
+    const ex = min(f.x, float(1.0).sub(f.x));
+    const ey = min(f.y, float(1.0).sub(f.y));
+    const minEdge = min(ex, ey);
+    const maxEdge = max(ex, ey);
+    const edge = smoothstep(float(0.0), float(0.075), minEdge);
+    const cornerAo = mix(
+      float(0.76),
+      float(1.0),
+      smoothstep(float(0.0), float(0.24), ex.add(ey)),
+    ).mul(mix(float(0.88), float(1.0), smoothstep(float(0.0), float(0.18), maxEdge)));
+    const bevelHi = smoothstep(float(0.055), float(0.11), minEdge)
+      .mul(float(1.0).sub(smoothstep(float(0.11), float(0.2), minEdge)))
+      .mul(max(float(0.0), ndl));
+    const base = vColor
+      .mul(float(0.78).add(edge.mul(0.22)))
+      .mul(cornerAo)
+      .toVar();
 
     // Subtle crater-rim moisture darkening & slumped-sand shading accents (pure TSL)
     const rimField = sin(vWorldPos.x.mul(0.55).add(vWorldPos.z.mul(0.48)))
@@ -1241,6 +1277,11 @@ export function createVoxelSurfaceMaterial(translucent = false, hydraTex = null)
     const lit = base
       .mul(hemi.mul(0.48).add(vec3(1.05, 0.99, 0.9).mul(ndl.mul(0.72).add(wrap.mul(0.24)))))
       .toVar();
+    lit.addAssign(
+      vec3(0.96, 0.97, 0.92)
+        .mul(bevelHi)
+        .mul(select(uTrans.greaterThan(0.5), float(0.18), float(0.14))),
+    );
     lit.addAssign(
       vec3(0.32, 0.42, 0.52)
         .mul(spec)
@@ -1450,17 +1491,37 @@ export function createVoxelDdaMaterial(uniforms = {}, tex3d = null, dummyHydraTe
 
       const airCell = mapPos.add(ivec3(round(N))).toVar();
       const occ = float(0.0).toVar();
-      If(sampleMat(airCell.add(ivec3(1, 0, 0)), sz, szF).greaterThan(0), () => { occ.addAssign(0.14); });
-      If(sampleMat(airCell.add(ivec3(-1, 0, 0)), sz, szF).greaterThan(0), () => { occ.addAssign(0.14); });
-      If(sampleMat(airCell.add(ivec3(0, 1, 0)), sz, szF).greaterThan(0), () => { occ.addAssign(0.14); });
-      If(sampleMat(airCell.add(ivec3(0, -1, 0)), sz, szF).greaterThan(0), () => { occ.addAssign(0.14); });
-      If(sampleMat(airCell.add(ivec3(0, 0, 1)), sz, szF).greaterThan(0), () => { occ.addAssign(0.14); });
-      If(sampleMat(airCell.add(ivec3(0, 0, -1)), sz, szF).greaterThan(0), () => { occ.addAssign(0.14); });
-      ao.assign(clamp(float(1.0).sub(occ), float(0.38), float(1.0)));
+      If(sampleMat(airCell.add(ivec3(1, 0, 0)), sz, szF).greaterThan(0), () => { occ.addAssign(0.16); });
+      If(sampleMat(airCell.add(ivec3(-1, 0, 0)), sz, szF).greaterThan(0), () => { occ.addAssign(0.16); });
+      If(sampleMat(airCell.add(ivec3(0, 1, 0)), sz, szF).greaterThan(0), () => { occ.addAssign(0.16); });
+      If(sampleMat(airCell.add(ivec3(0, -1, 0)), sz, szF).greaterThan(0), () => { occ.addAssign(0.16); });
+      If(sampleMat(airCell.add(ivec3(0, 0, 1)), sz, szF).greaterThan(0), () => { occ.addAssign(0.16); });
+      If(sampleMat(airCell.add(ivec3(0, 0, -1)), sz, szF).greaterThan(0), () => { occ.addAssign(0.16); });
+      ao.assign(clamp(float(1.0).sub(occ), float(0.3), float(1.0)));
     });
 
+    // Exact hit-voxel face UV for crisp micro-voxel seam & sunlit bevel edge highlight
+    const planeCorner = vec3(mapPos).add(select(lessThan(stepDir, ivec3(0)), vec3(1.0), vec3(0.0)));
+    const planeP = planeCorner.div(szF).sub(0.5);
+    const rdDotN = dot(rd, N);
+    const safeRdDotN = select(abs(rdDotN).lessThan(float(0.0001)), float(-0.0001), rdDotN);
+    const tPlane = dot(planeP.sub(camLocal), N).div(safeRdDotN);
+    const hitVoxFrac = fract(camLocal.add(rd.mul(max(float(0.0), tPlane))).add(0.5).mul(szF));
+    const hEx = min(hitVoxFrac.x, float(1.0).sub(hitVoxFrac.x));
+    const hEy = min(hitVoxFrac.y, float(1.0).sub(hitVoxFrac.y));
+    const hEz = min(hitVoxFrac.z, float(1.0).sub(hitVoxFrac.z));
+    const faceEdge = select(
+      mask.x.greaterThan(0.5),
+      min(hEy, hEz),
+      select(mask.y.greaterThan(0.5), min(hEx, hEz), min(hEx, hEy)),
+    );
+    const ddaSeam = smoothstep(float(0.0), float(0.08), faceEdge);
+    const ddaBevel = smoothstep(float(0.055), float(0.115), faceEdge).mul(
+      float(1.0).sub(smoothstep(float(0.115), float(0.21), faceEdge)),
+    );
+
     const props = matProps(hitMat).toVar();
-    const base = props.rgb.toVar();
+    const base = props.rgb.mul(float(0.8).add(ddaSeam.mul(0.2))).toVar();
 
     // Subtle crater-rim moisture darkening in concave AO creases + slumped-sand slope tint
     const isGranular = hitMat.equal(1).or(hitMat.equal(2)).or(hitMat.equal(3));
@@ -1498,6 +1559,7 @@ export function createVoxelDdaMaterial(uniforms = {}, tex3d = null, dummyHydraTe
     const col = base
       .mul(ao)
       .mul(float(0.34).add(ndl.mul(0.78)))
+      .add(vec3(0.96, 0.98, 0.94).mul(ddaBevel).mul(float(0.04).add(ndl.mul(0.14))))
       .add(vec3(0.35, 0.55, 0.7).mul(spec).mul(0.45))
       .add(base.mul(fres).mul(0.25))
       .toVar();
