@@ -15,6 +15,10 @@ const MAX_RESTORE_PER_TYPE = 80;
 const MAX_OBSTACLE_HITS_PER_BLAST = 96;
 const MAX_ORG_HITS_PER_BLAST = 160;
 const MAX_BLAST_QUEUE = 24;
+const MAX_CRATER_RECORDS = 32;
+const CRATER_LAKE_THRESHOLD = 0.45;
+const CRATER_HEAL_RATE = 0.012;
+const CRATER_RAIN_HEAL_MULT = 3.2;
 const BLAST_COALESCE_DIST = 1.6;
 const BLAST_COALESCE_DIST_SQ = BLAST_COALESCE_DIST * BLAST_COALESCE_DIST;
 const OBSTACLE_KINDS = ['rainforest', 'temperate', 'boreal', 'palm', 'desert', 'iceberg', 'coral', 'biolum'];
@@ -247,8 +251,16 @@ export class PlanetDestructionEngine {
     this._sharedMeteorTrailMat = null;
     this._sharedWaveRingGeom = null;
     this._sharedBioSphereGeom = null;
+    this._sharedLakeDiscGeom = null;
     this._sharedGeoms = new Set();
     this._sharedMats = new Set();
+
+    // Time-Stop projectile/hazard freeze flag
+    this._timeFrozen = false;
+
+    // Healing-Land & crater-to-lake recovery tracking (capped at MAX_CRATER_RECORDS)
+    this._craterRecords = []; // { localCenter, localNormal, radius, age, healing, lakeFormed, lakeMesh }
+    this._craterLakes = []; // { mesh, mat, baseScale, phase, record }
 
     // Active animations & delayed hazards
     this._meteors = []; // { mesh, trail, startLocal, targetLocal, t, dur, power }
@@ -476,6 +488,27 @@ export class PlanetDestructionEngine {
     return this._sharedBioSphereGeom;
   }
 
+  _ensureLakeDiscGeom() {
+    if (!this._sharedLakeDiscGeom) {
+      this._sharedLakeDiscGeom = new THREE.CircleGeometry(1, 24);
+      this._sharedGeoms.add(this._sharedLakeDiscGeom);
+    }
+    return this._sharedLakeDiscGeom;
+  }
+
+  _disposeCraterLakes() {
+    for (let i = 0; i < this._craterLakes.length; i++) {
+      const lk = this._craterLakes[i];
+      lk?.mesh?.parent?.remove?.(lk.mesh);
+      disposeMaterial(lk?.mat);
+    }
+    this._craterLakes.length = 0;
+    for (let i = 0; i < this._craterRecords.length; i++) {
+      this._craterRecords[i].lakeMesh = null;
+      this._craterRecords[i].lakeFormed = false;
+    }
+  }
+
   _disposeSharedResources() {
     for (const g of this._sharedGeoms) g?.dispose?.();
     this._sharedGeoms.clear();
@@ -487,6 +520,7 @@ export class PlanetDestructionEngine {
     this._sharedMeteorTrailMat = null;
     this._sharedWaveRingGeom = null;
     this._sharedBioSphereGeom = null;
+    this._sharedLakeDiscGeom = null;
   }
 
   _disposeCrackGroup() {
@@ -1635,6 +1669,9 @@ export class PlanetDestructionEngine {
     const r = this._renderer;
     const eco = this._eco;
 
+    // Reset Time-Stop freeze cleanly so restored world is always live
+    this.setTimeFrozen(false);
+
     // Cancel pending delayed impacts, queued blasts, burn patches & active meteors/waves
     this._delayedEvents.length = 0;
     this._blastQueue.length = 0;
@@ -1652,6 +1689,10 @@ export class PlanetDestructionEngine {
       disposeMaterial(w.mat);
     }
     this._waves.length = 0;
+
+    // 0) Clear healing-land crater records & shimmering crater-lake water discs
+    this._disposeCraterLakes();
+    this._craterRecords.length = 0;
 
     // 1) Remove planet core crack shell & CanvasTexture
     this._disposeCrackGroup();
@@ -1867,16 +1908,116 @@ export class PlanetDestructionEngine {
     return { ok: true };
   }
 
+  // ---------- Time-Stop Projectile & Hazard Freeze ----------
+
+  setTimeFrozen(frozen) {
+    const next = !!frozen;
+    this._timeFrozen = next;
+    try {
+      this._vfx?.setTimeFrozen?.(next);
+    } catch {
+      // Optional VFX hook
+    }
+    return this._timeFrozen;
+  }
+
+  isTimeFrozen() {
+    return this._timeFrozen;
+  }
+
+  toggleTimeFrozen() {
+    return this.setTimeFrozen(!this._timeFrozen);
+  }
+
+  // ---------- Healing-Land & Crater-to-Lake Recovery ----------
+
+  _isRaining() {
+    const w = String(
+      this._planet?.state?.weather
+      ?? this._renderer?.weather
+      ?? this._renderer?.currentWeather
+      ?? ''
+    ).toLowerCase();
+    return w === 'rain' || w === 'storm';
+  }
+
+  _spawnCraterLake(rec) {
+    if (!rec || rec.lakeFormed) return false;
+    rec.lakeFormed = true;
+    const grp = this._planetGroup;
+    if (!grp) return true; // Keep logical recovery state accurate even in headless environments
+
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0x2698c9,
+      transparent: true,
+      opacity: clamp(0.28 + rec.healing * 0.34, 0.24, 0.66),
+      blending: THREE.NormalBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const mesh = new THREE.Mesh(this._ensureLakeDiscGeom(), mat);
+    const n = safeNormalize(this._updNormal.copy(rec.localNormal));
+    mesh.position.copy(rec.localCenter).addScaledVector(n, 0.14);
+    this._tmpQuat.setFromUnitVectors(this._zRef, n);
+    mesh.quaternion.copy(this._tmpQuat);
+    const lakeRadius = clamp(rec.radius * 0.72, 0.75, 6.4);
+    mesh.scale.setScalar(lakeRadius);
+    mesh.name = 'crater-lake-water';
+    grp.add(mesh);
+
+    const lake = { mesh, mat, baseScale: lakeRadius, phase: Math.random() * Math.PI * 2, record: rec };
+    rec.lakeMesh = lake;
+    this._craterLakes.push(lake);
+    return true;
+  }
+
+  accelerateHealing(amount = 0.55) {
+    if (this._disposed) return this.getHealingSummary();
+    const delta = clamp(Number(amount) || 0, 0, 1);
+    if (delta > 0) {
+      for (let i = 0; i < this._craterRecords.length; i++) {
+        const rec = this._craterRecords[i];
+        rec.age += delta * 25;
+        rec.healing = clamp(rec.healing + delta, 0, 1);
+        if (!rec.lakeFormed && rec.healing >= CRATER_LAKE_THRESHOLD) {
+          this._spawnCraterLake(rec);
+        } else if (rec.lakeMesh?.mat) {
+          rec.lakeMesh.mat.opacity = clamp(0.28 + rec.healing * 0.34, 0.24, 0.66);
+        }
+      }
+    }
+    return this.getHealingSummary();
+  }
+
+  getHealingSummary() {
+    const activeCraters = this._craterRecords.length;
+    let healingCount = 0;
+    let lakesFormed = 0;
+    let sum = 0;
+    for (let i = 0; i < activeCraters; i++) {
+      const rec = this._craterRecords[i];
+      if (rec.healing > 0) healingCount++;
+      if (rec.lakeFormed) lakesFormed++;
+      sum += clamp(rec.healing, 0, 1);
+    }
+    const avgRecovery = activeCraters > 0 ? Math.round((sum / activeCraters) * 1000) / 1000 : 0;
+    return { activeCraters, healingCount, lakesFormed, avgRecovery };
+  }
+
   // ---------- Frame Update (Zero-GC Hot Path) ----------
 
   update(dt = 0.016) {
     if (this._disposed) return;
     const step = clamp(Number(dt) || 0, 0, 0.1);
-    this._time += step;
     this._blastExecutedThisTick = false;
 
-    // 1) Keep dead birds & mantas hidden every frame (biomeEcosystem.update rewrites matrices!)
+    // 1) Always keep dead birds & mantas hidden every frame (biomeEcosystem.update rewrites matrices!)
     this._maskDeadAgents();
+
+    // Time-Stop: freeze meteors, delayed events, blast queue, burn patches, crack pulses, waves & recovery
+    if (this._timeFrozen) return;
+
+    this._time += step;
 
     // 2) Gradually recover firefly glow after nearby blasts
     if (this._fireflyDim > 0 && this._eco?.fireflyPoints?.material) {
@@ -1904,6 +2045,31 @@ export class PlanetDestructionEngine {
 
     // 8) Animate persistent tectonic core crack magma pulse
     if (this._coreCracked && this._crackGroup) this._updateCrackCore(step);
+
+    // 9) Age craters & shimmer translucent crater-lake water discs
+    if (this._craterRecords.length > 0 || this._craterLakes.length > 0) this._updateCraterHealing(step);
+  }
+
+  _updateCraterHealing(step) {
+    const rate = CRATER_HEAL_RATE * (this._isRaining() ? CRATER_RAIN_HEAL_MULT : 1.0);
+    for (let i = 0; i < this._craterRecords.length; i++) {
+      const rec = this._craterRecords[i];
+      rec.age += step;
+      if (rec.healing < 1) {
+        rec.healing = clamp(rec.healing + rate * step, 0, 1);
+      }
+      if (!rec.lakeFormed && rec.healing >= CRATER_LAKE_THRESHOLD) {
+        this._spawnCraterLake(rec);
+      }
+    }
+    for (let i = 0; i < this._craterLakes.length; i++) {
+      const lk = this._craterLakes[i];
+      lk.phase += step * 2.4;
+      const baseOp = 0.28 + clamp(lk.record?.healing ?? 0.5, 0, 1) * 0.34;
+      lk.mat.opacity = clamp(baseOp + Math.sin(lk.phase) * 0.06, 0.2, 0.72);
+      const s = lk.baseScale * (0.97 + Math.sin(lk.phase * 0.7) * 0.03);
+      lk.mesh.scale.setScalar(s);
+    }
   }
 
   _updateDelayedEvents(step) {
@@ -2024,6 +2190,12 @@ export class PlanetDestructionEngine {
   dispose() {
     if (this._disposed) return;
     this._disposed = true;
+    this._timeFrozen = false;
+    try {
+      this._vfx?.setTimeFrozen?.(false);
+    } catch {
+      // Optional VFX hook
+    }
     this._delayedEvents.length = 0;
     this._blastQueue.length = 0;
     this._blastExecutedThisTick = false;
@@ -2040,6 +2212,8 @@ export class PlanetDestructionEngine {
       disposeMaterial(w.mat);
     }
     this._waves.length = 0;
+    this._disposeCraterLakes();
+    this._craterRecords.length = 0;
     this._disposeCrackGroup();
     this._disposeSharedResources();
     this._coreCracked = false;
@@ -2211,6 +2385,11 @@ export class PlanetDestructionEngine {
 
   _triggerBlast(localPos, localNormal, opts = {}) {
     if (this._disposed || !isFiniteVec3(localPos)) return { kills: 0, destroyed: 0, hits: 0 };
+    // While Time-Stop is active, queue new blasts cleanly so they detonate smoothly on unfreeze
+    if (this._timeFrozen) {
+      const q = this._enqueueBlast(localPos, localNormal, opts);
+      return { kills: 0, destroyed: 0, hits: 0, ...q };
+    }
     // Keep single isolated shots snappy & instant when queue is empty and no blast fired this tick
     if (this._blastQueue.length === 0 && !this._blastExecutedThisTick) {
       this._blastExecutedThisTick = true;
@@ -2727,6 +2906,30 @@ export class PlanetDestructionEngine {
       craters[cursor]?.set?.(n.x, n.y, n.z, 1);
       r.craterCursor = (cursor + 1) % craters.length;
     }
+
+    // Track crater for Healing-Land & Crater-to-Lake recovery (capped at MAX_CRATER_RECORDS)
+    if (this._craterRecords.length >= MAX_CRATER_RECORDS) {
+      const oldest = this._craterRecords.shift();
+      if (oldest?.lakeMesh) {
+        const idx = this._craterLakes.indexOf(oldest.lakeMesh);
+        if (idx >= 0) this._craterLakes.splice(idx, 1);
+        oldest.lakeMesh.mesh?.parent?.remove?.(oldest.lakeMesh.mesh);
+        disposeMaterial(oldest.lakeMesh.mat);
+        oldest.lakeMesh = null;
+      }
+    }
+    const recNormal = localPos.clone();
+    if (isFiniteVec3(localNormal) && localNormal.lengthSq() >= 1e-6) recNormal.copy(localNormal);
+    safeNormalize(recNormal);
+    this._craterRecords.push({
+      localCenter: localPos.clone(),
+      localNormal: recNormal,
+      radius: clamp(Number(radiusM) || 2.4, 0.4, 16),
+      age: 0,
+      healing: 0,
+      lakeFormed: false,
+      lakeMesh: null,
+    });
   }
 
   _tryStartFire(localPos, targetType = 'terrain', targetId = null) {

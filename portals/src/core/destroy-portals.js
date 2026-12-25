@@ -691,6 +691,9 @@ export function createPortalsDestructionSystem({
   const blastStats = { queued: 0, coalesced: 0, drained: 0, immediate: 0 };
   let simTick = 0;
   let lastBlastSimTick = -1;
+  let timeFrozen = false;
+  let lastSpellGesture = null;
+  let spellCastCount = 0;
 
   // Active pools
   const targets = [];
@@ -1646,8 +1649,8 @@ export function createPortalsDestructionSystem({
       lavaRim: !!opts.lavaRim,
     };
 
-    // Keep isolated single shots snappy when queue is empty and no blast already ran this tick
-    if (blastQueue.length === 0 && lastBlastSimTick !== simTick && !opts.forceQueue) {
+    // Keep isolated single shots snappy when queue is empty, unfrozen, and no blast already ran this tick
+    if (!timeFrozen && blastQueue.length === 0 && lastBlastSimTick !== simTick && !opts.forceQueue) {
       lastBlastSimTick = simTick;
       blastStats.immediate++;
       executeBlast(entry);
@@ -2056,6 +2059,160 @@ export function createPortalsDestructionSystem({
     return { fired: true, weapon: w.id, index: w.index, alt, cooldown: cd };
   }
 
+  // ---------- Phase 2: Time-Stop Projectile & Debris Freeze (MIT SpellscapeRT pattern) ----------
+  function setTimeFrozen(frozen) {
+    timeFrozen = !!frozen;
+    emitStats();
+    return timeFrozen;
+  }
+
+  function isTimeFrozen() {
+    return timeFrozen;
+  }
+
+  function toggleTimeFrozen() {
+    return setTimeFrozen(!timeFrozen);
+  }
+
+  // ---------- Phase 2: Hand-Gesture Spell Hook ----------
+  function triggerSpellGesture(gestureName, opts = {}) {
+    if (disposed) return { ok: false, reason: "disposed" };
+    ensureAttached();
+    const g = String(gestureName || "").toLowerCase().trim();
+    const { origin, direction: dir } = getAim(opts.origin, opts.direction);
+
+    switch (g) {
+      case "open_palm": {
+        // Shockwave push: enqueue radial push blast ahead + push nearby gibs/fragments/targets outward
+        const blastPt = _v2.copy(origin).addScaledVector(dir, 4.2);
+        let pushed = 0;
+        for (let i = 0; i < targets.length; i++) {
+          const t = targets[i];
+          if (!t.alive) continue;
+          _radPush.set(t.pos.x - origin.x, t.pos.y - origin.y, t.pos.z - origin.z);
+          const dist = _radPush.length();
+          if (dist > 0.05 && dist < 20) {
+            _radPush.divideScalar(dist);
+            t.vel.addScaledVector(_radPush, (1 - dist / 20) * 26);
+            t.vel.y += 4.5;
+            pushed++;
+          }
+        }
+        for (let i = 0; i < gibs.length; i++) {
+          const gb = gibs[i];
+          _radPush.copy(gb.pos).sub(origin);
+          const dist = _radPush.length();
+          if (dist > 0.05 && dist < 18) {
+            _radPush.divideScalar(dist);
+            gb.vel.addScaledVector(_radPush, (1 - dist / 18) * 24);
+            pushed++;
+          }
+        }
+        for (let i = 0; i < fragments.length; i++) {
+          const fr = fragments[i];
+          _radPush.copy(fr.mesh.position).sub(origin);
+          const dist = _radPush.length();
+          if (dist > 0.05 && dist < 18) {
+            _radPush.divideScalar(dist);
+            fr.vel.addScaledVector(_radPush, (1 - dist / 18) * 22);
+            pushed++;
+          }
+        }
+        const blast = enqueueBlast(blastPt, _up, {
+          radius: 8.0,
+          blastRadius: 11.0,
+          damage: 90,
+          power: 24,
+          maxMeshes: 4,
+          color: 0x3ef2ff,
+          smoke: true,
+        });
+        synth.play("gravity", 0.3);
+        applyFeedback(0.32, 0.05, true);
+        lastSpellGesture = g;
+        spellCastCount++;
+        return { ok: true, gesture: g, spell: "shockwave_push", pushed, blast };
+      }
+      case "pinch": {
+        // Singularity pull vortex ahead
+        const hit = raycastWorld(origin, dir, 42);
+        const singPt = hit.hitType === "air"
+          ? origin.clone().addScaledVector(dir, 12)
+          : hit.point.clone().addScaledVector(hit.normal, 1.6);
+        spawnSingularity(singPt, 16, 3.0);
+        applyFeedback(0.32, 0.055, true);
+        lastSpellGesture = g;
+        spellCastCount++;
+        return { ok: true, gesture: g, spell: "singularity_pull", pos: [singPt.x, singPt.y, singPt.z] };
+      }
+      case "fist": {
+        // Hammer / meteor slam blast ahead
+        const hit = raycastWorld(origin, dir, 36);
+        const slamPt = hit.hitType === "air"
+          ? origin.clone().addScaledVector(dir, 4.5)
+          : hit.point.clone();
+        const blast = enqueueBlast(slamPt, _up, {
+          radius: 10.5,
+          blastRadius: 13.5,
+          damage: 220,
+          power: 24,
+          maxMeshes: 6,
+          color: 0xff6a1a,
+          smoke: true,
+          craterRadius: 2.2,
+          lavaRim: true,
+        });
+        synth.play("gravity", 0.36);
+        applyFeedback(0.55, 0.09, true);
+        lastSpellGesture = g;
+        spellCastCount++;
+        return { ok: true, gesture: g, spell: "meteor_slam", blast };
+      }
+      case "point": {
+        // Hyper railgun beam
+        const muzzle = muzzlePos(origin, dir);
+        const range = 140;
+        const endPt = origin.clone().addScaledVector(dir, range);
+        spawnBeam(muzzle, endPt, 0x3ef2ff, 0.18, 0.34);
+        let hits = 0;
+        const pierceRSq = 1.45 * 1.45;
+        for (let ti = 0; ti < targets.length; ti++) {
+          const t = targets[ti];
+          if (!t.alive) continue;
+          const ty = t.pos.y + (t.kind === "warrior" ? 0.95 : 0.6);
+          _v2.set(t.pos.x - origin.x, ty - origin.y, t.pos.z - origin.z);
+          const proj = _v2.dot(dir);
+          if (proj >= -1.2 && proj < range && (_v2.lengthSq() - proj * proj) <= pierceRSq) {
+            _v3.set(t.pos.x, ty, t.pos.z);
+            _v4.set(-dir.x, -dir.y, -dir.z);
+            damageTarget(t, 165, _v3, _v4, { power: 18 });
+            hits++;
+          }
+        }
+        const hit = raycastWorld(origin, dir, range);
+        if ((hit.hitType === "bvh" || hit.hitType === "mesh") && hit.mesh) {
+          fractureOrSliceMesh(hit.mesh, hit.bvh, hit.meshId, { mode: "fracture", impactPoint: hit.point, impulse: 16 });
+        }
+        synth.play("railgun", 0.32);
+        applyFeedback(0.32, 0.06, true);
+        lastSpellGesture = g;
+        spellCastCount++;
+        return { ok: true, gesture: g, spell: "railgun_beam", hits };
+      }
+      case "victory": {
+        // Toggle Time-Stop freeze
+        const frozen = toggleTimeFrozen();
+        synth.play("singularity", 0.24);
+        applyFeedback(0.18, 0.02, true);
+        lastSpellGesture = g;
+        spellCastCount++;
+        return { ok: true, gesture: g, spell: "time_stop", timeFrozen: frozen };
+      }
+      default:
+        return { ok: false, gesture: g, error: "unknown-gesture" };
+    }
+  }
+
   function restoreHiddenMeshes() {
     let restored = 0;
     const activeBvh = getBvh?.() || null;
@@ -2100,6 +2257,7 @@ export function createPortalsDestructionSystem({
     }
 
     clearAllEntities();
+    timeFrozen = false;
     blastQueue.length = 0;
     lastBlastSimTick = -1;
     cooldowns.clear();
@@ -2144,6 +2302,7 @@ export function createPortalsDestructionSystem({
   function onWorldChange(newScene = null) {
     restoreHiddenMeshes();
     clearAllEntities();
+    timeFrozen = false;
     blastQueue.length = 0;
     lastBlastSimTick = -1;
     cooldowns.clear();
@@ -2159,9 +2318,19 @@ export function createPortalsDestructionSystem({
     if (disposed) return;
     const d = Number.isFinite(dt) && dt > 0 ? Math.min(0.05, dt) : 0;
     if (d <= 0) return;
+    ensureAttached();
+
+    // Cooldowns decay even when Time-Stop is active so players can stack queued blasts
+    for (const [k, rem] of cooldowns.entries()) {
+      if (rem <= d) cooldowns.delete(k);
+      else cooldowns.set(k, rem - d);
+    }
+
+    // Time-Stop: suspend mid-air gibs, fragments, explosions, smoke, trails, singularities, targets & queued blasts
+    if (timeFrozen) return;
+
     simTime += d;
     simTick++;
-    ensureAttached();
 
     // Drain AT MOST 1 heavy detonation per tick from blastQueue
     if (blastQueue.length > 0) {
@@ -2169,12 +2338,6 @@ export function createPortalsDestructionSystem({
       lastBlastSimTick = simTick;
       blastStats.drained++;
       executeBlast(nextBlast);
-    }
-
-    // Cooldowns
-    for (const [k, rem] of cooldowns.entries()) {
-      if (rem <= d) cooldowns.delete(k);
-      else cooldowns.set(k, rem - d);
     }
 
     const bvh = getBvh?.();
@@ -2564,6 +2727,9 @@ export function createPortalsDestructionSystem({
       activeGibs: gibs.length,
       activeTrails: trailMesh.count,
       goreMode,
+      timeFrozen,
+      lastSpellGesture,
+      spellCastCount,
     };
   }
 
@@ -2595,6 +2761,10 @@ export function createPortalsDestructionSystem({
     getGoreMode() {
       return goreMode;
     },
+    setTimeFrozen,
+    isTimeFrozen,
+    toggleTimeFrozen,
+    triggerSpellGesture,
     enqueueBlast,
     fireWeapon,
     populateTargets,
@@ -2605,6 +2775,7 @@ export function createPortalsDestructionSystem({
     update,
     dispose() {
       disposed = true;
+      timeFrozen = false;
       blastQueue.length = 0;
       lastBlastSimTick = -1;
       restoreWorld();

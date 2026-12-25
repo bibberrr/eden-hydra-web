@@ -10,6 +10,10 @@
 import * as THREE from 'three';
 import { DestructibleMesh, FractureOptions, SliceOptions } from '@dgreenheck/three-pinata';
 import { DecalGeometry } from 'three/addons/geometries/DecalGeometry.js';
+import { RigidDebrisWorld } from './physics-bvh-csg.js';
+
+const FREEZE_TINT_COLOR = new THREE.Color(0x74f2ff);
+const FREEZE_EMISSIVE_COLOR = new THREE.Color(0x16b8e0);
 
 const PERF_CAPS = Object.freeze({
   'ultra-low': Object.freeze({
@@ -268,8 +272,23 @@ export class DestroyVfxSystem {
    * @param {(worldPos: THREE.Vector3) => THREE.Vector3} [opts.getGravityDir]
    * @param {() => string} [opts.getPerfTier]
    * @param {THREE.Object3D} [opts.parentGroup]
+   * @param {THREE.Vector3|{x:number,y:number,z:number}|null} [opts.planetCenter]
+   * @param {number} [opts.planetRadius]
+   * @param {number|null} [opts.floorY]
+   * @param {((outwardNormal: THREE.Vector3) => number)|null} [opts.getSurfaceRadius]
+   * @param {boolean} [opts.enableRigidDebris=true]
    */
-  constructor({ scene, getGravityDir, getPerfTier, parentGroup } = {}) {
+  constructor({
+    scene,
+    getGravityDir,
+    getPerfTier,
+    parentGroup,
+    planetCenter = null,
+    planetRadius = 0,
+    floorY = null,
+    getSurfaceRadius = null,
+    enableRigidDebris = true,
+  } = {}) {
     this.scene = scene || null;
     this.parent = parentGroup || scene || null;
     this._getGravityDir = typeof getGravityDir === 'function' ? getGravityDir : () => DEFAULT_DOWN;
@@ -284,6 +303,30 @@ export class DestroyVfxSystem {
     this._debrisSlowMoStart = 1.0;
     this._debrisSlowMoTimer = 0;
     this._debrisSlowMoDuration = 0.35;
+
+    // Time-Stop projectile & debris freeze state
+    this._timeFrozen = false;
+    this._timeFreezePhase = 0;
+    this._unfreezePulse = 0;
+    this._gibMatOrig = null;
+    this._trailMatOrig = null;
+
+    // Optional RigidDebrisWorld spherical terrain bounce refinement for fractured shards
+    this._planetCenter = planetCenter
+      ? new THREE.Vector3(planetCenter.x || 0, planetCenter.y || 0, planetCenter.z || 0)
+      : null;
+    this._planetRadius = Number.isFinite(planetRadius) && planetRadius > 0 ? planetRadius : 0;
+    this._floorY = floorY !== null && floorY !== undefined && Number.isFinite(floorY) ? floorY : null;
+    this._getSurfaceRadius = typeof getSurfaceRadius === 'function' ? getSurfaceRadius : null;
+    this._rigidWorld = enableRigidDebris
+      ? new RigidDebrisWorld({ maxBodies: 128, planetCenter: this._planetCenter })
+      : null;
+    this._rigidEnv = {
+      planetRadius: this._planetRadius,
+      planetCenter: this._planetCenter,
+      floorY: this._floorY,
+      getSurfaceRadius: this._getSurfaceRadius,
+    };
 
     this.root = new THREE.Group();
     this.root.name = 'destroy-vfx-root';
@@ -346,6 +389,7 @@ export class DestroyVfxSystem {
       this.root.remove(this._gibMesh);
       this._gibMesh.material.dispose();
       this._gibMesh = null;
+      this._gibMatOrig = null;
     }
 
     const cap = this._caps.gibs;
@@ -383,6 +427,9 @@ export class DestroyVfxSystem {
     this._gibMesh = inst;
     this._gibCursor = 0;
     this.root.add(inst);
+    if (this._timeFrozen) {
+      this._gibMatOrig = this._tintMaterialForFreeze(mat, 0.45, 0.55);
+    }
   }
 
   _buildTrailPool() {
@@ -390,6 +437,7 @@ export class DestroyVfxSystem {
       this.root.remove(this._trailMesh);
       this._trailMesh.material.dispose();
       this._trailMesh = null;
+      this._trailMatOrig = null;
     }
     const cap = this._caps.trails;
     this._trailCap = cap;
@@ -415,6 +463,9 @@ export class DestroyVfxSystem {
     if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
     this._trailMesh = inst;
     this.root.add(inst);
+    if (this._timeFrozen) {
+      this._trailMatOrig = this._tintMaterialForFreeze(mat, 0.6, 0, 0.92);
+    }
   }
 
   _pickTrailHex(kind = 'debris') {
@@ -442,6 +493,194 @@ export class DestroyVfxSystem {
 
   getDebrisTimeScale() {
     return this._debrisTimeScale;
+  }
+
+  /**
+   * Configures optional spherical planet or flat floor bounds for RigidDebrisWorld
+   * bounce refinement on fractured shards.
+   */
+  setPlanetBounds({ planetCenter, planetRadius, floorY, getSurfaceRadius } = {}) {
+    if (planetCenter !== undefined) {
+      if (planetCenter) {
+        if (!this._planetCenter) this._planetCenter = new THREE.Vector3();
+        this._planetCenter.set(planetCenter.x || 0, planetCenter.y || 0, planetCenter.z || 0);
+        if (this._rigidWorld) this._rigidWorld.planetCenter.copy(this._planetCenter);
+      } else {
+        this._planetCenter = null;
+      }
+    }
+    if (planetRadius !== undefined) {
+      this._planetRadius = Number.isFinite(planetRadius) && planetRadius > 0 ? planetRadius : 0;
+    }
+    if (floorY !== undefined) {
+      this._floorY = floorY !== null && Number.isFinite(floorY) ? floorY : null;
+    }
+    if (getSurfaceRadius !== undefined) {
+      this._getSurfaceRadius = typeof getSurfaceRadius === 'function' ? getSurfaceRadius : null;
+    }
+    this._rigidEnv.planetRadius = this._planetRadius;
+    this._rigidEnv.planetCenter = this._planetCenter;
+    this._rigidEnv.floorY = this._floorY;
+    this._rigidEnv.getSurfaceRadius = this._getSurfaceRadius;
+  }
+
+  _tintMaterialForFreeze(mat, colorMix = 0.52, emissiveIntensity = 0.45, opacityOverride = null) {
+    if (!mat) return null;
+    const orig = {};
+    if (mat.color && typeof mat.color.getHex === 'function') {
+      orig.color = mat.color.getHex();
+      mat.color.lerp(FREEZE_TINT_COLOR, colorMix);
+    }
+    if (mat.emissive && typeof mat.emissive.getHex === 'function') {
+      orig.emissive = mat.emissive.getHex();
+      orig.emissiveIntensity = typeof mat.emissiveIntensity === 'number' ? mat.emissiveIntensity : 0;
+      mat.emissive.copy(FREEZE_EMISSIVE_COLOR);
+      mat.emissiveIntensity = emissiveIntensity;
+    }
+    if (opacityOverride !== null && typeof mat.opacity === 'number') {
+      orig.opacity = mat.opacity;
+      mat.opacity = Math.max(mat.opacity, opacityOverride);
+    }
+    return orig;
+  }
+
+  _restoreMaterialFromFreeze(mat, orig) {
+    if (!mat || !orig) return;
+    if (orig.color !== undefined && mat.color && typeof mat.color.setHex === 'function') {
+      mat.color.setHex(orig.color);
+    }
+    if (orig.emissive !== undefined && mat.emissive && typeof mat.emissive.setHex === 'function') {
+      mat.emissive.setHex(orig.emissive);
+    }
+    if (orig.emissiveIntensity !== undefined && 'emissiveIntensity' in mat) {
+      mat.emissiveIntensity = orig.emissiveIntensity;
+    }
+    if (orig.opacity !== undefined && typeof mat.opacity === 'number') {
+      mat.opacity = orig.opacity;
+    }
+  }
+
+  _applyFreezeToEntry(kind, entry) {
+    if (!entry || entry._freezeOrig) return;
+    const saved = [];
+    if (kind === 'fragment' && entry.materials) {
+      for (let i = 0; i < entry.materials.length; i++) {
+        const m = entry.materials[i];
+        saved.push([m, this._tintMaterialForFreeze(m, 0.48, 0.5)]);
+      }
+    } else if (kind === 'explosion') {
+      const parts = [
+        entry.core,
+        entry.shell,
+        entry.ring,
+        entry.refractionRing,
+        entry.heatHaloRing,
+        entry.mushroomStem,
+        entry.mushroomCap,
+      ];
+      for (let i = 0; i < parts.length; i++) {
+        const m = parts[i]?.material;
+        if (m) saved.push([m, this._tintMaterialForFreeze(m, 0.62, 0)]);
+      }
+    } else if (kind === 'smoke' && entry.mesh?.material) {
+      saved.push([entry.mesh.material, this._tintMaterialForFreeze(entry.mesh.material, 0.55, 0)]);
+    } else if (kind === 'tracer' && entry.mesh?.material) {
+      saved.push([entry.mesh.material, this._tintMaterialForFreeze(entry.mesh.material, 0.72, 0, 0.96)]);
+    } else if (kind === 'beam') {
+      if (entry.core?.material) saved.push([entry.core.material, this._tintMaterialForFreeze(entry.core.material, 0.4, 0, 0.98)]);
+      if (entry.glow?.material) saved.push([entry.glow.material, this._tintMaterialForFreeze(entry.glow.material, 0.75, 0, 0.85)]);
+    } else if (kind === 'singularity') {
+      if (entry.horizon?.material) saved.push([entry.horizon.material, this._tintMaterialForFreeze(entry.horizon.material, 0.25, 0)]);
+      if (entry.ringA?.material) saved.push([entry.ringA.material, this._tintMaterialForFreeze(entry.ringA.material, 0.68, 0)]);
+      if (entry.ringB?.material) saved.push([entry.ringB.material, this._tintMaterialForFreeze(entry.ringB.material, 0.68, 0)]);
+    } else if (kind === 'fire' && entry.tongues) {
+      for (let i = 0; i < entry.tongues.length; i++) {
+        const m = entry.tongues[i]?.mesh?.material;
+        if (m) saved.push([m, this._tintMaterialForFreeze(m, 0.7, 0)]);
+      }
+    }
+    entry._freezeOrig = saved;
+  }
+
+  _restoreFreezeFromEntry(entry) {
+    if (!entry || !entry._freezeOrig) return;
+    const saved = entry._freezeOrig;
+    for (let i = 0; i < saved.length; i++) {
+      const pair = saved[i];
+      this._restoreMaterialFromFreeze(pair[0], pair[1]);
+    }
+    entry._freezeOrig = null;
+  }
+
+  _restoreGlobalFreezeTints() {
+    if (this._gibMesh?.material && this._gibMatOrig) {
+      this._restoreMaterialFromFreeze(this._gibMesh.material, this._gibMatOrig);
+      this._gibMatOrig = null;
+    }
+    if (this._trailMesh?.material && this._trailMatOrig) {
+      this._restoreMaterialFromFreeze(this._trailMesh.material, this._trailMatOrig);
+      this._trailMatOrig = null;
+    }
+  }
+
+  /**
+   * Freezes or unfreezes all active VFX simulations (gibs, fragments, explosions,
+   * smoke, trails, tracers, beams, singularities, fires, decals) in mid-air with
+   * a crystalline cyan tint, restoring original colors cleanly on unfreeze.
+   *
+   * @param {boolean} frozen
+   * @returns {boolean} New frozen state
+   */
+  setTimeFrozen(frozen) {
+    if (this._disposed) return false;
+    const next = Boolean(frozen);
+    if (next === this._timeFrozen) return this._timeFrozen;
+
+    this._timeFrozen = next;
+    if (next) {
+      this._timeFreezePhase = 0;
+      if (this._gibMesh?.material && !this._gibMatOrig) {
+        this._gibMatOrig = this._tintMaterialForFreeze(this._gibMesh.material, 0.45, 0.55);
+      }
+      if (this._trailMesh?.material && !this._trailMatOrig) {
+        this._trailMatOrig = this._tintMaterialForFreeze(this._trailMesh.material, 0.6, 0, 0.92);
+      }
+      for (let i = 0; i < this._fragments.length; i++) this._applyFreezeToEntry('fragment', this._fragments[i]);
+      for (let i = 0; i < this._explosions.length; i++) this._applyFreezeToEntry('explosion', this._explosions[i]);
+      for (let i = 0; i < this._smoke.length; i++) this._applyFreezeToEntry('smoke', this._smoke[i]);
+      for (let i = 0; i < this._tracers.length; i++) this._applyFreezeToEntry('tracer', this._tracers[i]);
+      for (let i = 0; i < this._beams.length; i++) this._applyFreezeToEntry('beam', this._beams[i]);
+      for (let i = 0; i < this._singularities.length; i++) this._applyFreezeToEntry('singularity', this._singularities[i]);
+      for (let i = 0; i < this._fires.length; i++) this._applyFreezeToEntry('fire', this._fires[i]);
+    } else {
+      this._restoreGlobalFreezeTints();
+      for (let i = 0; i < this._fragments.length; i++) this._restoreFreezeFromEntry(this._fragments[i]);
+      for (let i = 0; i < this._explosions.length; i++) this._restoreFreezeFromEntry(this._explosions[i]);
+      for (let i = 0; i < this._smoke.length; i++) this._restoreFreezeFromEntry(this._smoke[i]);
+      for (let i = 0; i < this._tracers.length; i++) this._restoreFreezeFromEntry(this._tracers[i]);
+      for (let i = 0; i < this._beams.length; i++) this._restoreFreezeFromEntry(this._beams[i]);
+      for (let i = 0; i < this._singularities.length; i++) this._restoreFreezeFromEntry(this._singularities[i]);
+      for (let i = 0; i < this._fires.length; i++) this._restoreFreezeFromEntry(this._fires[i]);
+      this._unfreezePulse = 1.0;
+      if (this._rigidWorld) this._rigidWorld.wakeAll();
+    }
+    return this._timeFrozen;
+  }
+
+  /**
+   * Returns whether Time-Stop freeze is currently active.
+   * @returns {boolean}
+   */
+  isTimeFrozen() {
+    return this._timeFrozen;
+  }
+
+  /**
+   * Toggles Time-Stop freeze and returns the new state.
+   * @returns {boolean}
+   */
+  toggleTimeFrozen() {
+    return this.setTimeFrozen(!this._timeFrozen);
   }
 
   _gravityAt(pos, out) {
@@ -550,7 +789,13 @@ export class DestroyVfxSystem {
   }
 
   _disposeFragment(item) {
-    if (!item?.mesh) return;
+    if (!item) return;
+    if (item.rigidBody && this._rigidWorld) {
+      this._rigidWorld.removeBody(item.rigidBody);
+      item.rigidBody = null;
+    }
+    item._freezeOrig = null;
+    if (!item.mesh) return;
     if (item.mesh.parent) item.mesh.parent.remove(item.mesh);
     if (item.mesh.geometry && !this._isSharedGeom(item.mesh.geometry)) {
       item.mesh.geometry.dispose();
@@ -778,7 +1023,26 @@ export class DestroyVfxSystem {
         life: 3.6 + Math.random() * 2.4,
         bounces: 0,
         trailColorHex: this._pickTrailHex('debris'),
+        rigidBody: null,
+        _freezeOrig: null,
       };
+      if (this._rigidWorld && (this._planetRadius > 0 || this._floorY !== null)) {
+        const estR = Math.max(0.14, Math.min(0.85, (piece.scale.x + piece.scale.y + piece.scale.z) * 0.14));
+        entry.rigidBody = this._rigidWorld.addBody({
+          mesh: piece,
+          pos: piece.position,
+          vel: entry.vel,
+          angVel: entry.angVel,
+          radius: estR,
+          restitution: 0.38,
+          friction: 0.72,
+          gravityScale: 1,
+          syncToMesh: true,
+        });
+      }
+      if (this._timeFrozen) {
+        this._applyFreezeToEntry('fragment', entry);
+      }
       this._fragments.push(entry);
       spawned.push(piece);
     }
@@ -1022,7 +1286,7 @@ export class DestroyVfxSystem {
       n.z * speed + (Math.random() - 0.5) * speed * 1.1,
     );
 
-    this._smoke.push({
+    const entry = {
       mesh,
       vel,
       age: 0,
@@ -1030,7 +1294,10 @@ export class DestroyVfxSystem {
       startScale: radius * 0.45,
       endScale: radius * 1.85,
       baseOpacity: opacity,
-    });
+      _freezeOrig: null,
+    };
+    if (this._timeFrozen) this._applyFreezeToEntry('smoke', entry);
+    this._smoke.push(entry);
     this._trimList(this._smoke, this._caps.smoke, (it) => this._removeAndDispose(it.mesh));
   }
 
@@ -1161,7 +1428,7 @@ export class DestroyVfxSystem {
       this.root.add(mushroomCap);
     }
 
-    this._explosions.push({
+    const entry = {
       core,
       shell,
       ring,
@@ -1175,7 +1442,10 @@ export class DestroyVfxSystem {
       age: 0,
       life: isNuke ? 2.6 : 0.72 + Math.min(0.6, r * 0.045),
       isNuke,
-    });
+      _freezeOrig: null,
+    };
+    if (this._timeFrozen) this._applyFreezeToEntry('explosion', entry);
+    this._explosions.push(entry);
     this._trimList(this._explosions, this._caps.explosions, (it) => this._disposeExplosion(it));
 
     if (smoke) {
@@ -1222,7 +1492,9 @@ export class DestroyVfxSystem {
     mesh.scale.set(width, len, width);
     this.root.add(mesh);
 
-    this._tracers.push({ mesh, age: 0, life: Math.max(0.03, life) });
+    const entry = { mesh, age: 0, life: Math.max(0.03, life), _freezeOrig: null };
+    if (this._timeFrozen) this._applyFreezeToEntry('tracer', entry);
+    this._tracers.push(entry);
     this._trimList(this._tracers, this._caps.tracers, (it) => this._removeAndDispose(it.mesh));
   }
 
@@ -1265,7 +1537,7 @@ export class DestroyVfxSystem {
     group.add(glow, core);
     this.root.add(group);
 
-    this._beams.push({
+    const entry = {
       group,
       core,
       glow,
@@ -1273,7 +1545,10 @@ export class DestroyVfxSystem {
       len,
       age: 0,
       life: Math.max(0.05, life),
-    });
+      _freezeOrig: null,
+    };
+    if (this._timeFrozen) this._applyFreezeToEntry('beam', entry);
+    this._beams.push(entry);
     this._trimList(this._beams, this._caps.beams, (it) => this._removeAndDispose(it.group));
   }
 
@@ -1327,7 +1602,9 @@ export class DestroyVfxSystem {
       age: 0,
       onTick: typeof onTick === 'function' ? onTick : null,
       onImplode: typeof onImplode === 'function' ? onImplode : null,
+      _freezeOrig: null,
     };
+    if (this._timeFrozen) this._applyFreezeToEntry('singularity', entry);
     this._singularities.push(entry);
     this._trimList(this._singularities, this._caps.singularities, (it) => this._removeAndDispose(it.group));
     return entry;
@@ -1371,14 +1648,17 @@ export class DestroyVfxSystem {
     }
 
     this.root.add(group);
-    this._fires.push({
+    const entry = {
       group,
       tongues,
       age: 0,
       duration: Math.max(0.5, duration),
       emberTimer: 0,
       normal: n.clone(),
-    });
+      _freezeOrig: null,
+    };
+    if (this._timeFrozen) this._applyFreezeToEntry('fire', entry);
+    this._fires.push(entry);
     this._trimList(this._fires, this._caps.fires, (it) => this._removeAndDispose(it.group));
   }
 
@@ -1388,8 +1668,29 @@ export class DestroyVfxSystem {
    */
   update(dt) {
     if (this._disposed) return;
-    const step = Math.min(Math.max(Number(dt) || 0, 0), 0.1);
-    if (step <= 0) return;
+    const rawStep = Math.min(Math.max(Number(dt) || 0, 0), 0.1);
+    if (rawStep <= 0) return;
+
+    // Time-Stop freeze: suspend all dynamic simulations in mid-air with subtle cyan shimmer
+    if (this._timeFrozen) {
+      this._timeFreezePhase += rawStep;
+      const shimmer = 0.48 + 0.16 * Math.sin(this._timeFreezePhase * 4.5);
+      if (this._gibMesh?.material && 'emissiveIntensity' in this._gibMesh.material) {
+        this._gibMesh.material.emissiveIntensity = shimmer;
+      }
+      if (this._trailMesh?.material) {
+        this._trailMesh.material.opacity = 0.84 + 0.12 * Math.sin(this._timeFreezePhase * 6.0);
+      }
+      return;
+    }
+
+    // Brief kinetic pulse right after unfreezing
+    let pulseBoost = 1.0;
+    if (this._unfreezePulse > 0) {
+      this._unfreezePulse = Math.max(0, this._unfreezePulse - rawStep / 0.35);
+      pulseBoost = 1.0 + this._unfreezePulse * 0.32;
+    }
+    const step = Math.min(0.14, rawStep * pulseBoost);
 
     // 0. Smoothly recover debris slow-mo / hitstop factor back to 1.0
     if (this._debrisTimeScale < 1.0) {
@@ -1431,7 +1732,19 @@ export class DestroyVfxSystem {
       if (dirty) this._gibMesh.instanceMatrix.needsUpdate = true;
     }
 
-    // 2. Fractured mesh pieces (uses debrisStep for juicy slow-mo crunch)
+    // 2. Fractured mesh pieces (uses RigidDebrisWorld spherical/floor bounce when active)
+    const useRigid =
+      Boolean(this._rigidWorld) &&
+      (this._planetRadius > 0 || this._floorY !== null) &&
+      this._rigidWorld.getTotalCount() > 0;
+    if (useRigid) {
+      this._rigidEnv.planetRadius = this._planetRadius;
+      this._rigidEnv.planetCenter = this._planetCenter;
+      this._rigidEnv.floorY = this._floorY;
+      this._rigidEnv.getSurfaceRadius = this._getSurfaceRadius;
+      this._rigidWorld.update(debrisStep, this._rigidEnv);
+    }
+
     for (let i = this._fragments.length - 1; i >= 0; i--) {
       const f = this._fragments[i];
       f.age += debrisStep;
@@ -1440,13 +1753,19 @@ export class DestroyVfxSystem {
         this._fragments.splice(i, 1);
         continue;
       }
-      const grav = this._gravityAt(f.mesh.position, _tmpV1);
-      f.vel.addScaledVector(grav, 16.5 * debrisStep);
-      f.vel.multiplyScalar(Math.max(0, 1 - debrisStep * 0.32));
-      f.mesh.position.addScaledVector(f.vel, debrisStep);
-      f.mesh.rotation.x += f.angVel.x * debrisStep;
-      f.mesh.rotation.y += f.angVel.y * debrisStep;
-      f.mesh.rotation.z += f.angVel.z * debrisStep;
+      if (useRigid && f.rigidBody) {
+        f.vel.copy(f.rigidBody.vel);
+        f.angVel.copy(f.rigidBody.angVel);
+        f.bounces = f.rigidBody.bounces;
+      } else {
+        const grav = this._gravityAt(f.mesh.position, _tmpV1);
+        f.vel.addScaledVector(grav, 16.5 * debrisStep);
+        f.vel.multiplyScalar(Math.max(0, 1 - debrisStep * 0.32));
+        f.mesh.position.addScaledVector(f.vel, debrisStep);
+        f.mesh.rotation.x += f.angVel.x * debrisStep;
+        f.mesh.rotation.y += f.angVel.y * debrisStep;
+        f.mesh.rotation.z += f.angVel.z * debrisStep;
+      }
 
       const t = f.age / f.life;
       if (t > 0.65) {
@@ -1701,6 +2020,15 @@ export class DestroyVfxSystem {
     this._debrisSlowMoStart = 1.0;
     this._debrisSlowMoTimer = 0;
 
+    this._timeFrozen = false;
+    this._timeFreezePhase = 0;
+    this._unfreezePulse = 0;
+    this._restoreGlobalFreezeTints();
+
+    if (this._rigidWorld) {
+      this._rigidWorld.clear();
+    }
+
     if (this._gibMesh) {
       for (let i = 0; i < this._gibs.length; i++) {
         this._gibs[i].active = false;
@@ -1746,16 +2074,19 @@ export class DestroyVfxSystem {
     if (this._disposed) return;
     this._disposed = true;
     this.resetAll();
+    this._rigidWorld = null;
     if (this._gibMesh) {
       this.root.remove(this._gibMesh);
       this._gibMesh.material.dispose();
       this._gibMesh = null;
+      this._gibMatOrig = null;
     }
     this._gibs.length = 0;
     if (this._trailMesh) {
       this.root.remove(this._trailMesh);
       this._trailMesh.material.dispose();
       this._trailMesh = null;
+      this._trailMatOrig = null;
     }
     this._trailCap = 0;
     this._activeTrailCount = 0;

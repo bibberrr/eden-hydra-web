@@ -1761,6 +1761,28 @@ const l = {
       destruction: _destroy?.getDebugInfo?.() ?? null,
     };
   },
+  setTimeFrozen(frozen) {
+    return _destroy?.setTimeFrozen ? _destroy.setTimeFrozen(frozen) : !1;
+  },
+  isTimeFrozen() {
+    return !!_destroy?.isTimeFrozen?.();
+  },
+  toggleTimeFrozen() {
+    return _destroy?.toggleTimeFrozen ? _destroy.toggleTimeFrozen() : !1;
+  },
+  triggerSpellGesture(name, opts) {
+    return _destroy?.triggerSpellGesture
+      ? _destroy.triggerSpellGesture(name, opts)
+      : { ok: !1, reason: "not-ready" };
+  },
+  getPhase2DebugInfo() {
+    return {
+      voxel: t?.voxelPortals?.getPhase2DebugInfo?.() ?? null,
+      destruction: _destroy?.getDebugInfo?.() ?? null,
+      timeFrozen: !!_destroy?.isTimeFrozen?.(),
+      xrHasSpellHandler: !!s?.getState?.()?.spellHandlerAttached,
+    };
+  },
   setArsenalMode(bool) {
     const on = !!bool;
     if (!on) stopArsenalHold();

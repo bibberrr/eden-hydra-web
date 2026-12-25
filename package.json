@@ -18,7 +18,10 @@
     "@dgreenheck/three-pinata": "^2.0.1",
     "detect-gpu": "^5.0.70",
     "plinkfx": "^0.3.0",
-    "three": "0.187.0"
+    "three": "0.187.0",
+    "three-bvh-csg": "^0.0.19",
+    "three-mesh-bvh": "^0.10.1",
+    "yuka": "^0.7.8"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

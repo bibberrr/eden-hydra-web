@@ -94,6 +94,30 @@ const edenIronbow = Fn(([tIn]) => {
   return out;
 });
 
+const edenInferno = Fn(([tIn]) => {
+  const t = clamp(tIn, float(0.0), float(1.0)).toVar();
+  const c0 = vec3(0.001, 0.000, 0.014);
+  const c1 = vec3(0.160, 0.045, 0.340);
+  const c2 = vec3(0.490, 0.115, 0.415);
+  const c3 = vec3(0.835, 0.285, 0.250);
+  const c4 = vec3(0.980, 0.625, 0.115);
+  const c5 = vec3(0.988, 0.996, 0.650);
+  const out = mix(c4, c5, t.sub(0.8).mul(5.0)).toVar();
+  If(t.lessThan(0.2), () => {
+    out.assign(mix(c0, c1, t.mul(5.0)));
+  })
+    .ElseIf(t.lessThan(0.4), () => {
+      out.assign(mix(c1, c2, t.sub(0.2).mul(5.0)));
+    })
+    .ElseIf(t.lessThan(0.6), () => {
+      out.assign(mix(c2, c3, t.sub(0.4).mul(5.0)));
+    })
+    .ElseIf(t.lessThan(0.8), () => {
+      out.assign(mix(c3, c4, t.sub(0.6).mul(5.0)));
+    });
+  return out;
+});
+
 const sanitizeColor = Fn(([c]) => {
   const r = select(c.r.greaterThanEqual(0.0).and(c.r.lessThanEqual(65504.0)), c.r, float(0.0));
   const g = select(c.g.greaterThanEqual(0.0).and(c.g.lessThanEqual(65504.0)), c.g, float(0.0));
@@ -446,7 +470,7 @@ export class VisualEffects {
       // avoids double tone-mapping or double sRGB encoding).
       graded.assign(sRGBTransferOETF(clamp(graded, float(0.0), float(1.0))));
 
-      // Tactical Visor Modes (1: NVG, 2: Thermal FLIR, 3: 3D Bio-Sonar Pulse)
+      // Tactical Visor Modes (1: NVG, 2: Thermal FLIR, 3: 3D Bio-Sonar Pulse, 4: Thermal Heatmap)
       If(uVisorMode.greaterThan(0.5).and(notCutout), () => {
         const lum = edenLuma(graded).toVar();
         const fragCoord = screenCoordinate.xy;
@@ -495,7 +519,7 @@ export class VisualEffects {
               );
             graded.assign(mix(flir, vec3(0.95, 1.0, 0.92), clamp(ret.mul(0.7), float(0.0), float(0.7))));
           })
-          .Else(() => {
+          .ElseIf(uVisorMode.lessThan(3.5), () => {
             const tx = uTexelSize.mul(1.5);
             const sampleLum = (ox, oy) =>
               edenLuma(sanitizeColor(sampleScene(shakeUv.add(vec2(ox, oy))).rgb));
@@ -521,6 +545,52 @@ export class VisualEffects {
                 .add(graded.mul(0.16))
                 .add(pulseCol.mul(sobel.mul(float(0.85).add(ring.mul(1.45))).add(ring.mul(0.35)))),
             );
+          })
+          .Else(() => {
+            // Mode 4: Scientific Inferno/Magma Thermal Heatmap with animated iso-thermal contours
+            // and pulsing hotspot highlights (pure TSL, zero pow()).
+            const rx = sampleScene(shakeUv.add(vec2(uTexelSize.x.mul(1.4), float(0.0)))).rgb;
+            const ry = sampleScene(shakeUv.add(vec2(float(0.0), uTexelSize.y.mul(1.4)))).rgb;
+            const edge = clamp(
+              abs(edenLuma(sanitizeColor(rx)).sub(lum)).add(
+                abs(edenLuma(sanitizeColor(ry)).sub(lum)),
+              ),
+              float(0.0),
+              float(1.0),
+            );
+            const heat = clamp(
+              lum.mul(0.95).add(edge.mul(0.48)).add(uAudioEnergy.mul(0.08)),
+              float(0.0),
+              float(1.0),
+            ).toVar();
+            const heatCol = edenInferno(heat).toVar();
+
+            // Animated iso-thermal contour bands via fract(heat * 10.0)
+            const contourPhase = fract(heat.mul(10.0).sub(uTime.mul(0.18)));
+            const contourDist = min(contourPhase, float(1.0).sub(contourPhase));
+            const contourLine = float(1.0).sub(smoothstep(float(0.014), float(0.062), contourDist));
+            const contourTint = mix(vec3(0.94, 0.98, 1.0), vec3(0.24, 0.94, 1.0), step(float(0.65), heat));
+            heatCol.assign(mix(heatCol, contourTint, contourLine.mul(0.44)));
+
+            // Pulsing hotspot highlights (t*t avoids unguarded pow())
+            const hotMask = smoothstep(float(0.72), float(0.98), heat);
+            const hotSq = hotMask.mul(hotMask);
+            const hotPulse = float(0.55).add(sin(uTime.mul(6.5).add(heat.mul(14.0))).mul(0.45));
+            heatCol.addAssign(vec3(1.0, 0.96, 0.72).mul(hotSq.mul(hotPulse).mul(0.48)));
+
+            // Subtle scanline + precision crosshair reticle
+            const scan = float(0.95).add(sin(fragCoord.y.mul(1.5).add(uTime.mul(6.0))).mul(0.05));
+            const dc = abs(baseUv.sub(0.5));
+            const ret = step(dc.x, float(0.03))
+              .mul(step(float(0.01), dc.x))
+              .mul(step(dc.y, float(0.0016)))
+              .add(
+                step(dc.y, float(0.04))
+                  .mul(step(float(0.012), dc.y))
+                  .mul(step(dc.x, float(0.0012))),
+              );
+            const finalHeat = clamp(heatCol.mul(scan), float(0.0), float(1.0));
+            graded.assign(mix(finalHeat, vec3(0.98, 1.0, 0.95), clamp(ret.mul(0.65), float(0.0), float(0.65))));
           });
       });
 
@@ -809,8 +879,21 @@ export class VisualEffects {
   }
 
   setVisor(mode) {
-    const map = { off: 0, none: 0, nvg: 1, night: 1, thermal: 2, flir: 2, sonar: 3, scan: 3 };
-    const arr = ['off', 'nvg', 'thermal', 'sonar'];
+    const map = {
+      off: 0,
+      none: 0,
+      nvg: 1,
+      night: 1,
+      thermal: 2,
+      flir: 2,
+      sonar: 3,
+      scan: 3,
+      heatmap: 4,
+      heat: 4,
+      inferno: 4,
+      magma: 4,
+    };
+    const arr = ['off', 'nvg', 'thermal', 'sonar', 'heatmap'];
     const idx = map[String(mode || 'off').toLowerCase()] ?? 0;
     this.visorMode = arr[idx];
     if (this._nodes) this._nodes.visorMode.value = idx;
@@ -819,7 +902,7 @@ export class VisualEffects {
   }
 
   cycleVisor() {
-    const arr = ['off', 'nvg', 'thermal', 'sonar'];
+    const arr = ['off', 'nvg', 'thermal', 'sonar', 'heatmap'];
     return this.setVisor(arr[(arr.indexOf(this.visorMode) + 1) % arr.length]);
   }
 

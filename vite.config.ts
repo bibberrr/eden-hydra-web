@@ -32,7 +32,7 @@ export default defineConfig({
             },
             {
               name: 'destroy-vendor',
-              test: /[\\/]node_modules[\\/](@dgreenheck[\\/]three-pinata|plinkfx|detect-gpu)[\\/]/,
+              test: /[\\/]node_modules[\\/](@dgreenheck[\\/]three-pinata|plinkfx|detect-gpu|three-mesh-bvh|three-bvh-csg|yuka)[\\/]/,
               priority: 30,
             },
             {

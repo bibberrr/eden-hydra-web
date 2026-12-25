@@ -20,6 +20,8 @@ import {
   GlbVoxelExporter,
   buildBuiltinVoxelStamp,
   buildVoxelChunkGeometry,
+  computeVoxelLightBfs,
+  findFloatingVoxelIslands,
   createVoxelSurfaceMaterial,
   getDummyBlackTexture,
   getSharedVoxelKernel,
@@ -277,6 +279,10 @@ export class VoxelPortalsManager {
     this._craterCount = 0;
     this._lastReactions = 0;
     this._shatteredCount = 0;
+    this._collapsedVoxelCount = 0;
+    this._lastLightMax = 0;
+    this._lastCollapseMs = 0;
+    this._lightBfsScratch = new Int32Array(this.volSize * this.volSize * this.volSize);
     this._shatteredMeshes = [];
     this._hiddenMeshes = this._shatteredMeshes;
     this._shatteredMeshSet = new Set();
@@ -451,6 +457,9 @@ export class VoxelPortalsManager {
     this._craterCount = 0;
     this._lastReactions = 0;
     this._shatteredCount = 0;
+    this._collapsedVoxelCount = 0;
+    this._lastLightMax = 0;
+    this._lastCollapseMs = 0;
   }
 
   _disposeVolume(vol) {
@@ -504,6 +513,9 @@ export class VoxelPortalsManager {
       originY,
       originZ,
       grid: new Uint8Array(N * N * N),
+      lightGrid: new Uint8Array(N * N * N),
+      lightDirty: true,
+      lastLightMax: 0,
       caMode: 0,
       simActive: false,
       dirtySubChunks: new Set(),
@@ -521,7 +533,47 @@ export class VoxelPortalsManager {
     };
   }
 
+  _ensureVolumeLight(vol) {
+    if (!vol) return null;
+    const N = this.volSize;
+    const total = N * N * N;
+    if (!(vol.lightGrid instanceof Uint8Array) || vol.lightGrid.length < total) {
+      vol.lightGrid = new Uint8Array(total);
+      vol.lightDirty = true;
+    }
+    if (!vol.lightDirty) return vol.lightGrid;
+    if (!(this._lightBfsScratch instanceof Int32Array) || this._lightBfsScratch.length < total) {
+      this._lightBfsScratch = new Int32Array(total);
+    }
+    computeVoxelLightBfs(vol.grid, N, N, N, vol.lightGrid, this._lightBfsScratch);
+    let maxL = 0;
+    const lg = vol.lightGrid;
+    for (let i = 0; i < total; i++) {
+      if (lg[i] > maxL) {
+        maxL = lg[i];
+        if (maxL === 15) break;
+      }
+    }
+    vol.lastLightMax = maxL;
+    vol.lightDirty = false;
+    let globalMax = 0;
+    for (const v of this.volumes) {
+      if ((v.lastLightMax || 0) > globalMax) globalMax = v.lastLightMax;
+    }
+    this._lastLightMax = globalMax;
+    return vol.lightGrid;
+  }
+
+  _markAllSubChunksDirty(vol) {
+    if (!vol) return;
+    vol.lightDirty = true;
+    for (let cy = 0; cy < 2; cy++)
+      for (let cz = 0; cz < 2; cz++)
+        for (let cx = 0; cx < 2; cx++) vol.dirtySubChunks.add(`${cx},${cy},${cz}`);
+  }
+
   _markDirtyAround(vol, gx, gy, gz) {
+    vol.lightDirty = true;
     const sx = Math.max(0, Math.min(1, gx >> 4));
     const sy = Math.max(0, Math.min(1, gy >> 4));
     const sz = Math.max(0, Math.min(1, gz >> 4));
@@ -577,6 +629,7 @@ export class VoxelPortalsManager {
     }
     if (!nonEmpty) return;
 
+    const lightGrid = this._ensureVolumeLight(vol);
     const ox = vol.originX + bx * this.voxelSize;
     const oy = vol.originY + by * this.voxelSize;
     const oz = vol.originZ + bz * this.voxelSize;
@@ -586,7 +639,18 @@ export class VoxelPortalsManager {
     const entry = { opaque: null, trans: null };
 
     if (opData) {
-      const geo = buildVoxelChunkGeometry(opData);
+      const geo = buildVoxelChunkGeometry(
+        opData,
+        null,
+        lightGrid,
+        N,
+        N,
+        N,
+        vol.originX,
+        vol.originY,
+        vol.originZ,
+        this.voxelSize,
+      );
       if (geo) {
         const m = new THREE.Mesh(geo, this.opaqueMat.mat);
         m.castShadow = true;
@@ -598,7 +662,18 @@ export class VoxelPortalsManager {
       }
     }
     if (trData) {
-      const geo = buildVoxelChunkGeometry(trData);
+      const geo = buildVoxelChunkGeometry(
+        trData,
+        null,
+        lightGrid,
+        N,
+        N,
+        N,
+        vol.originX,
+        vol.originY,
+        vol.originZ,
+        this.voxelSize,
+      );
       if (geo) {
         const m = new THREE.Mesh(geo, this.transMat.mat);
         m.receiveShadow = true;
@@ -924,6 +999,8 @@ export class VoxelPortalsManager {
     this._hiddenMeshes = this._shatteredMeshes;
     this._shatteredMeshSet.clear();
     this._shatteredCount = 0;
+    this.debrisList.length = 0;
+    if (this.debrisMesh) this.debrisMesh.count = 0;
     return restored;
   }
 
@@ -947,6 +1024,8 @@ export class VoxelPortalsManager {
     this._clearActiveGeometryOnly();
     this._restoreShatteredMeshes();
     this._shatteredCount = 0;
+    this._collapsedVoxelCount = 0;
+    this._lastLightMax = 0;
     this.storage.clearHistory();
     if (this.currentWorldId) this._worldStore.delete(this.currentWorldId);
   }
@@ -1068,6 +1147,54 @@ export class VoxelPortalsManager {
       }
     }
 
+    // Phase 2: Structural Disconnect / Floating Voxel Collapse (throttled & capped)
+    let collapsed = 0;
+    const nowMs = typeof performance !== "undefined" ? performance.now() : Date.now();
+    if (carved > 0 && (opts.forceCollapse || nowMs - this._lastCollapseMs >= 40)) {
+      this._lastCollapseMs = nowMs;
+      const maxDetached = this.isQuest3 ? 96 : 192;
+      const islands = findFloatingVoxelIslands(g, N, N, N, maxDetached);
+      const vs = this.voxelSize;
+      const floorY = vol.originY + 0.09;
+      for (let ii = 0; ii < islands.length; ii++) {
+        const vList = islands[ii].voxels;
+        for (let vi = 0; vi < vList.length; vi++) {
+          const vx = vList[vi];
+          g[vx.index] = 0;
+          this._markDirtyAround(vol, vx.x, vx.y, vx.z);
+          if (this.debrisList.length >= this.maxShards) this.debrisList.shift();
+          const def = VOXEL_MATS[vx.mat] || VOXEL_MATS[1];
+          const shade = 0.85 + Math.random() * 0.25;
+          this.debrisList.push({
+            pos: new THREE.Vector3(
+              vol.originX + (vx.x + 0.5) * vs,
+              vol.originY + (vx.y + 0.5) * vs,
+              vol.originZ + (vx.z + 0.5) * vs,
+            ),
+            vel: new THREE.Vector3(
+              (Math.random() - 0.5) * 1.4,
+              -0.35 - Math.random() * 0.65,
+              (Math.random() - 0.5) * 1.4,
+            ),
+            rot: new THREE.Vector3(Math.random() * 0.5, Math.random() * 0.5, Math.random() * 0.5),
+            rVel: new THREE.Vector3((Math.random() - 0.5) * 4.5, (Math.random() - 0.5) * 4.5, (Math.random() - 0.5) * 4.5),
+            scale: Math.max(0.7, vs / 0.18),
+            rgb: [
+              Math.min(1, def.rgb[0] * shade),
+              Math.min(1, def.rgb[1] * shade),
+              Math.min(1, def.rgb[2] * shade),
+            ],
+            age: 0,
+            maxAge: 6.5 + Math.random() * 3.0,
+            floorY,
+            isCollapsed: true,
+          });
+          collapsed++;
+          this._collapsedVoxelCount++;
+        }
+      }
+    }
+
     this._craterCount++;
     const shardRgb = hit.mesh ? sampleMeshRgb(hit.mesh, 0, hit.instanceId) : VOXEL_MATS[opts.plasma ? 14 : 1].rgb;
     this.spawnShards(hit.point, hit.normal, opts.plasma ? 84 : 48, shardRgb, opts.plasma ? 1.45 : 1.0);
@@ -1075,7 +1202,15 @@ export class VoxelPortalsManager {
     this._recountVoxels();
     this.engine?.fpsRig?.addTrauma?.(opts.plasma ? 0.36 : 0.2);
     this.audio.play(opts.plasma ? "plasma" : "crater");
-    return { mode: "crater", carved, survived, craterCount: this._craterCount, debrisCount: this.debrisList.length };
+    return {
+      mode: "crater",
+      carved,
+      survived,
+      collapsed,
+      collapsedVoxelCount: this._collapsedVoxelCount,
+      craterCount: this._craterCount,
+      debrisCount: this.debrisList.length,
+    };
   }
 
   // ---------- 2. BUILD / SCULPT ----------
@@ -1235,9 +1370,7 @@ export class VoxelPortalsManager {
       for (let i = 0; i < g.length; i++) {
         if (res.data[i] > 0) g[i] = res.data[i];
       }
-      for (let cy = 0; cy < 2; cy++)
-        for (let cz = 0; cz < 2; cz++)
-          for (let cx = 0; cx < 2; cx++) vol.dirtySubChunks.add(`${cx},${cy},${cz}`);
+      this._markAllSubChunksDirty(vol);
       vol.simActive = true;
       this._flushDirtyVolumes(16);
       this._recountVoxels();
@@ -1768,9 +1901,7 @@ export class VoxelPortalsManager {
       }
     }
     if (hasSim) vol.simActive = true;
-    for (let cy = 0; cy < 2; cy++)
-      for (let cz = 0; cz < 2; cz++)
-        for (let cx = 0; cx < 2; cx++) vol.dirtySubChunks.add(`${cx},${cy},${cz}`);
+    this._markAllSubChunksDirty(vol);
 
     this._flushDirtyVolumes(16);
     this._recountVoxels();
@@ -1840,9 +1971,7 @@ export class VoxelPortalsManager {
           const totalChanged = (rx ? rx.changed : 0) + (r ? r.changed : 0);
           const totalReactions = (rx ? rx.reactions : 0) + (r ? r.reactions : 0);
           if (totalChanged > 0) {
-            for (let cy = 0; cy < 2; cy++)
-              for (let cz = 0; cz < 2; cz++)
-                for (let cx = 0; cx < 2; cx++) vol.dirtySubChunks.add(`${cx},${cy},${cz}`);
+            this._markAllSubChunksDirty(vol);
             if (totalReactions > 0) {
               this._lastReactions += totalReactions;
               this.audio.play("hiss");
@@ -1899,7 +2028,7 @@ export class VoxelPortalsManager {
       if (this.kitGhostGroup) this.kitGhostGroup.visible = false;
     }
 
-    // Rigid-body tumbling micro-voxel shards with gravity 21 m/s^2 & BVH bounce
+    // Rigid-body tumbling micro-voxel shards with gravity 21 m/s^2 & BVH/floor bounce
     if (this.debrisList.length > 0 && d > 0) {
       const dummyPos = this._v1;
       const axis = this._v2;
@@ -1917,6 +2046,7 @@ export class VoxelPortalsManager {
         }
         s.vel.y -= 21.0 * d;
         const stepDist = s.vel.length() * d;
+        let bounced = false;
         if (bvh && bvh.triCount > 0 && stepDist > 0.005) {
           axis.copy(s.vel).normalize();
           const bHit = bvh.raycast(s.pos.x, s.pos.y, s.pos.z, axis.x, axis.y, axis.z, stepDist + 0.14);
@@ -1930,11 +2060,18 @@ export class VoxelPortalsManager {
             }
             s.vel.multiplyScalar(0.68);
             s.rVel.multiplyScalar(0.75);
-          } else {
-            s.pos.addScaledVector(s.vel, d);
+            bounced = true;
           }
-        } else {
+        }
+        if (!bounced) {
           s.pos.addScaledVector(s.vel, d);
+          if (Number.isFinite(s.floorY) && s.pos.y <= s.floorY && s.vel.y < 0) {
+            s.pos.y = s.floorY;
+            s.vel.y *= -0.42;
+            s.vel.x *= 0.68;
+            s.vel.z *= 0.68;
+            s.rVel.multiplyScalar(0.7);
+          }
         }
         s.rot.addScaledVector(s.rVel, d);
       }
@@ -1983,6 +2120,8 @@ export class VoxelPortalsManager {
       hasCustomStamp: !!this._customStamp,
       shatteredCount: this._shatteredCount,
       kitGhostEnabled: this._kitGhostEnabled,
+      collapsedVoxelCount: this._collapsedVoxelCount,
+      lastLightMax: this._lastLightMax,
     };
   }
 
@@ -1996,6 +2135,16 @@ export class VoxelPortalsManager {
       matResistanceCount: MAT_RESISTANCE.length,
       blueprintPrefix: BLUEPRINT_PREFIX,
       lastAutoImportedHash: this._lastAutoImportedHash || null,
+      voxelCount: this._totalVoxels,
+    };
+  }
+
+  getPhase2DebugInfo() {
+    return {
+      collapsedVoxelCount: this._collapsedVoxelCount,
+      lastLightMax: this._lastLightMax,
+      debrisCount: this.debrisList.length,
+      volumeCount: this.volumes.length,
       voxelCount: this._totalVoxels,
     };
   }

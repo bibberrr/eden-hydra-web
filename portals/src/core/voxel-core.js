@@ -1413,6 +1413,334 @@ export function stepCaReactionsPass(grid, sx, sy, sz, tick = 1) {
   return { changed, reactions, solidified, extinguished, burned, vitrified, slumped };
 }
 
+// ---------- Phase 2: BFS Emissive Voxel Lighting (MIT mynecraft concept) ----------
+// Emission levels indexed by VOXEL_MATS id (0..14):
+// lava (5) = 15, fire (6) = 15, plasma (14) = 15, biolum (9) = 14, hydra (13) = 13
+const _VOXEL_EMIT_LEVEL = new Uint8Array([
+  0,  // 0: air
+  0,  // 1: stone
+  0,  // 2: soil
+  0,  // 3: sand
+  0,  // 4: water
+  15, // 5: lava
+  15, // 6: fire
+  0,  // 7: smoke
+  0,  // 8: obsidian
+  14, // 9: biolum
+  0,  // 10: glass
+  0,  // 11: wood
+  0,  // 12: metal
+  13, // 13: hydra
+  15, // 14: plasma
+]);
+
+function isLightPassable(m) {
+  return m === 0 || m === 4 || m === 6 || m === 7 || m === 10;
+}
+
+function isStructuralVoxel(m) {
+  return m !== 0 && m !== 4 && m !== 6 && m !== 7;
+}
+
+let _lightBfsQueueBuf = new Int32Array(0);
+let _islandVisitBuf = new Uint8Array(0);
+let _islandQueueBuf = new Int32Array(0);
+
+export function computeVoxelLightBfs(grid, sx, sy, sz, outLight = null, scratchQueue = null) {
+  const dx = sx | 0;
+  const dy = sy | 0;
+  const dz = sz | 0;
+  const total = dx * dy * dz;
+  if (!grid || total <= 0 || grid.length < total) {
+    return outLight instanceof Uint8Array ? outLight : new Uint8Array(Math.max(0, total));
+  }
+
+  const light = outLight instanceof Uint8Array && outLight.length >= total
+    ? outLight
+    : new Uint8Array(total);
+  light.fill(0, 0, total);
+
+  let q;
+  if (scratchQueue instanceof Int32Array && scratchQueue.length >= total) {
+    q = scratchQueue;
+  } else {
+    if (_lightBfsQueueBuf.length < total) _lightBfsQueueBuf = new Int32Array(total);
+    q = _lightBfsQueueBuf;
+  }
+
+  const s14 = [];
+  const s13 = [];
+  let head = 0;
+  let tail = 0;
+
+  for (let i = 0; i < total; i++) {
+    const m = grid[i];
+    if (m === 0 || m >= _VOXEL_EMIT_LEVEL.length) continue;
+    const eLvl = _VOXEL_EMIT_LEVEL[m];
+    if (eLvl === 15) {
+      light[i] = 15;
+      q[tail++] = i;
+    } else if (eLvl === 14) {
+      s14.push(i);
+    } else if (eLvl === 13) {
+      s13.push(i);
+    }
+  }
+
+  if (tail === 0 && s14.length === 0 && s13.length === 0) {
+    return light;
+  }
+
+  let injected14 = s14.length === 0;
+  let injected13 = s13.length === 0;
+  const strideZ = dx;
+  const strideY = dx * dz;
+
+  const inject = (arr, lvl) => {
+    for (let i = 0; i < arr.length; i++) {
+      const idx = arr[i];
+      if (light[idx] < lvl) {
+        light[idx] = lvl;
+        q[tail++] = idx;
+      }
+    }
+  };
+
+  while (true) {
+    const nextLvl = head < tail ? light[q[head]] : 0;
+    if (!injected14 && nextLvl < 15) {
+      injected14 = true;
+      inject(s14, 14);
+      continue;
+    }
+    if (!injected13 && nextLvl < 14) {
+      injected13 = true;
+      inject(s13, 13);
+      continue;
+    }
+    if (head >= tail) break;
+
+    const idx = q[head++];
+    const lvl = light[idx];
+    if (lvl <= 1) continue;
+    const nLvl = lvl - 1;
+
+    const y = (idx / strideY) | 0;
+    const rem = idx - y * strideY;
+    const z = (rem / strideZ) | 0;
+    const x = rem - z * strideZ;
+
+    if (x + 1 < dx) {
+      const ni = idx + 1;
+      if (isLightPassable(grid[ni]) && light[ni] < nLvl) {
+        light[ni] = nLvl;
+        q[tail++] = ni;
+      }
+    }
+    if (x > 0) {
+      const ni = idx - 1;
+      if (isLightPassable(grid[ni]) && light[ni] < nLvl) {
+        light[ni] = nLvl;
+        q[tail++] = ni;
+      }
+    }
+    if (z + 1 < dz) {
+      const ni = idx + strideZ;
+      if (isLightPassable(grid[ni]) && light[ni] < nLvl) {
+        light[ni] = nLvl;
+        q[tail++] = ni;
+      }
+    }
+    if (z > 0) {
+      const ni = idx - strideZ;
+      if (isLightPassable(grid[ni]) && light[ni] < nLvl) {
+        light[ni] = nLvl;
+        q[tail++] = ni;
+      }
+    }
+    if (y + 1 < dy) {
+      const ni = idx + strideY;
+      if (isLightPassable(grid[ni]) && light[ni] < nLvl) {
+        light[ni] = nLvl;
+        q[tail++] = ni;
+      }
+    }
+    if (y > 0) {
+      const ni = idx - strideY;
+      if (isLightPassable(grid[ni]) && light[ni] < nLvl) {
+        light[ni] = nLvl;
+        q[tail++] = ni;
+      }
+    }
+  }
+
+  return light;
+}
+
+// ---------- Phase 2: Structural Disconnect / Floating Voxel Collapse (Clean-Room BFS) ----------
+export function findFloatingVoxelIslands(grid, sx, sy, sz, maxDetached = 384) {
+  const dx = sx | 0;
+  const dy = sy | 0;
+  const dz = sz | 0;
+  const total = dx * dy * dz;
+  const cap = Math.max(1, maxDetached | 0);
+  if (!grid || total <= 0 || grid.length < total) return [];
+
+  if (_islandVisitBuf.length < total) _islandVisitBuf = new Uint8Array(total);
+  if (_islandQueueBuf.length < total) _islandQueueBuf = new Int32Array(total);
+  const visited = _islandVisitBuf;
+  const q = _islandQueueBuf;
+  visited.fill(0, 0, total);
+
+  const strideZ = dx;
+  const strideY = dx * dz;
+  let head = 0;
+  let tail = 0;
+
+  // 1. Seed all structural voxels at y === 0 (ground plane anchor)
+  for (let z = 0; z < dz; z++) {
+    const rowOff = z * strideZ;
+    for (let x = 0; x < dx; x++) {
+      const idx = rowOff + x;
+      if (isStructuralVoxel(grid[idx])) {
+        visited[idx] = 1;
+        q[tail++] = idx;
+      }
+    }
+  }
+
+  // 2. Fallback for floating island worlds: anchor lowest occupied structural layer
+  if (tail === 0) {
+    let minY = -1;
+    for (let y = 0; y < dy; y++) {
+      const yOff = y * strideY;
+      let found = false;
+      for (let i = 0; i < strideY; i++) {
+        if (isStructuralVoxel(grid[yOff + i])) {
+          found = true;
+          break;
+        }
+      }
+      if (found) {
+        minY = y;
+        break;
+      }
+    }
+    if (minY < 0) return [];
+    const yOff = minY * strideY;
+    for (let i = 0; i < strideY; i++) {
+      const idx = yOff + i;
+      if (isStructuralVoxel(grid[idx])) {
+        visited[idx] = 1;
+        q[tail++] = idx;
+      }
+    }
+  }
+
+  // 3. Flood-fill all grounded structural voxels (mark visited = 1)
+  while (head < tail) {
+    const idx = q[head++];
+    const y = (idx / strideY) | 0;
+    const rem = idx - y * strideY;
+    const z = (rem / strideZ) | 0;
+    const x = rem - z * strideZ;
+
+    if (x + 1 < dx) {
+      const ni = idx + 1;
+      if (!visited[ni] && isStructuralVoxel(grid[ni])) { visited[ni] = 1; q[tail++] = ni; }
+    }
+    if (x > 0) {
+      const ni = idx - 1;
+      if (!visited[ni] && isStructuralVoxel(grid[ni])) { visited[ni] = 1; q[tail++] = ni; }
+    }
+    if (z + 1 < dz) {
+      const ni = idx + strideZ;
+      if (!visited[ni] && isStructuralVoxel(grid[ni])) { visited[ni] = 1; q[tail++] = ni; }
+    }
+    if (z > 0) {
+      const ni = idx - strideZ;
+      if (!visited[ni] && isStructuralVoxel(grid[ni])) { visited[ni] = 1; q[tail++] = ni; }
+    }
+    if (y + 1 < dy) {
+      const ni = idx + strideY;
+      if (!visited[ni] && isStructuralVoxel(grid[ni])) { visited[ni] = 1; q[tail++] = ni; }
+    }
+    if (y > 0) {
+      const ni = idx - strideY;
+      if (!visited[ni] && isStructuralVoxel(grid[ni])) { visited[ni] = 1; q[tail++] = ni; }
+    }
+  }
+
+  // 4. Collect disconnected floating voxel clusters (bounded by maxDetached)
+  const islands = [];
+  let detachedTotal = 0;
+
+  for (let idx = 0; idx < total && detachedTotal < cap; idx++) {
+    if (visited[idx] || !isStructuralVoxel(grid[idx])) continue;
+    head = 0;
+    tail = 0;
+    visited[idx] = 2;
+    q[tail++] = idx;
+    const voxels = [];
+    const indices = [];
+
+    while (head < tail) {
+      const cur = q[head++];
+      if (detachedTotal < cap) {
+        const cy = (cur / strideY) | 0;
+        const crem = cur - cy * strideY;
+        const cz = (crem / strideZ) | 0;
+        const cx = crem - cz * strideZ;
+        voxels.push({ x: cx, y: cy, z: cz, mat: grid[cur], index: cur });
+        indices.push(cur);
+        detachedTotal++;
+      } else {
+        break;
+      }
+
+      const y = (cur / strideY) | 0;
+      const rem = cur - y * strideY;
+      const z = (rem / strideZ) | 0;
+      const x = rem - z * strideZ;
+
+      if (x + 1 < dx) {
+        const ni = cur + 1;
+        if (!visited[ni] && isStructuralVoxel(grid[ni])) { visited[ni] = 2; q[tail++] = ni; }
+      }
+      if (x > 0) {
+        const ni = cur - 1;
+        if (!visited[ni] && isStructuralVoxel(grid[ni])) { visited[ni] = 2; q[tail++] = ni; }
+      }
+      if (z + 1 < dz) {
+        const ni = cur + strideZ;
+        if (!visited[ni] && isStructuralVoxel(grid[ni])) { visited[ni] = 2; q[tail++] = ni; }
+      }
+      if (z > 0) {
+        const ni = cur - strideZ;
+        if (!visited[ni] && isStructuralVoxel(grid[ni])) { visited[ni] = 2; q[tail++] = ni; }
+      }
+      if (y + 1 < dy) {
+        const ni = cur + strideY;
+        if (!visited[ni] && isStructuralVoxel(grid[ni])) { visited[ni] = 2; q[tail++] = ni; }
+      }
+      if (y > 0) {
+        const ni = cur - strideY;
+        if (!visited[ni] && isStructuralVoxel(grid[ni])) { visited[ni] = 2; q[tail++] = ni; }
+      }
+    }
+
+    if (voxels.length > 0) {
+      islands.push({
+        voxels,
+        indices: Int32Array.from(indices),
+        count: voxels.length,
+      });
+    }
+  }
+
+  return islands;
+}
+
 export function markovGenerateJsFallback(sx, sy, sz, seed = 1337, style = 0, steps = 320) {
   const out = new Uint8Array(sx * sy * sz);
   const idxOf = (x, y, z) => (y * sz + z) * sx + x;
@@ -1946,7 +2274,18 @@ export function getDummyBlackTexture() {
 }
 
 // ---------- High-Fidelity WebGL2 PBR + AO + Emissive + Hydra + Clipping + Fog Voxel Materials ----------
-export function buildVoxelChunkGeometry(meshData, biomeSoilRgb = null) {
+export function buildVoxelChunkGeometry(
+  meshData,
+  biomeSoilRgb = null,
+  lightGrid = null,
+  sx = 0,
+  sy = 0,
+  sz = 0,
+  originX = 0,
+  originY = 0,
+  originZ = 0,
+  voxelSize = 1.0,
+) {
   if (!meshData || !meshData.vCnt) return null;
   const geo = new THREE.BufferGeometry();
   geo.setAttribute("position", new THREE.BufferAttribute(meshData.pos, 3));
@@ -1956,15 +2295,82 @@ export function buildVoxelChunkGeometry(meshData, biomeSoilRgb = null) {
   const col = new Float32Array(vCnt * 3);
   const emit = new Float32Array(vCnt);
   const hydraMask = new Float32Array(vCnt);
+
+  const dx = sx | 0;
+  const dy = sy | 0;
+  const dz = sz | 0;
+  const hasLight = lightGrid && dx > 0 && dy > 0 && dz > 0 && lightGrid.length >= dx * dy * dz;
+  const invVs = Number.isFinite(voxelSize) && voxelSize > 1e-6 ? 1 / voxelSize : 1.0;
+  const strideZ = dx;
+  const strideY = dx * dz;
+  const posArr = meshData.pos;
+  const normArr = meshData.norm;
+
+  const sampleLight = (px, py, pz, nx, ny, nz) => {
+    const fx = (px - originX) * invVs + nx * 0.25;
+    const fy = (py - originY) * invVs + ny * 0.25;
+    const fz = (pz - originZ) * invVs + nz * 0.25;
+    const ax = Math.max(0, Math.min(dx - 1, Math.floor(fx)));
+    const ay = Math.max(0, Math.min(dy - 1, Math.floor(fy)));
+    const az = Math.max(0, Math.min(dz - 1, Math.floor(fz)));
+
+    // Smooth vertex light sampling across the 4 air-plane cells touching this corner
+    let sum = 0;
+    let cnt = 0;
+    let peak = 0;
+    const cx0 = Math.abs(nx) > 0.5 ? ax : Math.max(0, Math.min(dx - 1, Math.floor((px - originX) * invVs - 0.5)));
+    const cx1 = Math.abs(nx) > 0.5 ? ax : Math.max(0, Math.min(dx - 1, Math.floor((px - originX) * invVs + 0.5)));
+    const cy0 = Math.abs(ny) > 0.5 ? ay : Math.max(0, Math.min(dy - 1, Math.floor((py - originY) * invVs - 0.5)));
+    const cy1 = Math.abs(ny) > 0.5 ? ay : Math.max(0, Math.min(dy - 1, Math.floor((py - originY) * invVs + 0.5)));
+    const cz0 = Math.abs(nz) > 0.5 ? az : Math.max(0, Math.min(dz - 1, Math.floor((pz - originZ) * invVs - 0.5)));
+    const cz1 = Math.abs(nz) > 0.5 ? az : Math.max(0, Math.min(dz - 1, Math.floor((pz - originZ) * invVs + 0.5)));
+
+    for (let y = cy0; y <= cy1; y++) {
+      const yOff = y * strideY;
+      for (let z = cz0; z <= cz1; z++) {
+        const zOff = yOff + z * strideZ;
+        for (let x = cx0; x <= cx1; x++) {
+          const lv = lightGrid[zOff + x];
+          if (lv > 0) {
+            sum += lv;
+            if (lv > peak) peak = lv;
+            cnt++;
+          }
+        }
+      }
+    }
+    if (cnt === 0) return 0;
+    return ((sum / cnt) * 0.45 + peak * 0.55) / 15.0;
+  };
+
   for (let i = 0; i < vCnt; i++) {
     const matId = Math.round(meshData.attr[i * 2]);
     const ao = meshData.attr[i * 2 + 1];
     const def = VOXEL_MATS[matId] || VOXEL_MATS[1];
     const rgb = matId === 2 && biomeSoilRgb ? biomeSoilRgb : def.rgb;
     const shade = def.emit > 0.5 ? 0.55 + 0.45 * ao : ao;
-    col[i * 3] = rgb[0] * shade;
-    col[i * 3 + 1] = rgb[1] * shade;
-    col[i * 3 + 2] = rgb[2] * shade;
+    let r = rgb[0] * shade;
+    let g = rgb[1] * shade;
+    let b = rgb[2] * shade;
+    if (hasLight && def.emit <= 0.5) {
+      const pi = i * 3;
+      const lv = sampleLight(
+        posArr[pi],
+        posArr[pi + 1],
+        posArr[pi + 2],
+        normArr[pi],
+        normArr[pi + 1],
+        normArr[pi + 2],
+      );
+      if (lv > 0) {
+        r = Math.min(1.0, r + lv * 0.32);
+        g = Math.min(1.0, g + lv * 0.21);
+        b = Math.min(1.0, b + lv * 0.12);
+      }
+    }
+    col[i * 3] = r;
+    col[i * 3 + 1] = g;
+    col[i * 3 + 2] = b;
     emit[i] = def.emit || 0;
     hydraMask[i] = matId === 13 ? 1.0 : 0.0;
   }

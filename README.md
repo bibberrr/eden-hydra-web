@@ -63,10 +63,11 @@ Everything living can die and everything can break — with a Dual-Loadout **Exp
 - `R`: Open 8-weapon Radial Weapon Wheel (in Arsenal mode) / cycle Portal or Voxel variant (in Explorer slots 6/7)
 - `LMB` / `RMB`: Primary Fire (hold-to-fire for automatics) / Secondary Alt-Fire
 - `Q` / `V`: Portal Gun / Voxel Tool radial dials
-- `X`: Cycle tactical visor (`Off` / `NVG` / `Thermal FLIR` / `3D Bio-Sonar`)
+- `X`: Cycle tactical visor (`Off` / `NVG` / `Thermal FLIR` / `3D Bio-Sonar` / `Inferno Heatmap`)
+- `T`: Toggle **Time-Stop Projectile & Debris Freeze** (Planet Eden & AI Portals)
 - `F3` / `Shift+F3`: Tracy live frame profiler (shows active `WEBGPU` / `WEBGL2` backend) / BVH wireframe debug
 - `H` / `Ctrl+Shift+H`: Zen clean stage toggle
-- `Ctrl+K`: Command Palette (includes Arsenal, Radial Wheel, Spawn Targets, Crack Core, Restore World)
+- `Ctrl+K`: Command Palette (includes Arsenal, Radial Wheel, Spawn Targets, Crack Core, Restore World, Blueprints, Logic-to-Hydra Bay, Time-Stop, Hand-Gesture Spells, Heatmap Visor)
 - `~`: Runtime Dev Console
 - `Tab`: Mode menu / pause
 - `?webgl=1`: Force Three.js r187 WebGL 2 backend on Planet Eden
@@ -76,8 +77,11 @@ Everything living can die and everything can break — with a Dual-Loadout **Exp
 - [`@dgreenheck/three-pinata`](https://github.com/dgreenheck/three-pinata) (MIT) — real-time Voronoi fracture & slicing for destructible meshes
 - [`plinkfx`](https://github.com/maximilianfeix/plinkfx) (MIT / CC0) — procedural Web Audio SFX synthesis presets
 - [`detect-gpu`](https://github.com/pmndrs/detect-gpu) (MIT) — offline-safe GPU tier classification in `AdaptivePerfManager`
+- [`three-mesh-bvh`](https://github.com/gkjohnson/three-mesh-bvh) (MIT) & [`three-bvh-csg`](https://github.com/gkjohnson/three-bvh-csg) (MIT) — accelerated BVH raycasting and CSG blast cavity carving (`src/modules/physics-bvh-csg.js`)
+- [`yuka`](https://github.com/Mugen87/yuka) (MIT) — autonomous wildlife steering & crater-hazard avoidance (`src/modules/wildlife-steering.js`)
 - Three.js r187 `DecalGeometry` — surface blood splatters and blast scorch decals
 - Phase 1 Sandbox Quick Wins (documented in [`docs/sandbox-game-research.md`](docs/sandbox-game-research.md)): TSL multi-spectrum ocean & crater-rim slumping (`owenyuwono/poseidon`, `winchxyz/tidewright`, MIT), lean zero-texture parametric trees (`dgreenheck/ez-tree` branching concepts, MIT), `MAT_RESISTANCE` & CA reactions (`Wachu2005/jev-alchemy`, MIT), **1-blast-per-tick detonation queue** + dual-shell shockwaves + debris trails + slow-mo hitstop, **Habitability & Evolution-Stall Diagnostics** + **God Whisper** + **World Chronicle** (`MesutYilmazJS/gezegen-atolyesi`, `spacetime1314/lumenia-world`, MIT), and **`#build=v1:` `BlueprintCodec`** delta saves + **Ghost-Slot Kit Mode** (`TejaPriyan/BRICKVERSE`, `shenzhepei/voxel-island-builder`, MIT)
+- Phase 2 Medium Upgrades: **Patchable Logic-to-Hydra Bay** (`NaFo44/Cirkuit` MIT + `circuit-artist` clean-room), offline **Webcam Hand-Gesture Spells** (`marginsystems/wizard-game`, MIT), **Healing-Land / Crater-to-Lake Recovery** (`imsvidskiy/ashfolk` MIT code-only), **Dynasties & Witness-Decay Oral History** (`TimVan1596/wanguoji` MIT + `LivingWorld`/`Pocket-Overlord` clean-room), **BFS Emissive Voxel Lighting** (`zimkk/mynecraft`, MIT), **Structural Floating-Voxel Collapse** (`Louistuis/breakpoint` clean-room), **Time-Stop Projectile Freeze** (`threert/SpellscapeRT`, MIT), and **Inferno/Magma Thermal Heatmap Visor (`mode 4`)**
 
 ## Development & Build
 

@@ -7,6 +7,38 @@ const STORAGE_KEY = 'eden_genesis_world_slots_v1';
 const SLOT_COUNT = 6;
 const CHRONICLE_MAX = 12;
 const CHRONICLE_KINDS = ['whisper', 'power', 'apocalypse', 'scenario', 'civ', 'fix', 'slot', 'info'];
+const DYNASTY_ETHOS = ['Vredig', 'Krijgers', 'Geleerd', 'Bouwers'];
+const DYNASTY_ETHOS_KEYS = {
+  Vredig: 'peaceful',
+  Krijgers: 'warrior',
+  Geleerd: 'scholar',
+  Bouwers: 'builder',
+};
+const DYNASTY_PREFIXES = ['Al', 'Br', 'Ca', 'Da', 'El', 'Fa', 'Ka', 'Ly', 'Ma', 'No', 'Or', 'Se', 'Ta', 'Va', 'Za'];
+const DYNASTY_CORES = ['en', 'ar', 'or', 'il', 'un', 'is', 'an', 'et'];
+const DYNASTY_SUFFIXES = ['os', 'ia', 'en', 'ur', 'as', 'el', 'is', 'on'];
+const DYNASTY_MOTTOS = {
+  Vredig: [
+    'In harmonie met de sterren',
+    'Een open hand bouwt eeuwigheid',
+    'Stil water draagt diepe wortels',
+  ],
+  Krijgers: [
+    'Smeed eer in vuur en steen',
+    'Wij wijken voor geen storm',
+    'Sterk als de bergrug',
+  ],
+  Geleerd: [
+    'Kennis verlicht de nacht',
+    'Elke ster draagt een geheim',
+    'Vraag vandaag, bouw morgen',
+  ],
+  Bouwers: [
+    'Steen voor steen naar de hemel',
+    'Onze handen vormen de wereld',
+    'Wat wij bouwen blijft staan',
+  ],
+};
 const INVALID_ID = 4294967295;
 const CLICK_DELTA_PX = 8;
 
@@ -215,6 +247,28 @@ function hashText(str) {
   return h >>> 0;
 }
 
+function getClarityTier(clarity) {
+  const c = clamp(Number.isFinite(Number(clarity)) ? Number(clarity) : 100, 0, 100);
+  if (c >= 75) return { id: 'fresh', label: 'Vers', tone: 'fresh' };
+  if (c >= 45) return { id: 'oral', label: 'Overlevering', tone: 'oral' };
+  if (c >= 20) return { id: 'legend', label: 'Legende', tone: 'legend' };
+  return { id: 'myth', label: 'Oude Mythe', tone: 'myth' };
+}
+
+function formatOralText(text, clarity) {
+  const raw = String(text ?? '').trim();
+  if (!raw) return '';
+  const tier = getClarityTier(clarity);
+  if (tier.id === 'fresh') return raw;
+  if (tier.id === 'oral') return `Naar verluidt: ${raw}`;
+  if (tier.id === 'legend') {
+    const lowered = raw.length > 1 ? raw[0].toLowerCase() + raw.slice(1) : raw.toLowerCase();
+    return `De legende vertelt: ${lowered}`;
+  }
+  const core = raw.length > 72 ? `${raw.slice(0, 71)}…` : raw;
+  return `Uit vergeten tijden: "${core}"`;
+}
+
 export class EdenGenesisController {
   constructor({ pipeline, toasts, onEnterFps, onReturnFromFps, onSyncHud } = {}) {
     this._pipeline = pipeline ?? null;
@@ -239,6 +293,10 @@ export class EdenGenesisController {
     this._lastStorageError = null;
     this._chronicle = [];
     this._chronicleSeq = 1;
+    this._dynasties = new Map(); // string tribeId -> { tribeId, founder, ethos, foundedYear, cohesion, motto }
+    this._lastEraName = null;
+    this._lastChronicleYear = null;
+    this._oralDecayTick = 0;
     this._pointerDown = null;
     this._raycaster = new THREE.Raycaster();
     this._ndc = new THREE.Vector2();
@@ -308,10 +366,12 @@ export class EdenGenesisController {
         return;
       }
       if (this._tab === 'beschaving') {
+        this._tickOralHistoryDecay();
         this._renderTelemetry();
         this._renderDiagnostics();
         this._renderTribes();
       } else if (this._tab === 'architect') {
+        this._tickOralHistoryDecay();
         this._syncLiveReadouts();
         this._renderDiagnostics();
       }
@@ -949,7 +1009,113 @@ export class EdenGenesisController {
     r.fires.clear?.();
   }
 
-  // ---------- God Whisper & World Chronicle ----------
+  // ---------- Dynasties (Deterministic Tribe Metadata) ----------
+
+  _generateDynasty(tribeId, seedOverride = null) {
+    const idNum = Number.isFinite(Number(tribeId)) ? Math.floor(Number(tribeId)) : 0;
+    const rawSeed = seedOverride ?? this._planet?.state?.seed ?? this._planet?.currentSeed ?? 42071;
+    const h = hashText(`${Math.floor(Number(rawSeed) || 42071)}:${idNum}:dynasty`);
+    const prefix = DYNASTY_PREFIXES[h % DYNASTY_PREFIXES.length];
+    const core = DYNASTY_CORES[(h >>> 4) % DYNASTY_CORES.length];
+    const suffix = DYNASTY_SUFFIXES[(h >>> 8) % DYNASTY_SUFFIXES.length];
+    const founder = `${prefix}${core}${suffix}`;
+    const ethos = DYNASTY_ETHOS[(h >>> 12) % DYNASTY_ETHOS.length];
+    const mottoPool = DYNASTY_MOTTOS[ethos] || DYNASTY_MOTTOS.Vredig;
+    const motto = mottoPool[(h >>> 16) % mottoPool.length];
+    const curYear = Math.max(1, Math.floor(Number(this._planet?.state?.year ?? 1) || 1));
+    const foundedYear = 1 + ((h >>> 20) % curYear);
+    const cohesion = 58 + ((h >>> 24) % 41); // 58..98%
+    return { tribeId: idNum, founder, ethos, foundedYear, cohesion, motto };
+  }
+
+  _ensureDynasty(tribeId) {
+    const key = String(tribeId);
+    if (!this._dynasties.has(key)) {
+      this._dynasties.set(key, this._generateDynasty(tribeId));
+    }
+    return this._dynasties.get(key);
+  }
+
+  _sanitizeDynastyEntry(raw, fallbackKey = '0') {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const idNum = Number.isFinite(Number(raw.tribeId))
+      ? Math.floor(Number(raw.tribeId))
+      : (Number.isFinite(Number(fallbackKey)) ? Math.floor(Number(fallbackKey)) : 0);
+    const founder = typeof raw.founder === 'string' && raw.founder.trim()
+      ? raw.founder.trim().slice(0, 48)
+      : this._generateDynasty(idNum).founder;
+    const ethos = DYNASTY_ETHOS.includes(raw.ethos) ? raw.ethos : 'Vredig';
+    const yearRaw = Number(raw.foundedYear);
+    const foundedYear = Number.isFinite(yearRaw) ? clamp(Math.floor(yearRaw), 1, 999999) : 1;
+    const cohRaw = Number(raw.cohesion);
+    const cohesion = Number.isFinite(cohRaw) ? clamp(Math.round(cohRaw), 0, 100) : 75;
+    const mottoPool = DYNASTY_MOTTOS[ethos] || DYNASTY_MOTTOS.Vredig;
+    const motto = typeof raw.motto === 'string' && raw.motto.trim()
+      ? raw.motto.trim().slice(0, 120)
+      : mottoPool[0];
+    return { tribeId: idNum, founder, ethos, foundedYear, cohesion, motto };
+  }
+
+  _sanitizeDynasties(raw) {
+    const out = {};
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+    const entries = Object.entries(raw);
+    for (let i = 0; i < entries.length && i < 64; i++) {
+      const [k, v] = entries[i];
+      const clean = this._sanitizeDynastyEntry(v, k);
+      if (clean) out[String(clean.tribeId)] = clean;
+    }
+    return out;
+  }
+
+  getDynasties() {
+    let tribes = [];
+    try {
+      const raw = this._wasm?.getAllTribes?.(false);
+      if (Array.isArray(raw)) tribes = raw;
+    } catch {
+      tribes = [];
+    }
+    for (let i = 0; i < tribes.length; i++) {
+      const t = tribes[i];
+      if (t && t.id !== undefined) this._ensureDynasty(t.id);
+    }
+    const out = {};
+    for (const [k, v] of this._dynasties.entries()) {
+      out[k] = { ...v };
+    }
+    return out;
+  }
+
+  // ---------- Healing-Land Pulse Trigger ----------
+
+  triggerHealingPulse(amount = 0.55) {
+    const pd = this._pipeline?.planetDestruction
+      || (typeof window !== 'undefined' ? window.__edenDestroy?.planetDestruction : null);
+    let summary = { activeCraters: 0, healingCount: 0, lakesFormed: 0, avgRecovery: 0 };
+    if (typeof pd?.accelerateHealing === 'function') {
+      const res = pd.accelerateHealing(amount);
+      if (res && typeof res === 'object') summary = { ...summary, ...res };
+    }
+    const pct = Math.round(clamp(Number(summary.avgRecovery) || 0, 0, 1) * 100);
+    let msg;
+    if (summary.lakesFormed > 0) {
+      msg = `Land herstelt: ${summary.lakesFormed} kratermeer${summary.lakesFormed === 1 ? '' : 'en'} gevormd (${pct}%)`;
+      this._toast(`💧 ${msg}`, 'ok', 2200);
+    } else if (summary.activeCraters > 0) {
+      msg = `Herstelgolf bereikt ${summary.activeCraters} krater${summary.activeCraters === 1 ? '' : 's'} (${pct}%)`;
+      this._toast(`💧 ${msg}`, 'info', 2000);
+    } else {
+      msg = 'Herstelgolf gezonden — geen open kraters gevonden';
+      this._toast(`💧 ${msg}`, 'info', 1800);
+    }
+    this.logChronicle('💧', msg, 'fix');
+    this._renderDiagnostics();
+    this._syncHud();
+    return summary;
+  }
+
+  // ---------- God Whisper & World Chronicle (Witness-Decay Oral History) ----------
 
   _sanitizeChronicleEntry(raw) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
@@ -959,10 +1125,12 @@ export class EdenGenesisController {
     const kind = CHRONICLE_KINDS.includes(raw.kind) ? raw.kind : 'info';
     const tsRaw = Number(raw.ts);
     const ts = Number.isFinite(tsRaw) && tsRaw >= 0 ? Math.floor(tsRaw) : 0;
+    const clarityRaw = raw.clarity !== undefined ? Number(raw.clarity) : 100;
+    const clarity = Number.isFinite(clarityRaw) ? clamp(Math.round(clarityRaw * 10) / 10, 0, 100) : 100;
     const id = (typeof raw.id === 'number' && Number.isFinite(raw.id)) || (typeof raw.id === 'string' && raw.id.length <= 48)
       ? raw.id
       : `${ts}_${this._chronicleSeq++}`;
-    return { id, icon, text, kind, ts };
+    return { id, icon, text, kind, ts, clarity };
   }
 
   _sanitizeChronicle(raw) {
@@ -975,13 +1143,26 @@ export class EdenGenesisController {
     return out;
   }
 
-  logChronicle(icon, text, kind = 'info') {
+  _decorateChronicleEntry(entry) {
+    const clarity = Number.isFinite(Number(entry.clarity)) ? clamp(Number(entry.clarity), 0, 100) : 100;
+    const tier = getClarityTier(clarity);
+    return {
+      ...entry,
+      clarity,
+      clarityTier: tier.id,
+      clarityLabel: tier.label,
+      displayText: formatOralText(entry.text, clarity),
+    };
+  }
+
+  logChronicle(icon, text, kind = 'info', clarity = 100) {
     const entry = this._sanitizeChronicleEntry({
       id: this._chronicleSeq++,
       icon,
       text,
       kind,
       ts: Date.now(),
+      clarity,
     });
     if (!entry) return null;
     this._chronicle.unshift(entry);
@@ -989,11 +1170,48 @@ export class EdenGenesisController {
       this._chronicle.length = CHRONICLE_MAX;
     }
     this._renderChronicle();
-    return { ...entry };
+    return this._decorateChronicleEntry(entry);
+  }
+
+  ageOralHistory(deltaClarity = 5) {
+    const delta = Math.max(0, Number(deltaClarity) || 0);
+    if (delta > 0 && this._chronicle.length > 0) {
+      for (let i = 0; i < this._chronicle.length; i++) {
+        const cur = Number.isFinite(Number(this._chronicle[i].clarity)) ? Number(this._chronicle[i].clarity) : 100;
+        this._chronicle[i].clarity = clamp(Math.round((cur - delta) * 10) / 10, 0, 100);
+      }
+      this._renderChronicle();
+    }
+    return this.getChronicle();
+  }
+
+  _tickOralHistoryDecay() {
+    const s = this._planet?.state;
+    let delta = 0;
+    if (s) {
+      const era = String(s.eraName ?? '');
+      if (this._lastEraName !== null && era && era !== this._lastEraName) {
+        delta += 18;
+      }
+      if (era) this._lastEraName = era;
+
+      const yr = Number(s.year);
+      if (Number.isFinite(yr)) {
+        if (this._lastChronicleYear !== null && yr > this._lastChronicleYear) {
+          delta += Math.min(12, (yr - this._lastChronicleYear) * 2.5);
+        }
+        this._lastChronicleYear = yr;
+      }
+    }
+    this._oralDecayTick = (this._oralDecayTick + 1) % 36;
+    if (this._oralDecayTick === 0) delta += 0.5;
+    if (delta > 0 && this._chronicle.length > 0) {
+      this.ageOralHistory(delta);
+    }
   }
 
   getChronicle() {
-    return this._chronicle.map((e) => ({ ...e }));
+    return this._chronicle.map((e) => this._decorateChronicleEntry(e));
   }
 
   _rippleTribeReputation(tribes, delta) {
@@ -1165,6 +1383,7 @@ export class EdenGenesisController {
       epoch: numIn(raw.epoch, 0, 1, 0),
       eraName: typeof raw.eraName === 'string' ? raw.eraName.slice(0, 32) : 'Stone',
       alive: numIn(raw.alive, 0, 999999, 0),
+      dynasties: this._sanitizeDynasties(raw.dynasties),
       chronicle: this._sanitizeChronicle(raw.chronicle),
       timestamp: Number.isFinite(Number(raw.timestamp)) ? Number(raw.timestamp) : 0,
     };
@@ -1242,7 +1461,8 @@ export class EdenGenesisController {
       epoch: st.epoch,
       eraName: st.eraName,
       alive: st.alive,
-      chronicle: this.getChronicle(),
+      dynasties: this.getDynasties(),
+      chronicle: this._chronicle.map((e) => ({ ...e })),
       timestamp: Date.now(),
     });
     if (!snapshot) return null;
@@ -1297,6 +1517,11 @@ export class EdenGenesisController {
     if (Number.isFinite(snap.speed)) p.setSpeed?.(snap.speed);
     if (typeof snap.paused === 'boolean') p.setPaused?.(snap.paused);
 
+    this._dynasties.clear();
+    const safeDynasties = this._sanitizeDynasties(snap.dynasties);
+    for (const [k, v] of Object.entries(safeDynasties)) {
+      this._dynasties.set(k, v);
+    }
     this._chronicle = this._sanitizeChronicle(snap.chronicle);
     this.logChronicle('📂', `Slot ${idx + 1} geladen: ${snap.name}`, 'slot');
 
@@ -1499,6 +1724,7 @@ export class EdenGenesisController {
               </div>
               <div class="genesis-diag-factors" id="gen-diag-factors"></div>
               <div class="genesis-diag-stalls" id="gen-diag-stalls"></div>
+              <button type="button" class="genesis-btn genesis-heal-btn" id="gen-btn-healing-pulse" title="Versnel herstel van kraters en vorm kratermeren">💧 Kraters → Meren</button>
             </div>
 
             <div class="genesis-section genesis-whisper-section">
@@ -1533,7 +1759,13 @@ export class EdenGenesisController {
             </div>
 
             <div class="genesis-section">
-              <div class="genesis-section-title"><span>Actieve Stammen</span><button type="button" class="genesis-btn is-compact" id="gen-btn-refresh-tribes">↻</button></div>
+              <div class="genesis-section-title">
+                <span class="genesis-tribes-title-wrap">
+                  <span>Actieve Stammen</span>
+                  <span class="genesis-dynasty-summary" id="gen-dynasty-summary">0 dynastieën</span>
+                </span>
+                <button type="button" class="genesis-btn is-compact" id="gen-btn-refresh-tribes">↻</button>
+              </div>
               <div class="genesis-tribes-list" id="gen-tribes-list">
                 <div class="genesis-empty">Nog geen stammen actief.</div>
               </div>
@@ -1614,6 +1846,8 @@ export class EdenGenesisController {
       diagMeterFill: root.querySelector('#gen-diag-meter-fill'),
       diagFactors: root.querySelector('#gen-diag-factors'),
       diagStalls: root.querySelector('#gen-diag-stalls'),
+      healingPulseBtn: root.querySelector('#gen-btn-healing-pulse'),
+      dynastySummary: root.querySelector('#gen-dynasty-summary'),
       whisperInput: root.querySelector('#gen-whisper-input'),
       whisperSend: root.querySelector('#gen-whisper-send'),
       chronicleCount: root.querySelector('#gen-chronicle-count'),
@@ -1797,6 +2031,11 @@ export class EdenGenesisController {
       const btn = e.target.closest?.('[data-gen-fix-action]');
       if (!btn) return;
       this.applyDiagnosticFix(btn.dataset.genFixAction);
+    }, { signal });
+
+    // Healing-Land 1-click Kraters -> Meren pulse button
+    this._refs.healingPulseBtn?.addEventListener('click', () => {
+      this.triggerHealingPulse(0.55);
     }, { signal });
 
     // God Whisper preset buttons & custom input
@@ -2059,13 +2298,22 @@ export class EdenGenesisController {
       host.innerHTML = '<div class="genesis-empty">Nog geen gebeurtenissen vastgelegd.</div>';
       return;
     }
-    host.innerHTML = this._chronicle.map((e) => `
-      <div class="genesis-chronicle-item is-${escapeHtml(e.kind)}">
-        <span class="gc-icon" aria-hidden="true">${escapeHtml(e.icon)}</span>
-        <span class="gc-text">${escapeHtml(e.text)}</span>
-        <span class="gc-time">${escapeHtml(formatChronicleTime(e.ts))}</span>
-      </div>
-    `).join('');
+    host.innerHTML = this._chronicle.map((raw) => {
+      const e = this._decorateChronicleEntry(raw);
+      const pct = Math.round(e.clarity);
+      return `
+        <div class="genesis-chronicle-item is-${escapeHtml(e.kind)} is-tier-${escapeHtml(e.clarityTier)}">
+          <span class="gc-icon" aria-hidden="true">${escapeHtml(e.icon)}</span>
+          <span class="gc-body">
+            <span class="gc-text">${escapeHtml(e.displayText)}</span>
+            <span class="gc-meta">
+              <span class="gc-clarity-badge is-${escapeHtml(e.clarityTier)}" title="Getuigen-helderheid: ${pct}%">${escapeHtml(e.clarityLabel)} · ${pct}%</span>
+            </span>
+          </span>
+          <span class="gc-time">${escapeHtml(formatChronicleTime(e.ts))}</span>
+        </div>
+      `;
+    }).join('');
   }
 
   _renderTelemetry() {
@@ -2088,8 +2336,21 @@ export class EdenGenesisController {
 
   _renderTribes() {
     const host = this._refs.tribesList;
-    if (!host) return;
     const tribes = this._wasm?.getAllTribes?.(false) ?? [];
+    if (this._refs.dynastySummary) {
+      if (!tribes.length) {
+        this._refs.dynastySummary.textContent = '0 dynastieën';
+      } else {
+        let sumCoh = 0;
+        for (let i = 0; i < tribes.length; i++) {
+          sumCoh += this._ensureDynasty(tribes[i].id).cohesion;
+        }
+        const avgCoh = Math.round(sumCoh / tribes.length);
+        const label = tribes.length === 1 ? '1 dynastie' : `${tribes.length} dynastieën`;
+        this._refs.dynastySummary.textContent = `${label} · Ø ${avgCoh}%`;
+      }
+    }
+    if (!host) return;
     if (!tribes.length) {
       host.innerHTML = '<div class="genesis-empty">Nog geen stammen actief. Klik <strong>+ Stam</strong> of gebruik de <strong>Plaats Stam</strong> God-Power.</div>';
       return;
@@ -2097,6 +2358,8 @@ export class EdenGenesisController {
 
     host.innerHTML = tribes.map((t) => {
       const hex = rgbToHex(t.color);
+      const dyn = this._ensureDynasty(t.id);
+      const ethosKey = DYNASTY_ETHOS_KEYS[dyn.ethos] || 'peaceful';
       return `
         <div class="genesis-tribe-card">
           <div class="genesis-tribe-head">
@@ -2105,6 +2368,17 @@ export class EdenGenesisController {
               <span>Stam #${t.id + 1}</span>
             </span>
             <span class="genesis-tribe-members">${t.memberCount ?? 0} leden</span>
+          </div>
+          <div class="genesis-dynasty-row">
+            <div class="genesis-dynasty-head">
+              <span class="genesis-dynasty-founder">👑 ${escapeHtml(dyn.founder)}</span>
+              <span class="genesis-dynasty-ethos is-${ethosKey}">${escapeHtml(dyn.ethos)}</span>
+            </div>
+            <div class="genesis-dynasty-meta">
+              <span>Jaar ${dyn.foundedYear}</span>
+              <span>· Cohesie ${dyn.cohesion}%</span>
+            </div>
+            <div class="genesis-dynasty-motto">“${escapeHtml(dyn.motto)}”</div>
           </div>
           <div class="genesis-tribe-res">
             <span title="Voedsel">🌾 ${Math.floor(t.food ?? 0)}</span>
